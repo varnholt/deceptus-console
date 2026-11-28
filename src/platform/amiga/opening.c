@@ -2,6 +2,7 @@
 #include "audio/audio.h"
 #include "deceptus/game.h"
 #include "deceptus/pacing.h"
+#include "deceptus/renderblend.h"
 #include "songs.h"
 #include "system/input.h"
 #include "system/keyboard.h"
@@ -12,12 +13,20 @@
 static DeceptusAdventure adventure;
 static DeceptusFrame frame;
 static const DeceptusVideoCaps video = {320, 224, DECEPTUS_DRAW_CAPACITY};
-/* up to three ticks per presentation: the 50 Hz display already needs 1.2 per frame, and the scroll
+/* up to three ticks per presentation: a 50 Hz display already needs 1.2 per frame, and the scroll
    surface keeps up with that much camera travel (the game runs at full speed down to 20 fps). */
 #ifndef AMIGA_PACING_MAX_TICKS
 #define AMIGA_PACING_MAX_TICKS 3
 #endif
+/* display frames per picture: an even 25 pictures per second on a PAL display, 30 on an NTSC one.
+   each picture is drawn for the frame it will show from and, on PAL, placed between ticks for that
+   moment (include/deceptus/renderblend.h), so motion keeps an even pace although 60 ticks fall on 50
+   frames. a picture that misses its frame restarts the rhythm. */
+#ifndef AMIGA_FRAMES_PER_PICTURE
+#define AMIGA_FRAMES_PER_PICTURE 2
+#endif
 static DeceptusPacing pacing;
+static RenderBlend blend;
 volatile DeceptusU32 amiga_debug[32];
 
 static void debugWrite(void)
@@ -59,12 +68,15 @@ static void followMusic(const DeceptusMusic* music)
    }
 }
 
-int main(void)
+/* the loop only sequences per-picture work, so it is compiled for size: the slow RAM it takes
+   is what the room data bank needs (tools/build_amiga_opening.py checks the startup margin). */
+__attribute__((optimize("Os"))) int main(void)
 {
    DeceptusRoomProvider provider;
    DeceptusU16 buttons;
-   DeceptusU32 previous_frame, now, elapsed;
-   DeceptusU8 ticks, room_loaded;
+   DeceptusU32 previous_show, show;
+   DeceptusI32 elapsed;
+   DeceptusU8 ticks, room_loaded, drawn;
    if (!amigaSystemOpen())
    {
       return 20;
@@ -96,16 +108,19 @@ int main(void)
       amigaOpeningVideoRelease();
       return 20;
    }
-   deceptusPacingInit(&pacing, 50, AMIGA_PACING_MAX_TICKS);
-   previous_frame = amigaOpeningVideoFrames();
+   deceptusPacingInit(&pacing, amigaSystemIsPal() ? 50 : 60, AMIGA_PACING_MAX_TICKS);
+   previous_show = amigaOpeningVideoShownFrame();
    room_loaded = 0;
+   renderBlendCapture(&blend, &adventure.campaign.engine);
    while (!amigaInputQuit())
    {
-      now = amigaOpeningVideoFrames();
-      elapsed = now - previous_frame;
-      previous_frame = now;
+      /* the previous picture was drawn for previous_show; if its drawing ran past that frame it shows
+         later, and the rhythm continues from there. */
+      show = amigaOpeningVideoShownFrame() + AMIGA_FRAMES_PER_PICTURE;
+      elapsed = (DeceptusI32)(show - previous_show);
       /* a room load reads from disk and is not made up for. */
-      ticks = deceptusPacingTicks(&pacing, room_loaded ? 1 : (DeceptusU16)(elapsed > 255 ? 255 : elapsed));
+      ticks = deceptusPacingTicks(&pacing, room_loaded ? 1 : (DeceptusU16)(elapsed < 0 ? 0 : (elapsed > 255 ? 255 : elapsed)));
+      previous_show = show;
       room_loaded = 0;
       amiga_debug[11] = pacing.dropped_ticks;
       while (ticks)
@@ -113,9 +128,11 @@ int main(void)
          --ticks;
          buttons = amigaInputRead() | amigaKeyboardRead();
          amiga_debug[22] = buttons;
+         renderBlendCapture(&blend, &adventure.campaign.engine);
          if (deceptusAdventureTick(&adventure, buttons))
          {
             deceptusPacingReset(&pacing);
+            renderBlendCapture(&blend, &adventure.campaign.engine);
             room_loaded = 1;
             break;
          }
@@ -127,9 +144,13 @@ int main(void)
       }
       audioPlayCues(&adventure.sounds);
       followMusic(&adventure.music);
+      renderBlendBegin(&blend, &adventure.campaign.engine, pacingTickFraction(&pacing));
       deceptusRender(&adventure.campaign.engine, &frame);
+      amigaOpeningVideoShowAt(show);
+      drawn = !adventure.campaign.engine.content_error && amigaOpeningVideoDraw(&adventure, &frame);
+      renderBlendEnd(&blend, &adventure.campaign.engine);
       debugWrite();
-      if (adventure.campaign.engine.content_error || !amigaOpeningVideoDraw(&adventure, &frame))
+      if (!drawn)
       {
          amiga_debug[21] = 1;
          break;

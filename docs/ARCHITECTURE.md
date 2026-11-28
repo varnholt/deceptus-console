@@ -262,7 +262,18 @@ are faster.
 | GBA | timer 2 at F/64, 4389 counts per frame | 2 |
 | SNES | `snes_vblank_count`, 50 or 60 Hz from `snes_50hz` | 1 |
 | Mega Drive | SGDK `vtimer`, 50 or 60 Hz from `IS_PAL_SYSTEM` | 1 |
-| Amiga | vertical blank count, PAL 50 Hz | 3 |
+| Amiga | vertical blank count, 50 Hz PAL or 60 Hz NTSC per machine | 3 |
+
+On a 50 Hz display a presentation every two frames covers 2.4 ticks, so drawn at
+the latest tick the scene moves two ticks on some presentations and three on
+others: the camera stutters although the game keeps its speed.
+`deceptus/renderblend.h` draws between ticks instead. Before every tick the
+backend captures the camera and entity positions; around drawing,
+`renderBlendBegin` moves them to the moment the picture goes up
+(`pacingTickFraction`), and `renderBlendEnd` restores the tick's own values bit
+for bit, so the simulation never sees a drawn position. The Amiga uses it
+together with an even picture rhythm (see [AMIGA.md](AMIGA.md)); displays whose
+frames fall on tick boundaries gain nothing from it.
 
 Input is sampled once per presentation and applied to all of its ticks; button
 edges are detected against the previous tick, so a press still fires once. The
