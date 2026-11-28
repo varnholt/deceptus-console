@@ -3,6 +3,8 @@
 #include "deceptus/types.h"
 
 int amigaSystemOpen(void);
+/* 1 on a PAL machine (50 Hz, 312 lines), 0 on an NTSC one (60 Hz, 262 lines); valid after amigaSystemOpen. */
+DeceptusU8 amigaSystemIsPal(void);
 void amigaSystemTakeDisplay(void (*interrupt_handler)(void), const DeceptusU16* copper);
 void amigaSystemReleaseDisplay(void);
 /* while the system owns the display, exec calls handler every vertical blank (an interrupt server),

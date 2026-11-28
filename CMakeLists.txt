@@ -71,6 +71,7 @@ add_library(
     src/engine/mechanisms/moveablebox.c
     src/engine/mechanisms/spikeball.c
     src/engine/pacing.c
+    src/engine/renderblend.c
     src/engine/player/playerrope.c
     src/engine/player/playerwater.c
     src/engine/world.c)

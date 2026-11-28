@@ -43,3 +43,14 @@ DeceptusU8 deceptusPacingTicks(DeceptusPacing* pacing, DeceptusU16 elapsed_frame
    return (DeceptusU8)ticks;
 #endif
 }
+
+DeceptusU8 pacingTickFraction(const DeceptusPacing* pacing)
+{
+#ifdef DECEPTUS_PACING_LOCKED
+   (void)pacing;
+   return 0;
+#else
+   /* phase < display_hz <= 255, so the quotient stays below 256. */
+   return (DeceptusU8)(((DeceptusU16)pacing->phase * 256U) / pacing->display_hz);
+#endif
+}
