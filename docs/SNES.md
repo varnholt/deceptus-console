@@ -52,7 +52,12 @@ Most rooms give their static cells fixed slots instead. The converter
 patterns that can be visible together share a slot, and marks those cells: bit 15
 of the pattern word, with the slot's tile in the attribute word's low ten bits.
 Loading such a cell only uploads its pattern when the slot last held another one;
-it takes no reference and no hash entry. Animated clips and copies left over are
+it takes no reference and no hash entry. A slot shared by two copies is uploaded
+again each time the camera moves between them, so a copy takes a slot another copy
+of its pattern already holds where it can, and otherwise the free slot that the
+fewest copies within 10 rows and 4 columns beyond the window hold: a jump, which
+moves the camera about ten rows up and back down, then finds most of its rows
+still in place. Animated clips and copies left over are
 served by the cache from the room's pool (`pool_first`, `pool_end` in
 `SnesStage`), which is the whole cache for rooms that keep it. Plans are cached
 in `slot_plans` next to the converted assets.

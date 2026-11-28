@@ -10,7 +10,13 @@ layers can address.
 A pattern used in one 33x29-cell region of the room is one copy. Two copies of different patterns
 conflict when some of their cells can be visible together, which on a 32x28-cell screen with fine
 scrolling means within 32 columns and 28 rows; conflicting copies need different slots, copies of
-one pattern may share one. Slots are numbered like the
+one pattern may share one.
+
+A slot that two copies share is uploaded again whenever the camera moves from one to the other. A
+jump moves the camera about ten rows up and back down, so a copy takes the slot another copy of
+its pattern already holds when it can, and otherwise the free slot that the fewest copies just
+beyond the window (NEARBY_ROWS, NEARBY_COLUMNS) hold: small camera movements then upload little.
+Slots are numbered like the
 runtime cache: 0-1023 are VRAM 2000-5fff (the background addresses all of them, the foreground the
 first 768), 1024-1143 are foreground-only overflow patterns at 1880-1fff. Slot 0 holds the blank
 pattern 0.
@@ -26,6 +32,9 @@ SHARED_SLOTS = 768           # slots both layers address
 BACKGROUND_ONLY = range(768, 1024)
 FOREGROUND_ONLY = range(1024, 1144)
 WINDOW_COLUMNS, WINDOW_ROWS = 33, 29
+# how far beyond the window copies should rather not share a slot: measured on repeated ten-row
+# camera sweeps, wider margins leave too few slots for the nearest copies.
+NEARBY_COLUMNS, NEARBY_ROWS = 4, 10
 REGION_COLUMNS, REGION_ROWS = 33, 29
 MAX_ROUNDS = 6
 # the foreground's tile for slot 1024, SNES_BG_OVERFLOW_TILE in background_work.h.
@@ -72,29 +81,29 @@ def _copies(entries):
     return index, unique >> 24, masks
 
 
-def _conflicts(entries, index, patterns, rows, columns):
-    """Neighbour lists: copies of different patterns with cells within the visible window of each
-    other. Copies of one pattern may always share a slot."""
+def _conflicts(entries, index, patterns, rows, columns, reach_rows=WINDOW_ROWS, reach_columns=WINDOW_COLUMNS):
+    """Neighbour lists: copies of different patterns with cells within reach_rows x reach_columns
+    of each other, by default the visible window. Copies of one pattern may always share a slot."""
     count = len(patterns)
     # several static cells may share a position (a layer and a clip over it); keep each one.
     layers = []
     order = np.lexsort((entries[:, 0], entries[:, 1], entries[:, 2]))
     remaining = order
     while len(remaining):
-        layer = np.full((rows + WINDOW_ROWS, columns + 2 * WINDOW_COLUMNS), -1, dtype=np.int64)
+        layer = np.full((rows + reach_rows, columns + 2 * reach_columns), -1, dtype=np.int64)
         position = entries[remaining, 1] * 65536 + entries[remaining, 2]
         _, first = np.unique(position, return_index=True)
         chosen = remaining[first]
-        layer[entries[chosen, 1], entries[chosen, 2] + WINDOW_COLUMNS - 1] = index[chosen]
+        layer[entries[chosen, 1], entries[chosen, 2] + reach_columns - 1] = index[chosen]
         layers.append(layer)
         remaining = np.setdiff1d(remaining, chosen, assume_unique=True)
     pairs = []
-    for dy in range(0, WINDOW_ROWS):
-        for dx in range(-(WINDOW_COLUMNS - 1), WINDOW_COLUMNS):
+    for dy in range(0, reach_rows):
+        for dx in range(-(reach_columns - 1), reach_columns):
             for a in layers:
-                here = a[:rows, WINDOW_COLUMNS - 1:WINDOW_COLUMNS - 1 + columns].ravel()
+                here = a[:rows, reach_columns - 1:reach_columns - 1 + columns].ravel()
                 for b in layers:
-                    there = b[dy:dy + rows, WINDOW_COLUMNS - 1 + dx:WINDOW_COLUMNS - 1 + dx + columns].ravel()
+                    there = b[dy:dy + rows, reach_columns - 1 + dx:reach_columns - 1 + dx + columns].ravel()
                     keep = (here >= 0) & (there >= 0) & (here != there)
                     pairs.append(np.minimum(here[keep], there[keep]) * count + np.maximum(here[keep], there[keep]))
     pairs = np.unique(np.concatenate(pairs)) if pairs else np.zeros(0, dtype=np.int64)
@@ -116,28 +125,34 @@ def _allowed(masks, pool_first):
     return [choices[int(mask)] for mask in masks]
 
 
-def _colour(neighbours, allowed, dynamic):
+def _colour(neighbours, nearby, patterns, allowed, dynamic):
     """DSatur within each copy's allowed slots, skipping dynamic copies; copies left over get no
-    slot (-1)."""
+    slot (-1). Among the free slots a copy takes one another copy of its pattern holds, else the
+    one held by the fewest of its nearby copies, earlier in its preference order on ties."""
     count = len(allowed)
     colour = np.full(count, -1, dtype=np.int64)
     seen = np.zeros((count, SLOTS), dtype=bool)
+    held_nearby = np.zeros((count, SLOTS), dtype=np.int16)
     saturation = np.zeros(count, dtype=np.int64)
     degree = np.array([len(n) for n in neighbours], dtype=np.int64)
     pending = ~np.asarray(dynamic, dtype=bool)
+    pattern_slots = {}
     for _ in range(int(pending.sum())):
         # most saturated first, then most neighbours, then the lowest index
         v = int(np.where(pending, saturation * (count + 1) + degree, -1).argmax())
         pending[v] = False
         slots = allowed[v]
-        free = ~seen[v, slots]
-        if not free.any():
+        free = slots[~seen[v, slots]]
+        if not len(free):
             continue
-        slot = int(slots[free.argmax()])
+        shared = [slot for slot in pattern_slots.get(int(patterns[v]), ()) if slot in set(free.tolist())]
+        slot = shared[0] if shared else int(free[held_nearby[v, free].argmin()])
         colour[v] = slot
-        nearby = neighbours[v]
-        saturation[nearby[~seen[nearby, slot]]] += 1
-        seen[nearby, slot] = True
+        pattern_slots.setdefault(int(patterns[v]), []).append(slot)
+        conflicting = neighbours[v]
+        saturation[conflicting[~seen[conflicting, slot]]] += 1
+        seen[conflicting, slot] = True
+        held_nearby[nearby[v], slot] += 1
     return colour
 
 
@@ -216,6 +231,8 @@ def plan(cells):
     entries = _static_cells(cells)
     index, patterns, masks = _copies(entries)
     neighbours = _conflicts(entries, index, patterns, rows, columns)
+    nearby = _conflicts(entries, index, patterns, rows, columns,
+                        WINDOW_ROWS + NEARBY_ROWS, WINDOW_COLUMNS + NEARBY_COLUMNS)
     demand = _dynamic_demand(cells, entries[:0], rows, columns)
     # copies left over in one round stay dynamic in the next one, with a pool that only grows.
     dynamic = np.zeros(len(masks), dtype=bool)
@@ -224,7 +241,7 @@ def plan(cells):
         if pool_first <= 1:
             return None
         allowed = _allowed(masks, pool_first)
-        colour = _repair(neighbours, allowed, _colour(neighbours, allowed, dynamic))
+        colour = _repair(neighbours, allowed, _colour(neighbours, nearby, patterns, allowed, dynamic))
         dynamic = colour < 0
         needed = _dynamic_demand(cells, entries[dynamic[index]], rows, columns)
         if needed <= demand:
