@@ -278,6 +278,20 @@ Checked on the tick-locked SA-1 route, counting display frames between commits
 The last row is sustained load, not single heavy pictures; those rooms need
 cheaper pictures.
 
+### Collision lookup
+
+`deceptusCell` reads one collision cell. The portable `roomCellReference` multiplies the row by
+the room's width, a 16x16 -> 32-bit product that is a library call on the 65816, and collision
+queries look up many cells every tick: in the spike-ball room 14 and in Cannon Fodder the lookup
+alone took 7-11% of the SA-1's time. The SNES build defines `PLATFORM_ROOM_CELL` and provides its
+own `deceptusCell` (`src/platform/snes/room_cell.c`): a table of each row's first cell, rebuilt
+when the column count changes, so that a lookup adds two 16-bit values. Rows whose cells would
+pass index 65535, and rows beyond the table's 256, use the reference.
+
+A local host check compared it with the reference in 12 million lookups (random room shapes up to
+2,000 x 2,000 cells, 3.4 million of them in rows beyond the 16-bit table; edge, outside and extreme
+coordinates; switching between rooms with equal and different widths); a planted fault was caught.
+
 ### Frame-phase profile and loop changes
 
 A local profiling build latched the PPU vertical counter at every phase write of
