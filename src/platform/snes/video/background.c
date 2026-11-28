@@ -990,7 +990,7 @@ static void stageReleasedEdges(void)
 static void moveReleasedEdgesFirst(void)
 {
    static SnesVramDmaCommand released[SNES_BG_RELEASED_COMMANDS];
-   DeceptusU16 staged, count;
+   DeceptusU16 staged, count, index;
    staged = work->dma_count;
    stageReleasedEdges();
    if (work->dma_count == SNES_BG_EMPTY)
@@ -999,7 +999,12 @@ static void moveReleasedEdgesFirst(void)
    }
    count = work->dma_count - staged;
    memcpy(released, &work->dma[staged], count * sizeof(SnesVramDmaCommand));
-   memmove(&work->dma[count], work->dma, staged * sizeof(SnesVramDmaCommand));
+   /* backwards, since the ranges overlap. the sdk's memmove left a corrupted list here on the SA-1
+    * cartridge: columns stayed black while the camera scrolled. */
+   for (index = staged; index > 0; --index)
+   {
+      work->dma[index - 1 + count] = work->dma[index - 1];
+   }
    memcpy(work->dma, released, count * sizeof(SnesVramDmaCommand));
 }
 
