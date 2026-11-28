@@ -378,7 +378,7 @@ def build(sdk, data, full_game=False, scene="tutorial", rooms=26, reuse_assets=F
                ROOT / "src/engine/logic.c", ROOT / "src/engine/pacing.c", ROOT / "src/engine/arith.c", ROOT / "src/game/enemies.c", ROOT / "src/game/deceptus.c",
                ROOT / "src/platform/snes/main.c"]
     if opening:
-        sources += [ROOT / "src/game/campaign.c", ROOT / "src/platform/snes/video/background.c",
+        sources += [ROOT / "src/game/campaign.c", ROOT / "src/platform/snes/room_cell.c", ROOT / "src/platform/snes/video/background.c",
                     ROOT / "src/platform/snes/video/background_commit.c", ROOT / "src/platform/snes/video/sprites.c",
                     ROOT / "src/platform/snes/video/sprites_commit.c", ROOT / "src/platform/snes/mechanisms/storm.c",
                     ROOT / "src/platform/snes/mechanisms/storm_commit.c"]
@@ -397,7 +397,7 @@ def build(sdk, data, full_game=False, scene="tutorial", rooms=26, reuse_assets=F
     host_assemblies, sa1_assemblies = {}, {}
     for source in sources:
         stem = source.stem
-        run([compiler, *(["-H", "-DDECEPTUS_SNES_OPENING=1", "-DSNES_SPRITES_ASM=1", "-DSNES_BACKGROUND_ASM=1", "-DPLATFORM_ARITH=1", *(["-DSNES_SA1=1"] if sa1 else []), "-I" + str(ROOT / "src/platform/snes")] if opening else []), *pacing_flags, "-I" + str(ROOT / "include"), "-I" + str(generated), "-I" + str(sdk / "pvsneslib/include"),
+        run([compiler, *(["-H", "-DDECEPTUS_SNES_OPENING=1", "-DSNES_SPRITES_ASM=1", "-DSNES_BACKGROUND_ASM=1", "-DPLATFORM_ARITH=1", "-DPLATFORM_ROOM_CELL=1", *(["-DSNES_SA1=1"] if sa1 else []), "-I" + str(ROOT / "src/platform/snes")] if opening else []), *pacing_flags, "-I" + str(ROOT / "include"), "-I" + str(generated), "-I" + str(sdk / "pvsneslib/include"),
              "-I" + str(sdk / "devkitsnes/include"), "-I" + str(folder), "-Wall", "-c", source,
              "-F", "-o", stem + ".ps"], folder)
         run([optimizer, "-i", stem + ".ps", "-o", stem + ".asm"], folder)

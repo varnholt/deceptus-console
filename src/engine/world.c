@@ -10,7 +10,7 @@ DeceptusI16 deceptusFloor(DeceptusFixed value)
    return (DeceptusI16)(-1 - ((-1 - value) / DECEPTUS_ONE));
 }
 
-DeceptusU8 deceptusCell(const DeceptusRoom* room, DeceptusI16 column, DeceptusI16 row)
+DeceptusU8 roomCellReference(const DeceptusRoom* room, DeceptusI16 column, DeceptusI16 row)
 {
    if (column < 0 || column >= room->columns || row < 0)
    {
@@ -24,6 +24,13 @@ DeceptusU8 deceptusCell(const DeceptusRoom* room, DeceptusI16 column, DeceptusI1
       instead of a library call on 16-bit cpus (include/arith.h). */
    return room->collision[arithMulU16((DeceptusU16)row, (DeceptusU16)room->columns) + (DeceptusU16)column];
 }
+
+#ifndef PLATFORM_ROOM_CELL
+DeceptusU8 deceptusCell(const DeceptusRoom* room, DeceptusI16 column, DeceptusI16 row)
+{
+   return roomCellReference(room, column, row);
+}
+#endif
 
 DeceptusI16 deceptusPositionCell(DeceptusFixed position)
 {

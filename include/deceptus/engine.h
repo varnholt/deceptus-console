@@ -190,8 +190,13 @@ typedef struct DeceptusEngine
 } DeceptusEngine;
 
 void deceptusEventPush(DeceptusEngine* engine, DeceptusU8 kind);
-/* returns solid outside horizontal/top boundaries, empty below the room. */
+/* the collision value at a cell: solid outside the horizontal and top boundaries, empty below the
+ * room. roomCellReference is the portable implementation and the default. a platform whose cpu
+ * looks it up faster defines PLATFORM_ROOM_CELL on its compiler command line and provides
+ * deceptusCell in its own source, returning exactly what the reference returns for every room
+ * and cell; its tests compare the two. */
 DeceptusU8 deceptusCell(const DeceptusRoom* room, DeceptusI16 column, DeceptusI16 row);
+DeceptusU8 roomCellReference(const DeceptusRoom* room, DeceptusI16 column, DeceptusI16 row);
 /* claims a zeroed entity slot; returns null when the pool is full. */
 DeceptusEntity* deceptusSpawn(DeceptusEngine* engine, DeceptusU8 kind, DeceptusI16 x, DeceptusI16 y);
 
