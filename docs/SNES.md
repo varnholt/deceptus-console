@@ -74,7 +74,9 @@ that cut the commits needing a second VBlank from 37% to 24%. A conservative
 transfer and command-cost estimate reserves time for SDK NMI/OAM work. A commit beyond it
 runs over up to four VBlanks while the previous frame stays on screen; the map
 row and column that left the window go first, so no visible cell shows a slot
-whose pattern changes. Only a commit needing more uses forced blank. Initial loads that exceed the bounded command array retain the
+whose pattern changes. Their commands are staged after the others and moved to
+the front, which gives the same list as staging them first without building the
+uploads and maps twice. Only a commit needing more uses forced blank. Initial loads that exceed the bounded command array retain the
 slower forced-blank path. This protects artwork while timing and throughput are
 still being measured.
 
