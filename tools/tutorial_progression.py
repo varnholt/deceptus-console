@@ -1,5 +1,6 @@
 """Source identities and progression bindings for the opening ruby/sword route."""
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 # existing flags 1..64 belong to the prison key/lever and notification chain.
 GEMS_TAKEN = 128
@@ -17,6 +18,13 @@ DIAMOND = 18254
 STORM_FLAGS = GEMS_TAKEN
 CATACOMBS = 'level-catacombs/catacombs.tmx'
 GRAVEYARD = 'level-graveyard/graveyard.tmx'
+# the graveyard's drawn tile layers in map order; every other visible tile layer must be named in
+# GRAVEYARD_OTHER_LAYERS, so a layer the original adds cannot go missing on the consoles unnoticed.
+GRAVEYARD_VISUAL_LAYERS = ('bg0', 'bg1', 'bg-chapel', 'bg-band-upper', 'bg-band-lower', 'bg2', 'bg3', 'bg4', 'bg5',
+                           'level-0', 'decoration-b', 'level', 'level-2', 'level-3', 'decoration-f1', 'decoration-f2',
+                           'level_solid_onesided')
+# the sinkhole ground is drawn as room 22's scenery variant; the vignette darkens the desktop picture only.
+GRAVEYARD_OTHER_LAYERS = ('sinkhole_dirt', 'sinkhole_grass', 'vignette')
 
 
 def extend_rooms(ids, names, spawns, maps):
@@ -77,8 +85,7 @@ def configure_room(index, recipe, data):
         recipe['static_image_layers'] = ['gv-bg-sky', 'gv-bg-forest', 'gv-bg-trees-back-a',
                                         'gv-bg-trees-mid-a', 'gv-bg-graveyard-mid-a'] if index != 25 else []
         recipe['repeat_static_images'] = True
-        recipe['visual_layers'] = ['bg0','bg1','bg2','bg3','bg4','bg5','level-0','decoration-b',
-                                   'level','level-2','level-3','decoration-f1','decoration-f2','level_solid_onesided']
+        recipe['visual_layers'] = list(GRAVEYARD_VISUAL_LAYERS)
         recipe['one_way_layers'] = ['level_solid_onesided']
         if index == 22:
             recipe['scenery_variants'] = [dict(name='sinkhole_ground',tile_layers=['sinkhole_dirt','sinkhole_grass'],forbidden_flags=SINKHOLE_OPEN)]
@@ -221,6 +228,12 @@ def validate_source(data):
         if statement not in source:
             raise ContentError(f'opening callback requires review: {statement} is missing', file='level-catacombs/level.lua',
                                fix='restore the statement or translate the new behaviour in tutorial_progression.py')
+    graveyard = ET.parse(data / GRAVEYARD).getroot()
+    for layer in graveyard.iter('layer'):
+        name = layer.get('name')
+        if layer.get('visible') != '0' and name not in GRAVEYARD_VISUAL_LAYERS + GRAVEYARD_OTHER_LAYERS:
+            raise ContentError(f'visible tile layer {name} is not converted', file=GRAVEYARD, layer=name,
+                               fix='add it to GRAVEYARD_VISUAL_LAYERS (in map order) or GRAVEYARD_OTHER_LAYERS')
     tree,_ = analyse(data / 'level-graveyard/level.lua')
     compiler = BooleanCompiler(tree,[])
     if compiler.constants.get('_owl_eye_item') != 'gems' or compiler.constants.get('_sinkhole_tremble_duration_s') != 1.5:
