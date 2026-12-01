@@ -205,8 +205,8 @@ def validate_source(data):
     tree,_ = analyse(data / 'level-catacombs/level.lua')
     compiler = BooleanCompiler(tree,objects)
     expected_constants = {'_shrine_release_delay_s':.45,'_owl_eye_item':'gems',
-                          '_owl_eyes_inserted_treasure':'catacombs_owl_eyes_inserted',
-                          '_drawer_opened_treasure':'catacombs_drawer_opened'}
+                          '_owl_eyes_inserted_progress':'catacombs_owl_eyes_inserted',
+                          '_drawer_opened_progress':'catacombs_drawer_opened'}
     for key,value in expected_constants.items():
         if compiler.constants.get(key) != value:
             raise ContentError(f'source constant {key} = {compiler.constants.get(key)!r} requires a new native translation (expected {value!r})',
