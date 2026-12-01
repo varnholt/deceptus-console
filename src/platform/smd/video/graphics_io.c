@@ -15,6 +15,11 @@ DeceptusU16 smdGraphicsTile(DeceptusU16 logical)
    return logical + 448;
 }
 
+const DeceptusU8* smdBlockStart(const SmdRomBlob* blob, DeceptusU16 block)
+{
+   return blob->data + blob->bases[block >> blob->group_shift] + blob->offsets[block];
+}
+
 /* runs during vblank for every tile a scroll brings in, so the copies are plain pointer loops (move.b
    with dbra on the 68000) with the bounds checked once per run. */
 DeceptusU8 smdDecodeBlock(const SmdRomBlob* blob, DeceptusU16 block, DeceptusU8* destination)
@@ -28,8 +33,8 @@ DeceptusU8 smdDecodeBlock(const SmdRomBlob* blob, DeceptusU16 block, DeceptusU8*
       smd_graphics_error = 1;
       return 0;
    }
-   source = blob->data + blob->offsets[block];
-   end = blob->data + blob->offsets[block + 1];
+   source = smdBlockStart(blob, block);
+   end = smdBlockStart(blob, block + 1);
    out = destination;
    out_end = destination + blob->block_bytes;
    unit = blob->unit_bytes;
@@ -89,8 +94,8 @@ const DeceptusU8* smdCell(const SmdRomBlob* blob, DeceptusU16 row, DeceptusU16 c
       smd_graphics_error = 1;
       return 0;
    }
-   source = blob->data + blob->offsets[row];
-   end = blob->data + blob->offsets[row + 1];
+   source = smdBlockStart(blob, row);
+   end = smdBlockStart(blob, row + 1);
    while (source < end)
    {
       code = *source++;

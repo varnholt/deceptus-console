@@ -18,6 +18,8 @@ extern DeceptusU8 smd_graphics_error, smd_background_error, smd_background_full;
 extern DeceptusU16 smd_background_dma_bytes, smd_background_uploads;
 
 DeceptusU16 smdGraphicsTile(DeceptusU16 logical);
+/* where a block's packed bytes start; the block after the last one gives the end of the data. */
+const DeceptusU8* smdBlockStart(const SmdRomBlob* blob, DeceptusU16 block);
 DeceptusU8 smdDecodeBlock(const SmdRomBlob* blob, DeceptusU16 block, DeceptusU8* destination);
 const DeceptusU8* smdCell(const SmdRomBlob* blob, DeceptusU16 row, DeceptusU16 column);
 void smdBackgroundLoad(DeceptusU8 room);
