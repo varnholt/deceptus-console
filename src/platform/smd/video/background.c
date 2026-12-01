@@ -407,10 +407,10 @@ static const DeceptusU8* cursorCell(SmdRowCursor* cursor, const SmdRomBlob* blob
    if ((cursor->row_plus_one != row + 1) || (column < cursor->first))
    {
       cursor->row_plus_one = row + 1;
-      cursor->run = blob->data + blob->offsets[row];
+      cursor->run = smdBlockStart(blob, row);
       cursor->first = 0;
    }
-   end = blob->data + blob->offsets[row + 1];
+   end = smdBlockStart(blob, row + 1);
    run = cursor->run;
    first = cursor->first;
    while (run < end)
@@ -510,8 +510,8 @@ static DeceptusU8 cellRunStart(SmdCellRun* run, const SmdRomBlob* blob, Deceptus
    {
       return 0;
    }
-   run->source = blob->data + blob->offsets[row];
-   run->end = blob->data + blob->offsets[row + 1];
+   run->source = smdBlockStart(blob, row);
+   run->end = smdBlockStart(blob, row + 1);
    run->left = 0;
    return 1;
 }

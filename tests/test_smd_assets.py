@@ -102,13 +102,15 @@ class MegaDriveAssetsTests(unittest.TestCase):
         folder=ROOT/'build/tests'/('smd-'+uuid.uuid4().hex);folder.mkdir(parents=True)
         writer=Writer(folder);payload=bytes(range(32))+bytes(32)+bytes([17])*32
         blob=writer.blob('sample',payload,32)
-        offsets=np.frombuffer((folder/'sample_offsets.bin').read_bytes(),dtype='>u4')
+        bases=np.frombuffer((folder/'sample_bases.bin').read_bytes(),dtype='>u4')
+        offsets=np.frombuffer((folder/'sample_offsets.bin').read_bytes(),dtype='>u2')
         packed=(folder/'sample_rle.bin').read_bytes()
-        self.assertEqual(len(offsets),4)
-        self.assertEqual(int(offsets[-1]),len(packed))
+        shift=int(blob.rstrip('}').split(',')[-1])
+        starts=[int(bases[block>>shift])+int(offsets[block]) for block in range(4)]
+        self.assertEqual(starts[-1],len(packed))
         for block in range(3):
-            self.assertEqual(decode_packets(packed[offsets[block]:offsets[block+1]],1),payload[block*32:(block+1)*32])
-        self.assertIn('32,3,1',blob)
+            self.assertEqual(decode_packets(packed[starts[block]:starts[block+1]],1),payload[block*32:(block+1)*32])
+        self.assertIn('32,3,1,',blob)
         self.assertEqual((folder/'sample.bin').read_bytes(),payload)
 
     @unittest.skipUnless((DATA/'fonts/deceptum.png').exists(),'original font required')

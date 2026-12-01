@@ -16,6 +16,7 @@
 
 // game
 #include "game/animation/detonationanimation.h"
+#include "game/effects/lightsystem.h"
 #include "game/level/enemydescription.h"
 #include "game/level/gamenode.h"
 #include "game/level/hitbox.h"
@@ -23,6 +24,7 @@
 #include "game/weapons/weapon.h"
 
 struct lua_State;
+struct ProjectileHoming;
 
 /// \brief scripted enemy node that bridges Lua behavior, rendering, physics, audio, and weapons.
 struct LuaNode : public GameMechanism, public GameNode
@@ -94,6 +96,15 @@ struct LuaNode : public GameMechanism, public GameNode
    /// \brief loads sprite texture from script properties and creates the first sprite.
    void setupTexture();
 
+   /// \brief loads the optional normal map (script property normal_map), laid out like the sprite sheet.
+   void setupNormalMap();
+
+   /// \brief draws one sprite's normals into the normal buffer, turned and mirrored like the sprite.
+   /// \param sprite the sprite as drawn into the color buffer.
+   /// \param normal normal-map render target.
+   /// \param states render states the sprite was drawn with.
+   void drawSpriteNormals(sf::Sprite& sprite, sf::RenderTarget& normal, const sf::RenderStates& states);
+
    /// \brief syncs rendered position from box2d body coordinates.
    void updatePosition();
 
@@ -111,6 +122,9 @@ struct LuaNode : public GameMechanism, public GameNode
 
    /// \brief refreshes hitbox world positions based on current node position.
    void updateHitboxOffsets();
+
+   /// \brief recomputes the box around all hitboxes and the chunks the node is registered in.
+   void updateBoundingBox();
 
    /// \brief adds a circle fixture shape to the pending body setup.
    /// \param radius circle radius in box2d world units.
@@ -148,6 +162,20 @@ struct LuaNode : public GameMechanism, public GameNode
    /// \param intensity boom strength used by the camera effect.
    void boom(float x, float y, float intensity);
 
+   /// \brief releases a cloud of rising bubbles; they only live under water.
+   /// \param x center x in pixels.
+   /// \param y center y in pixels.
+   /// \param count number of bubbles.
+   /// \param spread_px the bubbles appear up to this far from the center.
+   /// \param duration_s the bubbles are released over this time.
+   void spawnBubbles(float x, float y, int32_t count, float spread_px, float duration_s);
+
+   /// \brief a body crossing the water line: the player's splash animation and a wave on the water surface there.
+   /// \param x crossing x in pixels.
+   /// \param y crossing y in pixels, on the water line.
+   /// \param velocity_y_px_per_s the body's vertical speed in pixels per second (positive: down, into the water).
+   void splashWater(float x, float y, float velocity_y_px_per_s);
+
    /// \brief spawns the predefined large detonation visual effect.
    /// \param x center x in pixels.
    /// \param y center y in pixels.
@@ -162,6 +190,12 @@ struct LuaNode : public GameMechanism, public GameNode
    /// \param forceX force direction x.
    /// \param forceY force direction y.
    void damagePlayer(int32_t damage, float forceX, float forceY);
+
+   /// \brief throws the player with a velocity, suspending their movement control meanwhile.
+   /// \param velocity_x_m_s velocity x in meters per second.
+   /// \param velocity_y_m_s velocity y in meters per second.
+   /// \param duration_s how long the throw keeps control.
+   void knockBackPlayer(float velocity_x_m_s, float velocity_y_m_s, float duration_s);
 
    /// \brief applies damage when the player is within a radius around a point.
    /// \param damage damage amount.
@@ -191,6 +225,13 @@ struct LuaNode : public GameMechanism, public GameNode
    /// \param from origin in box2d world units.
    /// \param to direction or target vector expected by the weapon implementation.
    void useWeapon(size_t index, b2Vec2 from, b2Vec2 to);
+
+   /// \brief fires a gun like useWeapon; the projectile hunts the player after its free flight.
+   /// \param index weapon index inside the internal weapon list.
+   /// \param from origin in box2d world units.
+   /// \param impulse impulse applied when it is fired.
+   /// \param homing free flight time, hunting speed, turn rate and lifetime.
+   void useWeaponHoming(size_t index, b2Vec2 from, b2Vec2 impulse, const ProjectileHoming& homing);
 
    /// \brief grants a skill flag to the player save state.
    /// \param skill_type skill bitmask to add.
@@ -305,7 +346,19 @@ struct LuaNode : public GameMechanism, public GameNode
    /// \param top_px rectangle top in pixels.
    /// \param width_px rectangle width in pixels.
    /// \param height_px rectangle height in pixels.
-   void addHitbox(int32_t left_px, int32_t top_px, int32_t width_px, int32_t height_px);
+   /// \return index of the new hitbox, counted from 0 in the order the hitboxes were added.
+   size_t addHitbox(int32_t left_px, int32_t top_px, int32_t width_px, int32_t height_px);
+
+   /// \brief moves a hitbox, e.g. a weak spot following a moving part.
+   /// \param index index addHitbox returned.
+   /// \param left_px new left, relative to the node.
+   /// \param top_px new top, relative to the node.
+   void setHitboxOffset(size_t index, float left_px, float top_px);
+
+   /// \brief switches a hitbox on or off; a disabled hitbox cannot be hit.
+   /// \param index index addHitbox returned.
+   /// \param enabled true to make it hittable.
+   void setHitboxEnabled(size_t index, bool enabled);
 
    /// \brief configures distance-based audio attenuation values.
    /// \param far_distance distance at which far volume is used.
@@ -334,6 +387,10 @@ struct LuaNode : public GameMechanism, public GameNode
    /// \brief checks whether the player is currently marked dead.
    /// \return true when player death state is active.
    bool checkPlayerDead() const;
+
+   /// \brief checks whether the player is bending down.
+   /// \return true while the player ducks.
+   bool checkPlayerCrouching() const;
 
    /// \brief checks occupancy grid collision along a line segment.
    /// \param x0 start x in physics-grid coordinates.
@@ -437,6 +494,37 @@ struct LuaNode : public GameMechanism, public GameNode
    /// \brief marks this node dead and destroys its physics body.
    void die();
 
+   /// \brief turns a sprite about its origin (see setSpriteOrigin), clockwise on screen.
+   /// \param id sprite id.
+   /// \param degrees rotation in degrees.
+   void setSpriteRotation(int32_t id, float degrees);
+
+   /// \brief flashes the node's sprites white for a moment, as a hit does.
+   void flash();
+
+   /// \brief adds a light that moves with this node, e.g. a glowing lure.
+   /// \param width_px width of the light's texture in pixels.
+   /// \param height_px height of the light's texture in pixels.
+   /// \param color light color; alpha is its strength.
+   /// \return index of the new light, counted from 0 in the order the lights were added.
+   int32_t addLight(int32_t width_px, int32_t height_px, const sf::Color& color);
+
+   /// \brief places a light relative to this node's position.
+   /// \param id index addLight returned.
+   /// \param x_px x offset in pixels.
+   /// \param y_px y offset in pixels.
+   void setLightOffset(int32_t id, float x_px, float y_px);
+
+   /// \brief sets a light's color; alpha is its strength, 0 turns it off.
+   /// \param id index addLight returned.
+   /// \param color new color.
+   void setLightColor(int32_t id, const sf::Color& color);
+
+   /// \brief switches a light on or off; a light that is off takes none of the light system's channels.
+   /// \param id index addLight returned.
+   /// \param enabled true to switch it on.
+   void setLightEnabled(int32_t id, bool enabled);
+
    /// \brief loads collision shapes from an auxiliary TMX file.
    /// \param tmxFile path to the TMX file.
    void loadShapesFromTmx(const std::string& tmxFile);
@@ -456,7 +544,9 @@ struct LuaNode : public GameMechanism, public GameNode
    // all functions that 'speak' directly to the lua scripts
    /// \brief calls the script hit callback with incoming damage amount.
    /// \param damage damage amount.
-   void luaHit(int32_t damage);
+   /// \param hitbox_index the struck hitbox, passed to the script as a second argument; nothing when the hit
+   /// came from a physics contact rather than a hitbox.
+   void luaHit(int32_t damage, std::optional<size_t> hitbox_index = std::nullopt);
 
    /// \brief calls the script initialize callback.
    void luaInitialize();
@@ -539,8 +629,15 @@ struct LuaNode : public GameMechanism, public GameNode
    // visualization
    sf::Vector2f _start_position_px;
    std::shared_ptr<sf::Texture> _texture;
+   std::shared_ptr<sf::Texture> _normal_texture;  //!< optional, the sprite sheet's normal map in the same layout
+   sfcompat::Shader _normal_shader;
    std::vector<std::unique_ptr<sf::Sprite>> _sprites;
    std::vector<sf::Vector2f> _sprite_offsets_px;
+   /// \brief takes this node's lights out of the level's light system.
+   void removeLights();
+
+   std::vector<std::shared_ptr<LightSystem::LightInstance>> _lights;
+   std::vector<sf::Vector2f> _light_offsets_px;
    std::vector<std::optional<int32_t>> _sprite_z_indices;
 
    //!< z indices explicitly assigned to sprite layers or weapons; kept as a flat lookup so the

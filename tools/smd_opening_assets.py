@@ -26,6 +26,21 @@ def converter_identity():
 
 
 
+# a block's start is bases[block >> shift] + offsets[block]: 16-bit offsets within groups of up to
+# 1 << MAX_GROUP_SHIFT blocks, so a pattern costs two offset bytes instead of four. the converter picks
+# the largest group whose offsets still fit 16 bits.
+MAX_GROUP_SHIFT=8
+
+
+def group_offsets(name,offsets):
+    for shift in range(MAX_GROUP_SHIFT,-1,-1):
+        bases=[offsets[group<<shift] for group in range(((len(offsets)-1)>>shift)+1)]
+        relative=[offset-bases[index>>shift] for index,offset in enumerate(offsets)]
+        if max(relative)<65536:
+            return shift,bases,relative
+    raise ValueError(f'{name}: one packed Mega Drive ROM block exceeds 64KiB')
+
+
 class Writer:
     def __init__(self,output):
         self.output=Path(output);self.assembly=['.section .rodata'];self.externs=[]
@@ -38,14 +53,16 @@ class Writer:
         packed=bytearray();offsets=[0]
         for start in range(0,len(payload),block_bytes):
             packed.extend(packbits(payload[start:start+block_bytes],unit_bytes));offsets.append(len(packed))
-        offset_data=struct.pack('>'+str(len(offsets))+'I',*offsets)
-        for suffix,data,kind in (('_rle',packed,'u8'),('_offsets',offset_data,'u32')):
+        shift,bases,relative=group_offsets(name,offsets)
+        tables=(('_rle',bytes(packed),'u8'),('_bases',struct.pack('>'+str(len(bases))+'I',*bases),'u32'),
+                ('_offsets',struct.pack('>'+str(len(relative))+'H',*relative),'u16'))
+        for suffix,data,kind in tables:
             label=name+suffix;path=self.output/(label+'.bin');path.write_bytes(data)
             self.assembly+=['.balign 4','.global '+label,label+':','.incbin "'+path.as_posix()+'"']
             self.externs.append('extern const Deceptus'+kind.capitalize()+' '+label+'[];')
-        self.raw_bytes+=len(payload);self.rle_bytes+=len(packed);self.offset_bytes+=len(offset_data)
+        self.raw_bytes+=len(payload);self.rle_bytes+=len(packed);self.offset_bytes+=len(tables[1][1])+len(tables[2][1])
         self.zlib_bytes+=len(zlib.compress(payload,9))
-        return '{'+name+'_rle,'+name+'_offsets,'+','.join(map(str,[block_bytes,len(offsets)-1,unit_bytes]))+'}'
+        return '{'+name+'_rle,'+name+'_bases,'+name+'_offsets,'+','.join(map(str,[block_bytes,len(offsets)-1,unit_bytes,shift]))+'}'
 
     def finish(self):
         (self.output/'data.s').write_text('\n'.join(self.assembly)+'\n')
@@ -207,7 +224,7 @@ def compile_opening(data,output,metadata_source,rooms=26):
             '#define SMD_OPENING 1',f'#define SMD_STAGE_COUNT {rooms}',f'#define SMD_SPRITE_RESOURCE_COUNT {sprite_resource_count()}',
             '#define SMD_ACTOR_FIRST 0','#define SMD_SPRITE_QUADS 1','#define SMD_SPRITE_OPAQUE_MASK 1',f'#define SMD_FONT_TILES {font_tiles}',
             '#define SMD_FONT_ROWS 2','#define SMD_FONT_SOURCE_TOP 3','#define SMD_ROM_BLOB_RLE 1',
-            'typedef struct SmdRomBlob { const DeceptusU8 *data; const DeceptusU32 *offsets; DeceptusU16 block_bytes,blocks; DeceptusU8 unit_bytes; } SmdRomBlob;',
+            'typedef struct SmdRomBlob { const DeceptusU8 *data; const DeceptusU32 *bases; const DeceptusU16 *offsets; DeceptusU16 block_bytes,blocks; DeceptusU8 unit_bytes,group_shift; } SmdRomBlob;',
             'typedef struct SmdBackgroundAnimation { DeceptusU16 left,top,columns,rows,frames,frame_ticks,required_flags,forbidden_flags; const DeceptusU16 *durations; SmdRomBlob cells; DeceptusU8 plane; } SmdBackgroundAnimation;',
             'typedef struct SmdStage { SmdRomBlob patterns,background,foreground; const DeceptusU16 *palette; DeceptusU16 columns,rows,pattern_count; const SmdBackgroundAnimation *animations; DeceptusU8 animation_count; const char *title; const DeceptusU8 *storm_entries; DeceptusU8 storm_count; } SmdStage;',
             'typedef struct SmdSpriteResource { SmdRomBlob graphics; DeceptusU16 bytes; DeceptusU8 columns,rows,trim_x,trim_y,palette_bank; } SmdSpriteResource;',

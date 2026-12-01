@@ -11,8 +11,8 @@ from emulator import ROOT
 
 
 class Blob(C.Structure):
-    _fields_ = [('data', C.POINTER(C.c_ubyte)), ('offsets', C.POINTER(C.c_uint32)),
-                ('block_bytes', C.c_ushort), ('blocks', C.c_ushort), ('unit_bytes', C.c_ubyte)]
+    _fields_ = [('data', C.POINTER(C.c_ubyte)), ('bases', C.POINTER(C.c_uint32)), ('offsets', C.POINTER(C.c_uint16)),
+                ('block_bytes', C.c_ushort), ('blocks', C.c_ushort), ('unit_bytes', C.c_ubyte), ('group_shift', C.c_ubyte)]
 
 
 def verify(assets):
@@ -33,16 +33,18 @@ def verify(assets):
     codec.cell.argtypes = [C.POINTER(Blob), C.c_ushort, C.c_ushort]
     codec.cell.restype = C.c_void_p
     source = (assets / 'opening_resources.c').read_text()
-    descriptions = list(dict.fromkeys(re.findall(r'\{(\w+)_rle,\1_offsets,(\d+),(\d+),(\d+)\}', source)))
+    descriptions = list(dict.fromkeys(re.findall(r'\{(\w+)_rle,\1_bases,\1_offsets,(\d+),(\d+),(\d+),(\d+)\}', source)))
     blocks, cells = 0, 0
-    for name, block_bytes, count, unit in descriptions:
-        block_bytes, count, unit = int(block_bytes), int(count), int(unit)
+    for name, block_bytes, count, unit, shift in descriptions:
+        block_bytes, count, unit, shift = int(block_bytes), int(count), int(unit), int(shift)
         payload = (assets / (name + '_rle.bin')).read_bytes()
         raw = (assets / (name + '.bin')).read_bytes()
+        bases_raw = (assets / (name + '_bases.bin')).read_bytes()
+        bases = (C.c_uint32 * (len(bases_raw) // 4))(*struct.unpack('>' + str(len(bases_raw) // 4) + 'I', bases_raw))
         offsets_raw = (assets / (name + '_offsets.bin')).read_bytes()
-        offsets = (C.c_uint32 * (count + 1))(*struct.unpack('>' + str(count + 1) + 'I', offsets_raw))
+        offsets = (C.c_uint16 * (count + 1))(*struct.unpack('>' + str(count + 1) + 'H', offsets_raw))
         data = (C.c_ubyte * len(payload)).from_buffer_copy(payload)
-        blob = Blob(data, offsets, block_bytes, count, unit)
+        blob = Blob(data, bases, offsets, block_bytes, count, unit, shift)
         output = (C.c_ubyte * block_bytes)()
         for index in range(count):
             assert codec.decode(C.byref(blob), index, output), (name, index)

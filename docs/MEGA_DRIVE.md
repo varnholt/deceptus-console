@@ -69,12 +69,14 @@ Mega Drive's column-major tile order. A bounded cache streams original-size
 background/foreground graphics, while sprite cache slots and scanline budgets
 report explicit errors rather than silently discarding artwork.
 
-The initial converted graphics occupy 3,508,209 bytes, including random-access
-RLE offsets, inside a flat 4 MiB cartridge budget. Raw source-derived target
+The converted graphics occupy 3,551,778 bytes, including random-access RLE
+offsets, inside a flat 4 MiB cartridge budget. A block's start is a 32-bit base
+per group of up to 256 blocks plus a 16-bit offset within the group, which
+halves the offset tables against plain 32-bit offsets. Raw source-derived target
 binaries are retained beside compressed output for validation. Each 32-byte
 world tile or 128-byte sprite piece is an independent byte-RLE block; map and
 animation rows use four-byte cell-tuple RLE. The backend can read one cell
-without decompressing a whole room. All 88,151 compressed blocks were checked
+without decompressing a whole room. All 93,795 compressed blocks were checked
 against their raw equivalents. Code, metadata and alignment consume additional
 ROM space and are checked by the final linker/build.
 
