@@ -20,6 +20,39 @@ Both repositories remain independent after the copy; synchronization is explicit
 The optional `--data` argument still permits working directly from another
 checkout. Source filenames and relative `data/` paths are preserved.
 
+### What changed in the original since the last import
+
+Before adopting a newer original, list what has to be ported:
+
+```powershell
+git -C D:/path/to/deceptus_engine fetch
+python tools/port_report.py D:/path/to/deceptus_engine
+```
+
+The report compares the snapshot's revision with `origin/master` (or `--until`)
+and lists, as Markdown: the console modules whose original files changed, with
+the commits that changed them; changed original code that no console module
+reimplements yet; changed maps, scripts, configuration, sprites and sounds; and
+object layers new to the maps. New files are marked. It changes nothing.
+
+`tools/port_map.json` names the original files each console module
+reimplements. When a module has been brought up to date, set its `reviewed`
+revision there; it is then compared from that revision on. A new console module
+that reimplements original code gets an entry in the same change.
+
+To adopt the original's newer revision in one go:
+
+```powershell
+python tools/refresh_content.py D:/path/to/deceptus_engine
+```
+
+After checking the toolchains (`deceptus.py doctor`), it checks `origin/master`
+(or `--until`) out into a temporary worktree, so the
+checkout's own branch and local changes do not leak in, writes the porting
+report to `build/port-report.md`, imports the content, then runs the GBA, SNES
+and Mega Drive route verifiers and builds the Amiga image. The imported content
+stays uncommitted for review; the command fails when any check fails.
+
 ## Conversion stages
 
 1. `content.py` catalogs original Tiled placements, properties, paths, source ids,
