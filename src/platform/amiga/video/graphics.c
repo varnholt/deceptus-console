@@ -349,9 +349,10 @@ DeceptusU8 amigaGraphicsSpriteDecode(
 )
 {
    DeceptusU32 size, offset, compact;
-   DeceptusU16 row, plane, stored, words, index, line[20], *output;
+   DeceptusU16 row, stored, words, index;
+   DeceptusU16 *output, *first;
    DeceptusU8* tail;
-   const DeceptusU8* input;
+   const DeceptusU16* input;
    const DeceptusU8* source;
    size = (DeceptusU32)sprite->row_bytes * sprite->height * (graphics->interleaved_sprites ? sprite->planes * 2 : 6);
    if (size > capacity || sprite->offset > graphics->sprite_size || sprite->bytes > graphics->sprite_size - sprite->offset)
@@ -381,44 +382,40 @@ DeceptusU8 amigaGraphicsSpriteDecode(
       return amigaLz4Decode(source, sprite->bytes, destination, size);
    }
    /* compact frames omit the blitter's zero shift word and store one mask plane. decode them into
-      the tail of the frame, then widen rows front to back: every write stays below the next
-      unread compact row, and a row is staged in a buffer before its own copies are written. */
+      the tail of the frame, then widen rows front to back. the output never overtakes the unread
+      input: the tail starts h * ((planes - 1) * words + planes + 1) words ahead, a pixel row closes
+      the gap by one word and a mask row by planes * words - words + 1, which leaves at least
+      (planes - 1) * words + 1 words before the last mask row's input. a mask row's later copies
+      repeat its first widened copy, never the input they may overwrite. */
    stored = sprite->row_bytes - 2;
    compact = (DeceptusU32)stored * sprite->height * (sprite->planes + 1);
    tail = destination + size - compact;
-   if (sprite->row_bytes > sizeof(line) || (sprite->row_bytes & 1) || !amigaLz4Decode(source, sprite->bytes, tail, compact))
+   if ((sprite->row_bytes & 1) || ((DeceptusU32)destination & 1) || !amigaLz4Decode(source, sprite->bytes, tail, compact))
    {
       return 0;
    }
-   /* rows are whole words (row_bytes is even), so a row moves as words; the staging buffer keeps a
-      row's own source intact while its widened copy overwrites the bytes just below it. */
    words = sprite->row_bytes / 2;
-   line[words - 1] = 0;
-   input = tail;
+   input = (const DeceptusU16*)tail;
    output = (DeceptusU16*)destination;
-   for (row = 0; row < sprite->height * sprite->planes; ++row)
+   for (row = sprite->height * sprite->planes; row; --row)
    {
-      for (index = 0; index < words - 1; ++index, input += 2)
+      for (index = words - 1; index; --index)
       {
-         line[index] = ((DeceptusU16)input[0] << 8) | input[1];
+         *output++ = *input++;
       }
-      for (index = 0; index < words; ++index)
-      {
-         *output++ = line[index];
-      }
+      *output++ = 0;
    }
-   for (row = 0; row < sprite->height; ++row)
+   for (row = sprite->height; row; --row)
    {
-      for (index = 0; index < words - 1; ++index, input += 2)
+      first = output;
+      for (index = words - 1; index; --index)
       {
-         line[index] = ((DeceptusU16)input[0] << 8) | input[1];
+         *output++ = *input++;
       }
-      for (plane = 0; plane < sprite->planes; ++plane)
+      *output++ = 0;
+      for (index = (DeceptusU16)(words * (sprite->planes - 1)); index; --index)
       {
-         for (index = 0; index < words; ++index)
-         {
-            *output++ = line[index];
-         }
+         *output++ = *first++;
       }
    }
    return 1;
