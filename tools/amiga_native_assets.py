@@ -55,13 +55,15 @@ def palette_pins(room):
     return tuple(int(value.lstrip('#'), 16) for value in values)
 
 
-def _merge(palette, members, weights, edges, count, pinned=()):
+def _merge(palette, members, weights, edges, count, pinned=(), separate=frozenset()):
     """Greedily merge palette entries `members` into `count` clusters, cheapest visible damage first.
 
     A merge costs the colour error it adds over the pixels it recolours, plus EDGE_WEIGHT times the
     error over the borders it erases: colours that outline each other (a dark silhouette on a dark
     wall, an eye, a rim light) stay apart even when they cover few pixels. Unused entries merge at
     no cost. `pinned` 12-bit values keep a cluster of their own (an optional manual override).
+    Entries in `separate` (the thunderstorm's lit sky colours) only merge among themselves, so a
+    lightning flash never brightens a colour that also paints scenery.
     Returns (member lists, 12-bit centre colours).
     """
     rgb = np.array([[(value >> 8) & 15, (value >> 4) & 15, value & 15] for value in palette], dtype=float)
@@ -72,11 +74,12 @@ def _merge(palette, members, weights, edges, count, pinned=()):
     border = np.zeros((32, 32)) if edges is None else np.array(edges, dtype=float)
     border = [[float(border[a, b] + border[b, a]) for b in members] for a in members]
     fixed = [palette[index] in pinned for index in members]
+    lit = [index in separate for index in members]
     while len(clusters) > count:
         best = None
         for a in range(len(clusters)):
             for b in range(a + 1, len(clusters)):
-                if fixed[a] or fixed[b]:
+                if fixed[a] or fixed[b] or lit[a] != lit[b]:
                     continue
                 total = weight[a] + weight[b]
                 error = float((((centre[a] - centre[b]) ** 2) * scale).sum())
@@ -94,6 +97,7 @@ def _merge(palette, members, weights, edges, count, pinned=()):
         weight.pop(b)
         centre.pop(b)
         fixed.pop(b)
+        lit.pop(b)
         for row in border:
             row[a] += row[b]
         border[a] = [border[a][index] + border[b][index] for index in range(len(border[a]))]
@@ -108,13 +112,13 @@ def _merge(palette, members, weights, edges, count, pinned=()):
     return clusters, colours
 
 
-def reduce_palette(palette, weights, colors, edges=None, pinned=()):
+def reduce_palette(palette, weights, colors, edges=None, pinned=(), separate=frozenset()):
     """Merge a 32-entry OCS palette to `colors` playfield entries (see _merge for the cost).
 
     Index 0 (backdrop and cleared ui boxes) and index 31 (ui text, drawn with every plane set) keep
     their colours at new indices 0 and colors - 1.
     """
-    clusters, colours = _merge(palette, list(range(1, 31)), weights, edges, colors - 2, pinned)
+    clusters, colours = _merge(palette, list(range(1, 31)), weights, edges, colors - 2, pinned, separate)
     mapping = np.zeros(32, dtype=np.uint8)
     reduced = [palette[0]]
     for number, members in enumerate(clusters, 1):
@@ -426,11 +430,17 @@ def prepare_native_assets(generated, report, normal_capacity=88 * 1024):
                     palette = struct.unpack_from('>32H', metadata, 48)
                     select = lambda index: _hardware(metadata, index, hardware)
                     weights, edges = colour_statistics(base, height, metadata, raw_sprites, lambda index: not select(index))
-                    mapping, reduced = reduce_palette(palette, weights, 1 << PLANES, edges, palette_pins(room['room']))
+                    # the lit entries follow the palette (amigaGraphicsStormEntries); they move to the
+                    # merged indices and keep their count, a repeated entry is lit twice alike.
+                    storm_count = struct.unpack_from('>H', metadata, 48 + 64)[0]
+                    storm = bytes(metadata[48 + 66:48 + 66 + storm_count])
+                    mapping, reduced = reduce_palette(palette, weights, 1 << PLANES, edges, palette_pins(room['room']),
+                                                      frozenset(storm))
                     sprite_weights, sprite_edges = sprite_statistics(metadata, raw_sprites, select)
                     sprite_mapping, sprite_colours = sprite_palette(palette, sprite_weights, sprite_edges)
                     entries = reduced + [0] + sprite_colours
-                    metadata = metadata[:48] + struct.pack('>32H', *entries) + metadata[48 + 64:]
+                    metadata = (metadata[:48] + struct.pack('>32H', *entries) + metadata[48 + 64:48 + 66] +
+                                bytes(int(mapping[entry]) for entry in storm) + metadata[48 + 66 + storm_count:])
                     base, overlays = native_layers(source_world, mapping, plans)
                 sprite_metadata, sprites = native_sprites(metadata, raw_sprites, mapping, sprite_mapping, hardware, dithered)
                 atlas, animations = opening_tiles(base, width, height, world, overlays) if base else (b'', b'')
