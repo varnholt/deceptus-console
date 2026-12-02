@@ -132,6 +132,9 @@ under the static foreground tile masks and under the masks of the bobs emitted
 before her. Grab ropes are emitted as pieces between points along the rope, the
 knot piece from the anchor and then 8px links, each picked from 17 pre-turned
 images by its direction (`src/game/ropelink.c`, no trigonometry).
+A rope wholly off screen emits nothing. Ropes start hanging at rest (each link
+stretched by half the room's gravity per node below it), so an untouched rope
+settles within a few ticks instead of bouncing for seconds after the room loads.
 While the inventory is open the visitor emits only the selected item's picture
 (`itemicon.h`, from the source `inventory_items.png`). The Mega Drive gives it the
 sprite priority bit, the SNES clears its menu layer's priority under it and turns

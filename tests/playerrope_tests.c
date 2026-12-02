@@ -43,8 +43,9 @@ int main(void)
    assert(engine.grab_ropes.ropes[0].node_count == 22);
    assert(!engine.grab_ropes.ropes[0].dynamic_solids);
    assert(deceptusGrabRopePointAt(&engine, 0, 0, &x, &y) && x == 320 && y == 48);
-   assert(deceptusGrabRopePointAt(&engine, 0, 1000, &x, &y) && y == 271);
-   assert(deceptusGrabRopeLength(&engine, 0) == 224);
+   /* the rope starts hanging at rest, its links stretched by the default gravity. */
+   assert(deceptusGrabRopePointAt(&engine, 0, 1000, &x, &y) && y == 300);
+   assert(deceptusGrabRopeLength(&engine, 0) == 252);
    deceptusTick(&engine, 0);
    assert(engine.player_rope.attached && engine.player_rope.node_index > 0);
    deceptusRender(&engine, &frame);
