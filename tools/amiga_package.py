@@ -53,7 +53,7 @@ if not exist "%KICKSTART%" (
   echo sound_output=exact
   echo joyport0=mouse
   echo joyport1=kbd2
-  echo hardfile2=rw,DH0:%HERE%Deceptus-Amiga.hdf,__SECTORS__,__HEADS__,2,512,0,,uae0
+  echo hardfile2=rw,DH0:%HERE%Deceptus-Amiga.hdf,0,0,0,512,0,,uae0
   echo win32.start_not_captured=no
   echo input.config=0
 )
@@ -72,7 +72,7 @@ later, PAL. The game is one hard disk image, Deceptus-Amiga.hdf (about 13 MB: to
 floppies).
 
 Real Amiga
-  Write Deceptus-Amiga.hdf to a CF card or hard drive partition with your usual tools, or copy
+  Write Deceptus-Amiga.hdf to a CF card or hard drive with your usual tools, or copy
   the files from it (mount it in an emulator) onto an existing drive. To start it from a Shell:
       cd DH0:                  (the drive or folder that holds deceptus-amiga.exe)
       deceptus-amiga.exe
@@ -83,8 +83,8 @@ WinUAE
   Double-click start.bat. It asks once for your Kickstart 1.3 ROM file, remembers it, writes
   deceptus.uae next to itself and opens it. If .uae files do not open WinUAE, load deceptus.uae
   in WinUAE (Configurations > Load) and press Start, or set WINUAE to the path of winuae.exe
-  before running start.bat. Other emulators: mount the image as a 512-byte-block hardfile with
-  __SECTORS__ sectors, __HEADS__ surface(s) and 2 reserved blocks, and boot from it.
+  before running start.bat. Other emulators: mount the image as a hard disk with a Rigid Disk
+  Block (512-byte blocks, geometry read from the disk) and boot from it.
 
 Controls
   Cursor keys move, Z or right Ctrl jumps, Up interacts, Space attacks, Tab opens the
@@ -116,9 +116,8 @@ def package(build, output):
         shutil.rmtree(output)
     output.mkdir(parents=True)
     image = output / 'Deceptus-Amiga.hdf'
-    _, heads, sectors = write_hdf(image, game_files(build), VOLUME)
+    write_hdf(image, game_files(build), VOLUME)
     for name, text in (('start.bat', STARTER), ('README.txt', README)):
-        text = text.replace('__SECTORS__', str(sectors)).replace('__HEADS__', str(heads))
         (output / name).write_bytes(text.replace('\n', '\r\n').encode('ascii'))
     archive = output.with_suffix('.zip')
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as bundle:

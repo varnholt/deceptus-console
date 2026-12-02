@@ -16,6 +16,15 @@ T_HEADER, T_DATA, T_LIST = 2, 8, 16
 ST_ROOT, ST_USERDIR, ST_FILE = 1, 2, -3
 # 2026-01-01 in AmigaDOS days since 1978-01-01.
 DAYS = 17532
+# the game reads whole files once per room, so few buffers cost no speed and keep the memory.
+FILESYSTEM_BUFFERS = 5
+DOS_TYPE_OFS = 0x444F5300
+RDB_HOST_ID = 7
+NO_BLOCK = 0xFFFFFFFF
+SUMMED_LONGS = 64
+PARTITION_BOOTABLE = 1
+MAX_TRANSFER = 0x00FFFE00
+DMA_MASK = 0x7FFFFFFE
 
 
 def _hash(name):
@@ -48,9 +57,46 @@ class _Node:
         self.name, self.data, self.children, self.block = name, data, {}, 0
 
 
+def _sum_block(block):
+    total = sum(struct.unpack_from(f'>{SUMMED_LONGS}I', block, 0)) & 0xFFFFFFFF
+    struct.pack_into('>I', block, 8, -total & 0xFFFFFFFF)
+
+
+def _disk_header(cylinders, heads, sectors):
+    """The first cylinder: a Rigid Disk Block and one bootable OFS partition from cylinder 1 on."""
+    per_cylinder = sectors * heads
+    rdsk = bytearray(BLOCK)
+    struct.pack_into('>4s9I', rdsk, 0, b'RDSK', SUMMED_LONGS, 0, RDB_HOST_ID, BLOCK, 0,
+                     NO_BLOCK, 1, NO_BLOCK, NO_BLOCK)
+    struct.pack_into('>6I', rdsk, 40, *([NO_BLOCK] * 6))
+    # cylinders, sectors, heads, interleave, park cylinder.
+    struct.pack_into('>5I', rdsk, 64, cylinders, sectors, heads, 1, cylinders)
+    # write precompensation and reduced write current cylinders, step rate.
+    struct.pack_into('>3I', rdsk, 96, cylinders, cylinders, 3)
+    # RDB block range, partitionable cylinders, blocks per cylinder, park delay, highest RDB block.
+    struct.pack_into('>7I', rdsk, 128, 0, per_cylinder - 1, 1, cylinders - 1, per_cylinder, 0, 1)
+    rdsk[160:188] = b'GENERIC GAME DISK       1.0 '
+    _sum_block(rdsk)
+    part = bytearray(BLOCK)
+    struct.pack_into('>4s5I', part, 0, b'PART', SUMMED_LONGS, 0, RDB_HOST_ID, NO_BLOCK, PARTITION_BOOTABLE)
+    struct.pack_into('>2I', part, 24, NO_BLOCK, NO_BLOCK)
+    part[36:40] = b'\x03DH0'
+    struct.pack_into('>15I', part, 68, *([NO_BLOCK] * 15))
+    # DosEnvec: table size, longs per block, sector origin, heads, sectors per block, sectors,
+    # reserved blocks, prealloc, interleave, cylinders, buffers, buffer memory type, max
+    # transfer, DMA mask, boot priority, DOS type.
+    struct.pack_into('>17I', part, 128, 16, BLOCK // 4, 0, heads, 1, sectors, 2, 0, 0,
+                     1, cylinders - 1, FILESYSTEM_BUFFERS, 0, MAX_TRANSFER, DMA_MASK, 0, DOS_TYPE_OFS)
+    _sum_block(part)
+    header = bytearray(per_cylinder * BLOCK)
+    header[0:BLOCK] = rdsk
+    header[BLOCK:2 * BLOCK] = part
+    return header
+
+
 def write_hdf(path, files, volume, sectors=32, heads=1):
-    """files maps 'dir/sub/name' (forward slashes) to bytes. Returns the geometry (cylinders,
-    heads, sectors) a mounting configuration needs."""
+    """files maps 'dir/sub/name' (forward slashes) to bytes. Returns the disk geometry (cylinders,
+    heads, sectors), which the Rigid Disk Block also carries."""
     root = _Node(volume)
     for name, data in files.items():
         node = root
@@ -183,6 +229,8 @@ def write_hdf(path, files, volume, sectors=32, heads=1):
         block(root_block + 1 + page)[:] = bitmap
     image[0:4] = b'DOS\x00'
     struct.pack_into('>I', image, 8, root_block)
+    cylinders = total // per_cylinder + 1
     with open(path, 'wb') as output:
+        output.write(_disk_header(cylinders, heads, sectors))
         output.write(image)
-    return total // per_cylinder, heads, sectors
+    return cylinders, heads, sectors
