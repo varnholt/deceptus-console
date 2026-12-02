@@ -3,6 +3,9 @@
 #include "arith.h"
 #include "deceptus/physics.h"
 
+/* the rope's gravity in rooms that set no player gravity. */
+#define ROPE_GRAVITY_DEFAULT 4
+
 /* exact 16x16 products where both factors fit; 16-bit cpus otherwise pay a 32-bit multiply call. */
 static DeceptusU32 square(DeceptusI32 value)
 {
@@ -217,7 +220,8 @@ DeceptusU8 deceptusGrabRopesInit(DeceptusEngine* engine)
 {
    const DeceptusMechanismDef* definition;
    DeceptusGrabRope* rope;
-   DeceptusU8 index, node;
+   DeceptusFixed rest, stretch;
+   DeceptusU8 index, node, gravity;
    memset(&engine->grab_ropes, 0, sizeof(engine->grab_ropes));
    for (index = 0; index < engine->mechanisms.count; ++index)
    {
@@ -235,11 +239,17 @@ DeceptusU8 deceptusGrabRopesInit(DeceptusEngine* engine)
       rope->mechanism_index = index;
       rope->node_count = (DeceptusU8)definition->value;
       rope->dynamic_solids = ropeDynamicSolids(engine, definition);
-      for (node = 0; node < rope->node_count; ++node)
+      /* the rope starts hanging at rest: each link is stretched by half the gravity per node below
+         it, the shape the tick settles into after many seconds of bouncing from unstretched links. */
+      gravity = engine->room->player_gravity ? engine->room->player_gravity : ROPE_GRAVITY_DEFAULT;
+      rest = (DeceptusFixed)(definition->bounds.height * 16 / rope->node_count);
+      rope->x[0] = rope->previous_x[0] = DECEPTUS_FIXED(definition->bounds.x);
+      rope->y[0] = rope->previous_y[0] = DECEPTUS_FIXED(definition->bounds.y) + 8;
+      for (node = 1; node < rope->node_count; ++node)
       {
-         rope->x[node] = rope->previous_x[node] = DECEPTUS_FIXED(definition->bounds.x);
-         rope->y[node] = rope->previous_y[node] = DECEPTUS_FIXED(definition->bounds.y) + 8 +
-                                                  (DeceptusFixed)((DeceptusI32)definition->bounds.height * 16 * node / rope->node_count);
+         stretch = (DeceptusFixed)((DeceptusU16)gravity * (rope->node_count - node) / 2);
+         rope->x[node] = rope->previous_x[node] = rope->x[0];
+         rope->y[node] = rope->previous_y[node] = rope->y[node - 1] + rest + stretch;
       }
       ropeMeasure(rope);
    }
@@ -290,7 +300,7 @@ void deceptusGrabRopesTick(DeceptusEngine* engine)
             vx -= vx / 10;
             vy -= vy / 10;
          }
-         vy += engine->room->player_gravity ? engine->room->player_gravity : 4;
+         vy += engine->room->player_gravity ? engine->room->player_gravity : ROPE_GRAVITY_DEFAULT;
          if (vx > 127)
          {
             vx = 127;

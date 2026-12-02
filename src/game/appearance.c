@@ -167,6 +167,23 @@ static DeceptusU8 backMechanismSprites(const DeceptusEngine* engine, DeceptusApp
    return 1;
 }
 
+/* a rope never reaches farther from its anchor than its length, and a piece's cell than ROPE_LINK_CELL
+   around it: a rope wholly off screen draws nothing. */
+static DeceptusU8 ropeOnScreen(const DeceptusEngine* engine, DeceptusU8 rope, DeceptusU16 length)
+{
+   DeceptusI16 x, y;
+   DeceptusU8 node;
+   node = 1;
+   if (!deceptusGrabRopePointFrom(engine, rope, 0, &node, &x, &y))
+   {
+      return 0;
+   }
+   return ((DeceptusI32)x + length + ROPE_LINK_CELL > engine->camera_x) &&
+          ((DeceptusI32)x - length - ROPE_LINK_CELL < (DeceptusI32)engine->camera_x + engine->video.width) &&
+          ((DeceptusI32)y + length + ROPE_LINK_CELL > engine->camera_y) &&
+          ((DeceptusI32)y - length - ROPE_LINK_CELL < (DeceptusI32)engine->camera_y + engine->video.height);
+}
+
 /* each piece runs between two points along the rope: the knot piece from the anchor, then plain
  * links, the last one ending at the rope's end. */
 static DeceptusU8 ropeSprites(const DeceptusEngine* engine, DeceptusAppearanceOutput* output)
@@ -177,6 +194,10 @@ static DeceptusU8 ropeSprites(const DeceptusEngine* engine, DeceptusAppearanceOu
    for (rope = 0; rope < engine->grab_ropes.count; ++rope)
    {
       length = deceptusGrabRopeLength(engine, rope);
+      if (!ropeOnScreen(engine, rope, length))
+      {
+         continue;
+      }
       node = 1;
       deceptusGrabRopePointFrom(engine, rope, 0, &node, &x0, &y0);
       for (distance = 0; distance < length; distance += covered)
