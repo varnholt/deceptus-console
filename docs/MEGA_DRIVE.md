@@ -299,6 +299,11 @@ SNES's three): every segment costs the rope solve two square roots, a division
 and collision checks per tick. The route replays unchanged with the shorter
 chain; route 50,325 to 48,669 display frames.
 
+Twelve segments later replaced the six (on the Amiga too): a rope with fewer
+than twelve nodes never comes to rest. Its long links keep a 1/16 px rounding
+cycle going, so it never counts as settled and runs its full solve every tick for
+good. Twelve nodes rest within seconds of being let go and then cost nothing.
+
 A scroll column was still loaded cell by cell, each walking its run-length row
 from the start. Each window row now keeps a cursor at the left and at the right
 edge column (`SmdRowCursor`), so the next column is one step on; a column left of
