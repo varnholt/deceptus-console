@@ -3,6 +3,7 @@
  * a row as FT2 does, and remember their last non-zero parameter per channel. panning is left out:
  * the consoles play the song in mono. */
 #include "deceptus/song.h"
+#include "arith.h"
 #include "songfrequencies.h"
 
 /* XM's linear period of C-0 and of the note that plays at 8363 Hz (C-4), in 1/64 semitones. */
@@ -610,6 +611,7 @@ static DeceptusU8 envelopeStep(SongChannel* channel)
    const SongEnvelope* envelope;
    DeceptusU8 point, value;
    DeceptusU16 start, end;
+   DeceptusI16 rise, elapsed;
    envelope = &channel->instrument->volume;
    point = channel->envelope_point;
    while ((point + 1 < envelope->count) && (channel->envelope_tick >= envelope->ticks[point + 1]))
@@ -625,9 +627,11 @@ static DeceptusU8 envelopeStep(SongChannel* channel)
    {
       start = envelope->ticks[point];
       end = envelope->ticks[point + 1];
-      value = (DeceptusU8)(envelope->values[point] + ((DeceptusI16)(envelope->values[point + 1] - envelope->values[point]) *
-                                                      (DeceptusI16)(channel->envelope_tick - start)) /
-                                                        (DeceptusI16)(end - start));
+      /* the ticks ascend below 32768 (tools/song_assets.py): end - start is positive and the quotient
+         lies between the two values, which the hardware divide of a 16-bit cpu reaches exactly. */
+      rise = (DeceptusI16)(envelope->values[point + 1] - envelope->values[point]);
+      elapsed = (DeceptusI16)(channel->envelope_tick - start);
+      value = (DeceptusU8)(envelope->values[point] + arithDivS32U16(arithMulS16(rise, elapsed), (DeceptusU16)(end - start)));
    }
    if (channel->key_on && (envelope->flags & SONG_ENVELOPE_SUSTAIN) && (channel->envelope_tick == envelope->ticks[envelope->sustain]))
    {

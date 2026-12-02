@@ -27,7 +27,10 @@ This matters because its right-facing muzzle starts inside the body bounds.
 ## Projectile collisions
 
 `src/game/enemies.c` advances projectiles in eight bounded substeps, each less
-than one pixel under the shared velocity limit. Arrows use their existing point
+than one pixel under the shared velocity limit. The substep positions move
+monotonically, so the area spanning the first and the last holds all of them: when
+nothing blocks that area the projectile moves the whole step at once, and only a
+blocked sweep walks the substeps to find where it stops. Arrows use their existing point
 collision representation. Both arrows and cannonballs collide with solid tiles,
 wooden one-way floor tiles and active dynamic mechanisms, including collapsing
 platforms. Collapsed/disabled platforms do not block them.

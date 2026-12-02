@@ -283,17 +283,70 @@ static void fireArrow(DeceptusEngine* engine, const DeceptusEntity* trap, const 
    }
 }
 
+/* 1 when a projectile occupying area would stop: outside the room, in a mechanism solid to
+ * projectiles, or over a solid or one-way cell. every test only grows with the area. */
+static DeceptusU8 projectileBlocked(const DeceptusEngine* engine, const DeceptusRect* area)
+{
+   DeceptusI16 row, column;
+   if ((area->x < 0) || (area->y < 0) || (area->x + area->width > engine->room->columns * 8) ||
+       (area->y + area->height > engine->room->rows * 8) || deceptusMechanismProjectileSolid(&engine->mechanisms, area))
+   {
+      return 1;
+   }
+   for (row = area->y / 8; row <= (area->y + area->height - 1) / 8; ++row)
+   {
+      for (column = area->x / 8; column <= (area->x + area->width - 1) / 8; ++column)
+      {
+         /* source level.cpp builds closed chain loops for one-way tiles.
+          * gamecontactlistener.cpp exempts only players, not projectiles. */
+         if (deceptusCell(engine->room, column, row) & (DECEPTUS_SOLID | DECEPTUS_ONE_WAY))
+         {
+            return 1;
+         }
+      }
+   }
+   return 0;
+}
+
+static DeceptusI16 sweepStart(DeceptusI16 first, DeceptusI16 last)
+{
+   return (first < last) ? first : last;
+}
+
+static DeceptusI16 sweepSize(DeceptusI16 first, DeceptusI16 last, DeceptusI16 size)
+{
+   return (DeceptusI16)(((first < last) ? (last - first) : (first - last)) + size);
+}
+
 static DeceptusU8 projectileMove(DeceptusEngine* engine, DeceptusProjectile* arrow)
 {
-   DeceptusFixed start_x, start_y, next_x, next_y;
-   DeceptusI16 step, row, column;
+   DeceptusFixed start_x, start_y, next_x, next_y, first_x, first_y;
+   DeceptusI16 step;
    DeceptusU8 radius;
-   DeceptusRect point;
+   DeceptusRect point, sweep;
    start_x = arrow->x;
    start_y = arrow->y;
    radius = arrow->kind == DECEPTUS_CANNONBALL ? 10 : 0;
    point.width = radius ? radius * 2 : 1;
    point.height = point.width;
+   /* the step positions move monotonically from step 1 to step 8, so the area spanning those two
+    * holds every step's area; when nothing blocks it, no step stops and the result is step 8. */
+   first_x = start_x + arrow->velocity_x / 8;
+   first_y = start_y + arrow->velocity_y / 8;
+   next_x = start_x + arrow->velocity_x;
+   next_y = start_y + arrow->velocity_y;
+   point.x = deceptusFloor(next_x) - radius;
+   point.y = deceptusFloor(next_y) - radius;
+   sweep.x = sweepStart(deceptusFloor(first_x) - radius, point.x);
+   sweep.y = sweepStart(deceptusFloor(first_y) - radius, point.y);
+   sweep.width = sweepSize(deceptusFloor(first_x) - radius, point.x, point.width);
+   sweep.height = sweepSize(deceptusFloor(first_y) - radius, point.y, point.height);
+   if (projectileBlocked(engine, &sweep) == 0)
+   {
+      arrow->x = next_x;
+      arrow->y = next_y;
+      return 1;
+   }
    /* each step is less than a pixel under the shared <8px/tick limit. this
     * also catches thin dynamic floors without adding a projectile body pool. */
    for (step = 1; step <= 8; ++step)
@@ -302,24 +355,10 @@ static DeceptusU8 projectileMove(DeceptusEngine* engine, DeceptusProjectile* arr
       next_y = start_y + arrow->velocity_y * step / 8;
       point.x = deceptusFloor(next_x) - radius;
       point.y = deceptusFloor(next_y) - radius;
-      if (point.x < 0 || point.y < 0 || point.x + point.width > engine->room->columns * 8 ||
-          point.y + point.height > engine->room->rows * 8 || deceptusMechanismProjectileSolid(&engine->mechanisms, &point))
+      if (projectileBlocked(engine, &point))
       {
          arrow->active = 0;
          return 0;
-      }
-      for (row = point.y / 8; row <= (point.y + point.height - 1) / 8; ++row)
-      {
-         for (column = point.x / 8; column <= (point.x + point.width - 1) / 8; ++column)
-         {
-            /* source level.cpp builds closed chain loops for one-way tiles.
-             * gamecontactlistener.cpp exempts only players, not projectiles. */
-            if (deceptusCell(engine->room, column, row) & (DECEPTUS_SOLID | DECEPTUS_ONE_WAY))
-            {
-               arrow->active = 0;
-               return 0;
-            }
-         }
       }
       arrow->x = next_x;
       arrow->y = next_y;

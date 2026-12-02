@@ -35,6 +35,39 @@ static void emit(DeceptusMechanismSet* set, DeceptusU16 source_id, DeceptusU8 ki
 #include "switchanimation.c"
 #include "wind.c"
 
+/* the kinds deceptusMechanismsTick has work for whatever their timings: a tick of their own, or a
+   reaction to the player. */
+#define KIND_BIT(kind) (1UL << (kind))
+#define TICKING_KINDS                                                                                                                     \
+   (KIND_BIT(DECEPTUS_MECH_DOOR) | KIND_BIT(DECEPTUS_MECH_DESTRUCTIBLE) | KIND_BIT(DECEPTUS_MECH_LEVER) |                                 \
+    KIND_BIT(DECEPTUS_MECH_CHECKPOINT) | KIND_BIT(DECEPTUS_MECH_SENSOR) | KIND_BIT(DECEPTUS_MECH_WIND) | KIND_BIT(DECEPTUS_MECH_DAMAGE) | \
+    KIND_BIT(DECEPTUS_MECH_SPIKES))
+
+/* lists the mechanisms deceptusMechanismsTick visits. the others would only record whether the
+   player overlaps them, which only checkpoints and sensors read. a switch whose only work is its
+   animation is marked, so the tick can pass it while it is settled; a moving one takes the full
+   visit, whose overlap record nothing reads. kinds and timings stay fixed
+   until the next init or configure, which list again. */
+static void listTickMechanisms(DeceptusMechanismSet* set)
+{
+   DeceptusU8 index, kind, timed;
+   set->tick_count = 0;
+   for (index = 0; index < set->count; ++index)
+   {
+      kind = set->definitions[index].kind;
+      timed = (set->timings != 0) ? (DeceptusU8)(set->timings[index].flags & (DECEPTUS_TIMED_ANIMATION | DECEPTUS_TIMED_INTERVAL)) : 0;
+      if (((TICKING_KINDS & KIND_BIT(kind)) != 0) || ((set->timings != 0) && (kind == DECEPTUS_MECH_COLLAPSING)))
+      {
+         set->tick_entries[set->tick_count++] = index;
+      }
+      else if (timed != 0)
+      {
+         set->tick_entries[set->tick_count++] =
+            (DeceptusU8)((timed == DECEPTUS_TIMED_ANIMATION) ? (index | MECHANISM_TICK_SWITCH_ONLY) : index);
+      }
+   }
+}
+
 DeceptusI16 deceptusMechanismFind(const DeceptusMechanismSet* set, DeceptusU16 source_id)
 {
    DeceptusU16 index;
@@ -67,6 +100,10 @@ DeceptusU8 deceptusMechanismsInit(
       if (definitions[index].flags & MECHANISM_IN_FRONT)
       {
          set->front_indices[set->front_count++] = (DeceptusU8)index;
+      }
+      if (definitions[index].kind >= MECHANISM_KIND_LIMIT)
+      {
+         return 0;
       }
       if (definitions[index].target_first > target_count ||
           definitions[index].target_count > target_count - definitions[index].target_first)
@@ -117,6 +154,7 @@ DeceptusU8 deceptusMechanismsInit(
          default:
             break;
       }
+      set->kinds |= KIND_BIT(definitions[index].kind);
       set->states[index].enabled = definitions[index].enabled != 0;
       set->states[index].visible = 1;
       set->states[index].active = set->states[index].enabled;
@@ -134,6 +172,7 @@ DeceptusU8 deceptusMechanismsInit(
          set->states[index].visible = 0;
       }
    }
+   listTickMechanisms(set);
    return 1;
 }
 
@@ -159,6 +198,7 @@ void deceptusMechanismsConfigure(DeceptusMechanismSet* set, const DeceptusMechan
       }
       state->target_frame = state->frame;
    }
+   listTickMechanisms(set);
 }
 
 DeceptusU8 deceptusMechanismEnable(DeceptusMechanismSet* set, DeceptusU16 source_id, DeceptusU8 enabled)
@@ -201,15 +241,22 @@ DeceptusU8 deceptusMechanismEnable(DeceptusMechanismSet* set, DeceptusU16 source
 void deceptusMechanismsTick(DeceptusMechanismSet* set, const DeceptusRect* player, DeceptusU8 interact_pressed)
 {
    DeceptusU16 index;
-   DeceptusU8 inside, entering;
+   DeceptusU8 entry, inside, entering;
    DeceptusMechanismState* state;
    const DeceptusMechanismDef* definition;
    set->event_count = 0;
    set->overflow = 0;
-   for (index = 0; index < set->count; ++index)
+   for (entry = 0; entry < set->tick_count; ++entry)
    {
+      index = (DeceptusU16)(set->tick_entries[entry] & MECHANISM_TICK_INDEX);
       definition = &set->definitions[index];
       state = &set->states[index];
+      /* animateSwitch, all a switch-only visit does, changes nothing on a settled switch without a
+         queued change. */
+      if ((set->tick_entries[entry] & MECHANISM_TICK_SWITCH_ONLY) && (state->frame == state->target_frame) && (state->pending_count == 0))
+      {
+         continue;
+      }
       inside = overlaps(player, &definition->bounds);
       entering = inside && !state->inside;
       if (definition->kind == DECEPTUS_MECH_DOOR)

@@ -137,6 +137,10 @@ DeceptusU8 crushersTick(DeceptusMechanismSet* set, const DeceptusRect* bounds)
    {
       return 0;
    }
+   if (!MECHANISM_KIND_PRESENT(set, MECHANISM_CRUSHER))
+   {
+      return 0;
+   }
    for (index = 0; index < set->count; ++index)
    {
       if (set->definitions[index].kind == MECHANISM_CRUSHER)

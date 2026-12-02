@@ -13,6 +13,8 @@ KEYS = 96
 NO_SAMPLE = 255
 ENVELOPE_SUSTAIN, ENVELOPE_LOOP = 1, 2
 XM_ENVELOPE_ON, XM_ENVELOPE_SUSTAIN, XM_ENVELOPE_LOOP = 1, 2, 4
+# the player interpolates envelopes in signed 16-bit arithmetic (src/audio/song.c).
+ENVELOPE_TICK_MAX = 32767
 LOOP_FORWARD, LOOP_PINGPONG = 1, 2
 SAMPLE_16_BIT = 16
 
@@ -79,8 +81,12 @@ def parse_xm(data):
         instrument['fadeout'] = struct.unpack_from('<H', data, offset + 239)[0]
         if (envelope_type & XM_ENVELOPE_ON) and point_count:
             point_count = min(point_count, 12)
+            ticks = [points[index * 2] for index in range(point_count)]
+            if any(later <= earlier for earlier, later in zip(ticks, ticks[1:])) or ticks[-1] > ENVELOPE_TICK_MAX:
+                # the player divides by the distance of two points, in 16-bit arithmetic.
+                raise ValueError(f'instrument {len(instruments)}: volume envelope ticks must ascend below 32768: {ticks}')
             instrument['envelope'] = dict(
-                ticks=[points[index * 2] for index in range(point_count)],
+                ticks=ticks,
                 values=[min(points[index * 2 + 1], 64) for index in range(point_count)],
                 sustain=min(sustain, point_count - 1), loop_start=min(loop_start, point_count - 1),
                 loop_end=min(loop_end, point_count - 1),

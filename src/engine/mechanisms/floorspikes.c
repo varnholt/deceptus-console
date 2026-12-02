@@ -20,7 +20,26 @@
  * that is speed 35 * longest 120 * 256 / 60 ticks, divided by the frame's own time. */
 #define FRACTION_ONE 256
 #define FRAME_STEP_NUMERATOR (35L * 120L * FRACTION_ONE / 60L)
-static const DeceptusU8 frame_times[FLOOR_SPIKES_FRAMES] = {1, 50, 50, 50, 100, 100, 120, 30, 30, 30, 30, 30, 30, 30, 30};
+/* each frame's step, divided here at compile time: a 32-bit division per spike and tick is a slow
+ * library call on CPUs without a divide instruction for it. */
+#define FRAME_STEP(time) ((DeceptusU16)(FRAME_STEP_NUMERATOR / (time)))
+static const DeceptusU16 frame_steps[FLOOR_SPIKES_FRAMES] = {
+   FRAME_STEP(1),
+   FRAME_STEP(50),
+   FRAME_STEP(50),
+   FRAME_STEP(50),
+   FRAME_STEP(100),
+   FRAME_STEP(100),
+   FRAME_STEP(120),
+   FRAME_STEP(30),
+   FRAME_STEP(30),
+   FRAME_STEP(30),
+   FRAME_STEP(30),
+   FRAME_STEP(30),
+   FRAME_STEP(30),
+   FRAME_STEP(30),
+   FRAME_STEP(30)
+};
 
 #define PHASE_RETRACTING 0
 #define PHASE_EXTRACTING 1
@@ -30,7 +49,7 @@ static void advance(DeceptusMechanismState* state, DeceptusU8 limit)
 {
    DeceptusU16 position, step;
    position = (DeceptusU16)(state->frame * FRACTION_ONE + state->fraction);
-   step = (DeceptusU16)(FRAME_STEP_NUMERATOR / frame_times[state->frame]);
+   step = frame_steps[state->frame];
    position = (DeceptusU16)(position + step);
    if (position > limit * FRACTION_ONE)
    {
@@ -155,6 +174,10 @@ DeceptusU16 floorSpikesTick(DeceptusMechanismSet* set, const DeceptusRect* bound
    DeceptusU8 touched;
    damage = 0;
    if (set->timings == 0)
+   {
+      return 0;
+   }
+   if (!MECHANISM_KIND_PRESENT(set, MECHANISM_FLOOR_SPIKES))
    {
       return 0;
    }

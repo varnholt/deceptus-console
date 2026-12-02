@@ -13,6 +13,8 @@
 #define FRAME_RATE 4992
 /* the shortest period Paula's DMA keeps up with. */
 #define PERIOD_MIN 124
+/* the period of frequency 0: too slow to hear. */
+#define PERIOD_SILENT 0xffff
 /* the cues are resampled to PAULA_CLOCK / CUE_PERIOD (tools/build_amiga_opening.py). */
 #define CUE_PERIOD 443
 #define CUE_CHANNEL 3
@@ -29,11 +31,20 @@ typedef struct Channel
    const DeceptusI8* loop;
    DeceptusU16 loop_words;
    DeceptusU8 state;
+   /* the last frequency the song gave the channel and its Paula period. */
+   DeceptusU32 frequency;
+   DeceptusU16 period;
 } Channel;
 
 static DeceptusI8 silence[2] CHIP;
 static SongPlayer player;
-static Channel channels[CHANNELS];
+/* frequency 0 has the period PERIOD_SILENT, so the cached pair starts consistent. */
+static Channel channels[CHANNELS] = {
+   {0, 0, STATE_IDLE, 0, PERIOD_SILENT},
+   {0, 0, STATE_IDLE, 0, PERIOD_SILENT},
+   {0, 0, STATE_IDLE, 0, PERIOD_SILENT},
+   {0, 0, STATE_IDLE, 0, PERIOD_SILENT}
+};
 static volatile DeceptusU8 playing;
 /* the cue that next starts on CUE_CHANNEL, and the frames the cue sounding there has left. */
 static const SoundEffect* volatile cue_pending;
@@ -102,7 +113,7 @@ static DeceptusU16 period(DeceptusU32 frequency)
    DeceptusU32 value;
    if (frequency == 0)
    {
-      return 0xffff;
+      return PERIOD_SILENT;
    }
    value = (PAULA_CLOCK << SONG_FREQUENCY_SHIFT) / frequency;
    if (value < PERIOD_MIN)
@@ -110,6 +121,18 @@ static DeceptusU16 period(DeceptusU32 frequency)
       return PERIOD_MIN;
    }
    return value > 0xffffUL ? 0xffff : (DeceptusU16)value;
+}
+
+/* a note keeps its frequency over many blanks; the division in period() is a slow library call on
+ * the 68000, so it runs only when the frequency changes. */
+static DeceptusU16 channelPeriod(Channel* channel, DeceptusU32 frequency)
+{
+   if (frequency != channel->frequency)
+   {
+      channel->frequency = frequency;
+      channel->period = period(frequency);
+   }
+   return channel->period;
 }
 
 static void applySong(void)
@@ -132,7 +155,7 @@ static void applySong(void)
          output->started = 0;
          startMusic(index, output);
       }
-      hardware->aud[index].ac_per = period(output->frequency);
+      hardware->aud[index].ac_per = channelPeriod(&channels[index], output->frequency);
       hardware->aud[index].ac_vol = output->volume;
    }
 }
