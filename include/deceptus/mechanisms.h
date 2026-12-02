@@ -31,6 +31,9 @@
 #define MECHANISM_FLOOR_SPIKES 17
 /* a spiked ball swinging on a chain from its anchor tile (spikeball.h). */
 #define MECHANISM_SPIKE_BALL 18
+/* one bit per kind in DeceptusMechanismSet kinds; init refuses a kind at or above the limit. */
+#define MECHANISM_KIND_LIMIT 32
+#define MECHANISM_KIND_PRESENT(set, kind) (((set)->kinds & (1UL << (kind))) != 0)
 #define SPIKE_BALL_CAPACITY 2
 #define DECEPTUS_TIMED_ANIMATION 1
 #define DECEPTUS_TIMED_INTERVAL 2
@@ -41,6 +44,9 @@
 #define DECEPTUS_MECH_RIGHT_ALIGNED 8
 /* drawn in front of the player: the source draws mechanisms above the player's depth (20) after her. */
 #define MECHANISM_IN_FRONT 64
+/* a tick entry's flag above every mechanism index (DECEPTUS_MECHANISM_CAPACITY is 32). */
+#define MECHANISM_TICK_SWITCH_ONLY 128
+#define MECHANISM_TICK_INDEX 127
 #define DECEPTUS_MECH_ENTER 1
 #define DECEPTUS_MECH_LEAVE 2
 #define DECEPTUS_MECH_ENABLED 3
@@ -141,6 +147,12 @@ typedef struct DeceptusMechanismSet
    DeceptusU8 overflow;
    DeceptusU8 solid_count;
    DeceptusU8 solid_indices[DECEPTUS_MECHANISM_CAPACITY];
+   /* the mechanisms deceptusMechanismsTick visits, in index order: each entry an index, with
+      MECHANISM_TICK_SWITCH_ONLY set when the visit only steps its switch animation. */
+   /* the kinds the room holds, as bits for MECHANISM_KIND_PRESENT: ticks for absent kinds return at once. */
+   DeceptusU32 kinds;
+   DeceptusU8 tick_count;
+   DeceptusU8 tick_entries[DECEPTUS_MECHANISM_CAPACITY];
    DeceptusU32 solid_mask, solid_outside;
    DeceptusU32 solid_columns[DECEPTUS_SOLID_BIN_COUNT];
    DeceptusU32 solid_rows[DECEPTUS_SOLID_BIN_COUNT];

@@ -58,6 +58,10 @@ void checkpointClocksTick(DeceptusMechanismSet* set)
 {
    DeceptusMechanismState* state;
    DeceptusU16 index;
+   if (!MECHANISM_KIND_PRESENT(set, DECEPTUS_MECH_CHECKPOINT))
+   {
+      return;
+   }
    for (index = 0; index < set->count; ++index)
    {
       if (set->definitions[index].kind != DECEPTUS_MECH_CHECKPOINT)

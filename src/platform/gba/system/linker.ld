@@ -12,11 +12,12 @@ SECTIONS
         KEEP(*(.text.reset))
         *(.romtext*)
         *enemies.o(.text.deceptusEnemiesInit .text.deceptusEnemiesRender)
-        *mechanisms.o(.text.deceptusMechanismsInit .text.deceptusMechanismsConfigure .text.bindSolidMechanism)
+        *mechanisms.o(.text.deceptusMechanismsInit .text.deceptusMechanismsConfigure .text.bindSolidMechanism .text.listTickMechanisms)
         *mechanisms.o(.text.deceptusMechanismFind .text.deceptusMechanismHit .text.deceptusMechanismEnable)
         *deceptus.o(.text.deceptusInit .text.deceptusPlacePlayer)
         *grabrope.o(.text.deceptusGrabRopesInit .text.deceptusGrabRopeLength .text.deceptusGrabRopePointAt)
         *playerrope.o(.text.deceptusPlayerRopeReset .text.playerRopeMove)
+        *main.o(.text.hudText .text.hudCue)
         *(EXCLUDE_FILE (*world.o *enemies.o *deceptus.o *mechanisms.o *main.o *grabrope.o *playerrope.o) .text*)
         *(.rodata*)
         . = ALIGN(4);

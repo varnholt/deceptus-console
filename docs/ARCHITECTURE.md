@@ -190,6 +190,15 @@ retain all relevant candidates. The index belongs to the caller-owned set and
 allocates no memory; changing definition bounds or kinds requires reinitializing
 the set. This optimization serves every backend and contains no story rules.
 
+Binding and timing configuration also list the mechanisms the per-tick update has
+work for, in index order: kinds with a tick of their own or a reaction to the
+player, and anything carrying an interval or animation timing. The rest would only
+record whether the player overlaps them, which only checkpoints and sensors read.
+A switch whose only work is its animation is passed while it is settled. A mask of
+the kinds a room holds lets the clock, crusher and floor-spike ticks return at once
+in rooms without them. Both lists change no behaviour; they spare the 16-bit CPUs
+a visit per mechanism and tick.
+
 Use matching source basenames for future enemy ports, such as `blob_2.c` for
 `blob_2.lua`. Keep source object ids, properties and state meanings. The C90,
 fixed-point and fixed-capacity constraints can change representation, but should
@@ -305,6 +314,10 @@ plays after a tick (sample, start offset, frequency in 1/256 Hz, volume); a
 platform turns that into sound. `songAdvance` steps the song for one display frame
 at the display's real rate, so a platform calls it from a timer or scanline
 interrupt and the music keeps time however long the game takes for a frame.
+Envelope interpolation uses the `arith.h` primitives, so a 68000 divides with its
+own instruction instead of a library call; `tools/song_assets.py` rejects envelopes
+whose ticks do not ascend below 32768, which keeps that division exact. The Amiga
+driver keeps each channel's Paula period until the song changes its frequency.
 
 Which track plays follows the original (`include/deceptus/music.h`,
 `src/game/music.c`): the title and the pause menus play the menu track, a level its
