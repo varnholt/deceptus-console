@@ -478,7 +478,7 @@ that brings new sprite tiles.
 The Mausoleum's grab rope has 22 nodes. Its physics and drawing cost the 65816
 more than twenty display frames per simulation tick, so the SNES tooling caps
 grab ropes at three nodes (`SNES_ROPE_SEGMENTS` in `snes_tutorial_assets.py`;
-the Amiga uses six). The rope still swings; it bends at two joints instead of
+the Amiga and the Mega Drive use twelve). The rope still swings; it bends at two joints instead of
 21. Node k of n rests at k / n of the rope height, so fewer nodes would lift the
 lowest node and the rope could no longer be reached from the floor. The shared
 cap (`capped_rope` in `world_export.py`) therefore stretches the height so the

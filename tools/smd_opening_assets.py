@@ -181,9 +181,9 @@ def compile_font(data,writer):
             'const SmdFontGlyph smd_font_glyphs[95] = {'+','.join('{'+str(tile)+','+str(columns)+'}' for tile,columns in glyphs)+'};'],len(payload)//32
 
 
-# grab rope physics runs every tick per node: room 22's 22-node rope cost the 68000 about two display
-# frames per tick and its pieces' points another. six segments, as on the Amiga, settle the same way.
-SMD_ROPE_SEGMENTS=6
+# grab rope physics runs every tick per node while the rope moves, so the 68000 caps the nodes as on
+# the Amiga (AMIGA_ROPE_SEGMENTS): fewer than 12 never come to rest and cost their full tick forever.
+SMD_ROPE_SEGMENTS=12
 
 
 def compile_opening(data,output,metadata_source,rooms=26):

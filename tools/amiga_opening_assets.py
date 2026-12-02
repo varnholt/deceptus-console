@@ -29,8 +29,10 @@ RESOURCE_NORMAL_BYTES = 228 * 1024
 RESOURCE_CHIP_BYTES = 288 * 1024
 
 
-# grab rope physics runs every tick per node; on a 68000 a rope settles fine with fewer nodes.
-AMIGA_ROPE_SEGMENTS = 6
+# grab rope physics runs every tick per node while the rope moves, so the 68000 caps the nodes. a
+# rope with fewer than 12 nodes never comes to rest: its long links keep a 1/16 px rounding cycle
+# going, and the rope costs its full tick forever. 12 nodes rest within seconds and then cost nothing.
+AMIGA_ROPE_SEGMENTS = 12
 
 
 def amiga_recipes(recipes):
