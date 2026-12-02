@@ -149,7 +149,23 @@ def pack_room(data, recipe, source, images, records, families, output, sword=Fal
     colors = fit_palette(image, actor_sheet)
     # UI text needs an exact white slot, independently of the room's colours.
     colors[-1] = (255, 255, 255)
-    background = map_image(image, colors)
+    sky = np.asarray(Image.open(source / storm_sky.MASK)) >= 128
+    # the thunderstorm's lit sky colours follow the palette. thunderstormoverlay.cpp lights only the
+    # sky, so every other pixel (scenery in front of the sky, the foreground, sprites) that maps to a
+    # lit colour takes the nearest unlit one instead and stays dark during a flash.
+    storm = storm_sky.lit_entries(np.asarray(map_image(image, colors)), Image.fromarray((sky * 255).astype(np.uint8)),
+                                  excluded={0, len(colors) - 1})
+
+    def unlit_outside(frame, shown_sky):
+        """frame's palette indices; only pixels where shown_sky is set may use a lit colour."""
+        indices = np.asarray(map_image(frame, colors))
+        if shown_sky is not None and shown_sky.all():
+            return indices
+        unlit = np.asarray(map_image(frame, colors, storm))
+        return unlit if shown_sky is None else np.where(shown_sky, indices, unlit)
+
+    background = Image.fromarray(unlit_outside(image, sky), mode='P')
+    background.putpalette(np.asarray(colors, dtype=np.uint8).flatten().tolist())
     output.mkdir(parents=True, exist_ok=True)
     background.save(output / ('background-sword-preview.png' if sword else 'background-preview.png'))
     native_background = planar(np.pad(np.asarray(background),
@@ -158,16 +174,12 @@ def pack_room(data, recipe, source, images, records, families, output, sword=Fal
     archive = Archive()
     palette = [(int(r) // 17) << 8 | (int(g) // 17) << 4 | int(b) // 17
                for r, g, b in colors]
-    # the thunderstorm's lit sky colours follow the palette. sprites share the palette, so their pixels
-    # take the nearest unlit colour instead (map_image below) and stay dark, as in the original.
-    storm = storm_sky.lit_entries(np.asarray(background), Image.open(source / storm_sky.MASK),
-                                  excluded={0, len(colors) - 1})
     palette_offset = archive.append(struct.pack('>33H', *palette, len(storm)) + bytes(storm))
     patterns, lookup = [bytes(48)], {bytes(48): 0}
 
-    def cells(frame, opaque):
+    def cells(frame, opaque, shown_sky=None):
         rgba = np.asarray(frame.convert('RGBA'))
-        indices = np.asarray(map_image(frame, colors))
+        indices = unlit_outside(frame, shown_sky)
         mask = np.full(indices.shape, 255, dtype=np.uint8) if opaque else rgba[:, :, 3]
         result = np.zeros((frame.height // 8, frame.width // 8), dtype=np.uint16)
         for y in range(0, frame.height, 8):
@@ -181,13 +193,15 @@ def pack_room(data, recipe, source, images, records, families, output, sword=Fal
                 result[y // 8, x // 8] = lookup[packed]
         return result
 
-    background_cells = cells(image, True)
+    background_cells = cells(image, True, sky)
     foreground_cells = cells(foreground, False)
     background_offset = archive.rows(background_cells)
     foreground_offset = archive.rows(foreground_cells)
     clip_entries = []
     for clip in clips:
-        frames = np.concatenate([cells(frame, not clip.get('plane', 0))
+        x, y, width, height = clip['bounds']
+        clip_sky = None if clip.get('plane', 0) else sky[y:y + height, x:x + width]
+        frames = np.concatenate([cells(frame, not clip.get('plane', 0), clip_sky)
                                  for frame in clip['frames']])
         map_offset = archive.rows(frames)
         durations = clip.get('frame_durations', [])
