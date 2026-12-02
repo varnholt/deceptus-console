@@ -91,6 +91,15 @@ matching the mechanism build pattern. Compile that entry rather than its private
 fragments separately. This preserves existing compiler optimization and bounded
 runtime behavior while making ownership explicit.
 
+Enemies that only walk or float (rats, blobs, orbs) rest while they are more than
+384 pixels across or 288 pixels up or down from the player: farther than the
+largest console screen (320 x 224) can show, wherever the camera stands. The area
+is the same on every console, so where an enemy is never depends on the screen
+size. Shooters (cannons, arrow traps, frogs) keep their rhythm everywhere, and
+their projectiles fly on wherever they are. This deviates from the source, which
+updates every enemy in the room; a 16-bit CPU cannot afford that in the bigger
+rooms.
+
 ## Streamed room content
 
 `DeceptusAdventureInitWithRoomProvider` accepts a caller-owned room loader. The
