@@ -366,6 +366,26 @@ static DeceptusU8 projectileMove(DeceptusEngine* engine, DeceptusProjectile* arr
    return 1;
 }
 
+/* enemies that only walk or float act while the player could see them: within the largest
+ * console screen (320 x 224) of the player wherever the camera stands, plus a sprite's margin.
+ * the area is the same on every console, so where they are does not depend on the screen. */
+#define ACTIVE_HALF_WIDTH 384
+#define ACTIVE_HALF_HEIGHT 288
+
+static DeceptusU8 nearPlayer(const DeceptusEngine* engine, const DeceptusEntity* enemy)
+{
+   DeceptusI16 dx, dy;
+   dx = (DeceptusI16)(deceptusFloor(enemy->x) - deceptusFloor(engine->entities[0].x));
+   dy = (DeceptusI16)(deceptusFloor(enemy->y) - deceptusFloor(engine->entities[0].y));
+   return (dx > -ACTIVE_HALF_WIDTH) && (dx < ACTIVE_HALF_WIDTH) && (dy > -ACTIVE_HALF_HEIGHT) && (dy < ACTIVE_HALF_HEIGHT);
+}
+
+/* walkers and floaters rest while far away; shooters keep their rhythm so their shots still come. */
+static DeceptusU8 restsWhenFar(DeceptusU8 kind)
+{
+   return (kind == DECEPTUS_RAT) || (kind == DECEPTUS_BLOB_2) || (kind == DECEPTUS_ORB);
+}
+
 DeceptusU16 deceptusEnemiesTick(DeceptusEngine* engine)
 {
    DeceptusU16 index, muzzle, damage;
@@ -379,6 +399,10 @@ DeceptusU16 deceptusEnemiesTick(DeceptusEngine* engine)
       enemy = &engine->entities[index];
       if (!enemy->active || (enemy->kind != DECEPTUS_RAT && enemy->kind != DECEPTUS_ARROW_TRAP && enemy->kind != DECEPTUS_BLOB_2 &&
                              enemy->kind != DECEPTUS_CANNON_2 && enemy->kind != DECEPTUS_ORB && enemy->kind != DECEPTUS_FROG_BLUE))
+      {
+         continue;
+      }
+      if (restsWhenFar(enemy->kind) && (nearPlayer(engine, enemy) == 0))
       {
          continue;
       }
