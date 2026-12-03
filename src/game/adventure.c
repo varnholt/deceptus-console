@@ -30,6 +30,11 @@ DeceptusU16 deceptusAdventurePresentationFlags(const DeceptusAdventure* game)
    DeceptusI16 ward;
    DeceptusU16 flags;
    flags = game->flags;
+   /* the scene changes an action makes show once its message is closed, as the monk leaves after his talk. */
+   if (game->dialogue)
+   {
+      flags &= (DeceptusU16)~game->dialogue->set_flags;
+   }
    ward = deceptusMechanismFind(&game->campaign.engine.mechanisms, sword_ward_source_id);
    if (ward >= 0 && game->campaign.engine.mechanisms.states[ward].enabled)
    {

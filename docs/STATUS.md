@@ -61,7 +61,8 @@ of source content in `assets/game/` and builds without the main engine checkout.
 Implemented opening rules include source cellmate/bed text, the key and locker,
 taking the lever handle, installing it, operating supported linked mechanisms,
 room-state persistence, and the original darkness warning. The monk currently
-uses an idle pose. Crossroads links toggle immediately; the original camera and
+uses an idle pose and leaves, without the fade, once his talk is closed; scene
+changes an action makes show once its message is closed. Crossroads links toggle immediately; the original camera and
 timed cutscene sequence is not reproduced. Cannon Fodder's eleven blocks use
 the original inverse relationship to its lever; its camera/delayed cutscene is
 also simplified to immediate group toggling.
