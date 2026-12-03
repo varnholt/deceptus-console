@@ -2,15 +2,21 @@
  * DMA stops while the start registers are written, starts on the next blank (Paula latches the
  * start), and the blank after that writes the loop, or a silent word, for Paula to repeat. */
 #include "audio.h"
+#include "../system/system.h"
 #include <hardware/custom.h>
 #include <hardware/dmabits.h>
 #include "amiga_sounds.h"
 
 #define CHIP __attribute__((section(".MEMF_CHIP")))
 #define CHANNELS 4
-/* Paula's clock on a PAL machine, and its vertical blank rate in 1/SONG_FRAME_RATE_SCALE Hz. */
-#define PAULA_CLOCK 3546895UL
-#define FRAME_RATE 4992
+/* Paula's clock and the vertical blank rate in 1/SONG_FRAME_RATE_SCALE Hz, on a PAL and an NTSC
+   machine: notes keep their pitch and the song its tempo on both. */
+#define PAULA_CLOCK_PAL 3546895UL
+#define PAULA_CLOCK_NTSC 3579545UL
+#define FRAME_RATE_PAL 4992
+#define FRAME_RATE_NTSC 5994
+#define PAULA_CLOCK (amigaSystemIsPal() ? PAULA_CLOCK_PAL : PAULA_CLOCK_NTSC)
+#define FRAME_RATE (amigaSystemIsPal() ? FRAME_RATE_PAL : FRAME_RATE_NTSC)
 /* the shortest period Paula's DMA keeps up with. */
 #define PERIOD_MIN 124
 /* the period of frequency 0: too slow to hear. */
@@ -170,8 +176,8 @@ static void applyCue(void)
       loadChannel(CUE_CHANNEL, effect->data, effect->length, silence, 0);
       hardware->aud[CUE_CHANNEL].ac_per = CUE_PERIOD;
       hardware->aud[CUE_CHANNEL].ac_vol = SONG_VOLUME_MAX;
-      /* the samples at CUE_RATE over 50 frames a second, rounded up, plus the restart's two blanks. */
-      cue_frames = (DeceptusU16)(effect->length / (CUE_RATE / 50) + 3);
+      /* the samples at CUE_RATE over the frames a second, rounded up, plus the restart's two blanks. */
+      cue_frames = (DeceptusU16)(effect->length / (CUE_RATE / (amigaSystemIsPal() ? 50 : 60)) + 3);
    }
    else if (cue_frames && (--cue_frames == 0))
    {

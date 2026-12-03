@@ -239,6 +239,12 @@ static const AmigaGraphics* graphics;
 static const AmigaTileArchive* tiles;
 static DeceptusPlayerAnimation animation = DECEPTUS_PLAYER_ANIMATION_INITIALIZER;
 static volatile DeceptusI16 pending_buffer = -1;
+/* the display frame the page being drawn may show from (amigaOpeningVideoShowAt), and the one the
+   pending page may show from. */
+static DeceptusU32 requested_show;
+static volatile DeceptusU32 show_at;
+/* the display frame the latest page went up at. */
+static volatile DeceptusU32 shown_frame;
 static volatile DeceptusU32 video_frames;
 static DeceptusU16 palette[32], last_ticks, last_flags;
 /* the room palette with its thunderstorm-lit sky colours (storm_entries) at lit_level, and the level
@@ -261,6 +267,16 @@ static DeceptusU32 readLong(const DeceptusU8* bytes)
    return ((DeceptusU32)readWord(bytes) << 16) | readWord(bytes + 2);
 }
 
+/* the picture's first display line: the 224 rows sit in the middle of a PAL frame's 312 lines and as
+   high as the 262 of an NTSC frame allow. */
+#define DISPLAY_TOP_PAL 0x3c
+#define DISPLAY_TOP_NTSC 0x1c
+
+static DeceptusU16 displayTop(void)
+{
+   return amigaSystemIsPal() ? DISPLAY_TOP_PAL : DISPLAY_TOP_NTSC;
+}
+
 static DeceptusI16 tileFloor(DeceptusI16 value)
 {
    return value < 0 ? (DeceptusI16)(-((-(DeceptusI32)value + 15) / 16)) : value / 16;
@@ -276,11 +292,12 @@ static void waitBlitter(void)
 
 static void __attribute__((interrupt)) verticalBlank(void)
 {
-   if (pending_buffer >= 0)
+   if ((pending_buffer >= 0) && ((DeceptusI32)(video_frames + 1 - show_at) >= 0))
    {
       hardware->cop1lc = (ULONG)copper[pending_buffer];
       hardware->copjmp1 = 0;
       pending_buffer = -1;
+      shown_frame = video_frames + 1;
    }
    if (!loading)
    {
@@ -326,8 +343,26 @@ DeceptusU32 amigaOpeningVideoFrames(void)
    return video_frames;
 }
 
+void amigaOpeningVideoShowAt(DeceptusU32 frame)
+{
+   requested_show = frame;
+}
+
+DeceptusU32 amigaOpeningVideoShownFrame(void)
+{
+   DeceptusU32 frames;
+   if (pending_buffer < 0)
+   {
+      return shown_frame;
+   }
+   /* still waiting: it goes up at its frame, or at the next one if drawing ran past that. */
+   frames = video_frames + 1;
+   return (DeceptusI32)(frames - show_at) > 0 ? frames : show_at;
+}
+
 #ifdef AMIGA_PERFCOUNT
-/* PAL beam position as a running scanline count; re-read if a vertical blank lands in between. */
+/* the beam position as a running scanline count (313 lines a PAL frame, 263 an NTSC one); re-read if a
+   vertical blank lands in between. */
 static DeceptusU32 beamStamp(void)
 {
    DeceptusU32 frames;
@@ -337,7 +372,7 @@ static DeceptusU32 beamStamp(void)
       frames = video_frames;
       line = (DeceptusU16)(((hardware->vposr & 1) << 8) | (hardware->vhposr >> 8));
    } while (frames != video_frames);
-   return frames * 313 + line;
+   return frames * (amigaSystemIsPal() ? 313 : 263) + line;
 }
 #endif
 
@@ -348,6 +383,16 @@ static void waitFrame(void)
    while (before == video_frames)
    {
    }
+}
+
+/* an unchanged picture still takes its turn in the rhythm, so the game time per picture holds. */
+static void waitShowFrame(void)
+{
+   waitFrame();
+   while ((DeceptusI32)(video_frames - requested_show) < 0)
+   {
+   }
+   shown_frame = video_frames;
 }
 
 ROOM_CODE void amigaOpeningVideoSuspend(void)
@@ -2157,8 +2202,8 @@ static void prepareSprites(void)
       last = first + SPRITE_LINES;
    }
    lines = last - first;
-   vstart = (DeceptusU16)(0x3c + top + first);
-   vstop = (DeceptusU16)(0x3c + top + last);
+   vstart = (DeceptusU16)(displayTop() + top + first);
+   vstop = (DeceptusU16)(displayTop() + top + last);
    for (channel = 0; channel < pairs * 2; ++channel)
    {
       hstart = (DeceptusU16)(0x80 + left + (channel >> 1) * 16);
@@ -2225,7 +2270,7 @@ static void planePointer(DeceptusU16** cursor, DeceptusU16 plane, DeceptusU16 of
 static void copperWaitRow(DeceptusU16** cursor, DeceptusU16 row, DeceptusU8* crossed)
 {
    DeceptusU16 line;
-   line = row + 0x3c;
+   line = row + displayTop();
    if (line >= 256 && !*crossed)
    {
       copperWrite(cursor, 0xffdf, 0xfffe);
@@ -2387,8 +2432,10 @@ static void prepareCopper(void)
    box_palette_moves[draw_buffer] = 0;
    if (!copper_built[draw_buffer])
    {
-      copperWrite(&cursor, offsetof(struct Custom, diwstrt), 0x3c81);
-      copperWrite(&cursor, offsetof(struct Custom, diwstop), 0x1cc1);
+      /* the window's bottom line is stored without its top bit, which the chip takes as the inverse of
+         bit 7 (above 255 for 0x00..0x7f). */
+      copperWrite(&cursor, offsetof(struct Custom, diwstrt), (DeceptusU16)((displayTop() << 8) | 0x81));
+      copperWrite(&cursor, offsetof(struct Custom, diwstop), (DeceptusU16)((((displayTop() + 224) & 255) << 8) | 0xc1));
       copperWrite(&cursor, offsetof(struct Custom, ddfstrt), 0x0030);
       copperWrite(&cursor, offsetof(struct Custom, ddfstop), 0x00d0);
       copperWrite(&cursor, offsetof(struct Custom, bplcon0), (PLANES << 12) | 0x0200);
@@ -2464,7 +2511,7 @@ static void prepareCopper(void)
          {
             break;
          }
-         line = minimum + 0x3c;
+         line = minimum + displayTop();
          if (line >= 256 && !crossed)
          {
             copperWrite(&cursor, 0xffdf, 0xfffe);
@@ -3035,7 +3082,7 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
        last_mode == game->campaign.mode && last_selection == game->selection && last_page == game->page && last_flags == game->flags &&
        last_dialogue == game->dialogue && last_prompt == game->prompt && last_label == (game->room_label_ticks != 0))
    {
-      waitFrame();
+      waitShowFrame();
       return 1;
    }
    AMIGA_PERF(phase_mark = draw_started = beamStamp();)
@@ -3200,6 +3247,7 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    /* the page's sprite lines are blitted; they must be complete before the page shows. */
    waitBlitter();
    __asm__ volatile("" ::: "memory");
+   show_at = requested_show;
    pending_buffer = draw_buffer;
    last_ticks = game->campaign.engine.ticks;
    last_flags = game->flags;

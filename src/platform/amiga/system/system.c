@@ -65,6 +65,13 @@ static void findProgramFolder(void)
    program_folder[end] = 0;
 }
 
+static DeceptusU8 pal_display = 1;
+
+DeceptusU8 amigaSystemIsPal(void)
+{
+   return pal_display;
+}
+
 int amigaSystemOpen(void)
 {
    __asm__ volatile("move.l 4.w,%0" : "=a"(SysBase));
@@ -77,12 +84,7 @@ int amigaSystemOpen(void)
    {
       return 0;
    }
-   if (!(GfxBase->DisplayFlags & PAL))
-   {
-      CloseLibrary((struct Library*)GfxBase);
-      GfxBase = 0;
-      return 0;
-   }
+   pal_display = (GfxBase->DisplayFlags & PAL) ? 1 : 0;
    saved_view = GfxBase->ActiView;
    findProgramFolder();
    amiga_memory_debug[0] = AvailMem(MEMF_CHIP);

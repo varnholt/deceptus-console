@@ -10,6 +10,10 @@ void amigaOpeningVideoSuspend(void);
 void amigaOpeningVideoReset(void);
 void amigaOpeningVideoClose(void);
 DeceptusU32 amigaOpeningVideoFrames(void);
+/* the display frame the next drawn picture shows from at the earliest: pictures keep an even rhythm. */
+void amigaOpeningVideoShowAt(DeceptusU32 frame);
+/* the display frame the latest drawn picture shows from (expected, while it still waits). */
+DeceptusU32 amigaOpeningVideoShownFrame(void);
 DeceptusU8 amigaOpeningVideoUsesTiles(void);
 /* bytes of the room's message box file the renderer shows dialogues from; 0: none. */
 DeceptusU32 amigaOpeningVideoMessageBoxBytes(DeceptusU8 room);

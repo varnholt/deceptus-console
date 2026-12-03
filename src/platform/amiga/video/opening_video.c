@@ -98,6 +98,12 @@ static const AmigaGraphics* graphics;
 static volatile DeceptusU32 video_frames;
 static volatile DeceptusU8 loading;
 static volatile DeceptusI16 pending_buffer = -1;
+/* the display frame the page being drawn may show from (amigaOpeningVideoShowAt), and the one the
+   pending page may show from. */
+static DeceptusU32 requested_show;
+static volatile DeceptusU32 show_at;
+/* the display frame the latest page went up at. */
+static volatile DeceptusU32 shown_frame;
 static DeceptusPlayerAnimation animation = DECEPTUS_PLAYER_ANIMATION_INITIALIZER;
 static DeceptusU16 last_ticks, last_flags;
 static DeceptusU8 last_mode, last_selection, last_page, last_prompt, last_label;
@@ -110,11 +116,12 @@ DeceptusU8 amigaOpeningVideoUsesTiles(void)
 
 static void __attribute__((interrupt)) verticalBlank(void)
 {
-   if (pending_buffer >= 0)
+   if ((pending_buffer >= 0) && ((DeceptusI32)(video_frames + 1 - show_at) >= 0))
    {
       hardware->cop1lc = (ULONG)copper[pending_buffer];
       hardware->copjmp1 = 0;
       pending_buffer = -1;
+      shown_frame = video_frames + 1;
    }
    if (!loading)
    {
@@ -145,6 +152,23 @@ DeceptusU32 amigaOpeningVideoFrames(void)
    return video_frames;
 }
 
+void amigaOpeningVideoShowAt(DeceptusU32 frame)
+{
+   requested_show = frame;
+}
+
+DeceptusU32 amigaOpeningVideoShownFrame(void)
+{
+   DeceptusU32 frames;
+   if (pending_buffer < 0)
+   {
+      return shown_frame;
+   }
+   /* still waiting: it goes up at its frame, or at the next one if drawing ran past that. */
+   frames = video_frames + 1;
+   return (DeceptusI32)(frames - show_at) > 0 ? frames : show_at;
+}
+
 static void waitFrame(void)
 {
    DeceptusU32 before;
@@ -152,6 +176,16 @@ static void waitFrame(void)
    while (video_frames == before)
    {
    }
+}
+
+/* an unchanged picture still takes its turn in the rhythm, so the game time per picture holds. */
+static void waitShowFrame(void)
+{
+   waitFrame();
+   while ((DeceptusI32)(video_frames - requested_show) < 0)
+   {
+   }
+   shown_frame = video_frames;
 }
 
 static void waitBlitter(void)
@@ -1636,7 +1670,7 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
        last_mode == game->campaign.mode && last_selection == game->selection && last_page == game->page && last_flags == game->flags &&
        last_dialogue == game->dialogue && last_prompt == game->prompt && last_label == (game->room_label_ticks != 0))
    {
-      waitFrame();
+      waitShowFrame();
       return 1;
    }
    /* let simulation overlap the previous page's refresh wait, then release its buffer. */
@@ -1821,6 +1855,7 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    prepareCopper(draw_buffer, frame);
    /* publish a complete list; the interrupt swaps pages at the next vertical blank. */
    __asm__ volatile("" ::: "memory");
+   show_at = requested_show;
    pending_buffer = draw_buffer;
    last_ticks = game->campaign.engine.ticks;
    last_flags = game->flags;

@@ -34,4 +34,9 @@ void deceptusPacingReset(DeceptusPacing* pacing);
 /* ticks to run for a presentation that came elapsed_frames display frames after the previous one. */
 DeceptusU8 deceptusPacingTicks(DeceptusPacing* pacing, DeceptusU16 elapsed_frames);
 
+/* how far the display has moved past the latest tick's end, in 1/256 tick: the fraction a picture
+ * drawn now sits between that tick and the next (include/deceptus/renderblend.h). always 0 on a
+ * 60 Hz display and in DECEPTUS_PACING_LOCKED builds. */
+DeceptusU8 pacingTickFraction(const DeceptusPacing* pacing);
+
 #endif

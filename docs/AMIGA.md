@@ -102,6 +102,20 @@ with up to three ticks per presentation, so the game keeps its 60 Hz speed down 
 Diagnostic slot 11 counts ticks dropped by that limit. With this change the room
 tour measured 31.9 frame-weighted fps against 32.1 before, within its noise.
 
+Pictures follow an even rhythm: each is planned for a display frame two frames
+after the previous one (25 per second on PAL, 30 on NTSC), the renderer puts a
+page up no earlier than that frame and reports the frame it actually went up
+at, and a late picture restarts the rhythm. Every picture shows the camera and
+entities blended between the last two ticks for that moment
+(`include/deceptus/renderblend.h`), and the camera follows the blended player so
+the player does not wobble against the scene. NTSC machines show the picture at
+line 0x1c and use their own Paula clock and vertical blank rate. In the cannon
+room (20) running jumps on PAL, pictures whose shown game time strays more than
+half a tick from an even pace fell from 181 of 312 to 71 of 247; the rest are
+late pictures where cannon frames are decoded again. The main loop,
+`roomcontent.c` and `renderblend.c` are compiled for size so the room data bank
+still fits next to the program.
+
 ## Walking and jumping regression
 
 The walking-only measurement above is insufficient to establish playability.
