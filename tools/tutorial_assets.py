@@ -95,7 +95,7 @@ def compile_tutorial(data, reuse_assets=False):
         recipe.update(crop_pixels=[int(room[key]) for key in ('x','y','width','height')], spawn=spawns[index],
                       title=names[index],skills=1)
         if index == 1:
-            recipe['scenery_variants'] = [dict(name='monk',actors=[573],forbidden_flags=8)]
+            recipe['scenery_variants'] = [dict(name='monk',actors=[573],forbidden_flags=16)]
         if index == 2:
             recipe['native_links'] = {'lever_spike_01': ';'.join(f'ct-crossroads-block{i}' for i in (9,10,11,12,13,14,1,2,3,4))}
         if index == 4:
