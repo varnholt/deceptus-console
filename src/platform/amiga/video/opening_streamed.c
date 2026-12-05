@@ -133,7 +133,7 @@ static DeceptusU8 previous_enabled[2][AMIGA_OPENING_CLIPS];
 static AmigaNativeBob bobs[BOB_CAPACITY];
 static AmigaSavedBob saved_bobs[2][BOB_CAPACITY];
 static DeceptusU16 bob_count, saved_counts[2], saved_used[2], saved_capacity;
-/* the bobs requested before the player's hardware sprite: they are drawn in front of her. */
+/* the bobs requested before the player's hardware sprite: they are drawn in front of him. */
 static DeceptusU16 front_bob_count;
 /* the inventory's item picture, drawn after the menu so the menu does not cover it. */
 static AmigaNativeBob item_bob;
@@ -1419,7 +1419,7 @@ static DeceptusU8 requestBob(void* context, const DeceptusSpriteAppearance* appe
    if (bob->graphic.hardware)
    {
       /* the player is one hardware sprite object in screen coordinates (no save, blit or re-mask);
-         a worn item (the headtorch) is an overlay drawn into the player's sprite, in front of her. */
+         a worn item (the headtorch) is an overlay drawn into the player's sprite, in front of him. */
       AmigaNativeBob* target;
       target =
          appearance->family == DECEPTUS_SPRITE_HEADTORCH ? (overlay_used ? 0 : &hardware_overlay) : (hardware_used ? 0 : &hardware_bob);
@@ -1721,14 +1721,54 @@ static BOX_CODE void spriteRow(const DeceptusU8* source, DeceptusU8* row, Decept
    }
 }
 
-/* the cached channel words of a frame, decoding it into the ring on a miss. */
-static const DeceptusU16* spriteFrame(const AmigaGraphicsSprite* graphic, DeceptusU16 pairs)
+/* a left-facing frame's channel words, height lines each, channels one after another: each word
+   is two mirrored bytes counted back from its plane row's end, shifted left by the padding's
+   sub-byte remainder with the following byte's bits. whole bytes of padding (frames 8 or more
+   pixels narrower than their row) are skipped, and bytes past the row start read as clear. lines
+   run innermost, so the per-channel checks stay out of the line loop. */
+static void mirrorSpriteChannels(const DeceptusU8* rows, DeceptusU16* output, DeceptusU16 height, DeceptusU16 pairs, DeceptusU8 shift)
+{
+   const DeceptusU8* end;
+   DeceptusU16* word;
+   DeceptusU16 channel, line, row_step, value;
+   DeceptusU8 stored, padding_bytes, bits, pixel_bytes, distance, plane, index, has_low, has_next, low, next;
+   stored = (DeceptusU8)(pairs * 2);
+   row_step = (DeceptusU16)(stored * PLANES);
+   padding_bytes = (DeceptusU8)(shift >> 3);
+   bits = (DeceptusU8)(shift & 7);
+   pixel_bytes = (DeceptusU8)(stored - padding_bytes);
+   for (channel = 0; channel < pairs * 2; ++channel)
+   {
+      /* this channel's first byte is the distance-th counted back from the row end. */
+      distance = (DeceptusU8)((channel >> 1) * 2 + 1);
+      has_low = (DeceptusU8)(distance + 1 <= pixel_bytes);
+      has_next = (DeceptusU8)(distance + 2 <= pixel_bytes);
+      for (index = 0; index < 2; ++index)
+      {
+         /* attached pairs: the even channel shows planes 0-1, the odd one planes 2-3. */
+         plane = (DeceptusU8)((channel & 1) * 2 + index);
+         end = rows + (plane + 1) * stored - padding_bytes - (channel >> 1) * 2;
+         word = output + (DeceptusU32)channel * height * 2 + index;
+         for (line = 0; line < height; ++line, end += row_step, word += 2)
+         {
+            low = has_low ? sprite_mirror[end[-2]] : 0;
+            next = has_next ? sprite_mirror[end[-3]] : 0;
+            value = (DeceptusU16)(((DeceptusU16)sprite_mirror[end[-1]] << 8) | low);
+            *word = bits ? (DeceptusU16)((value << bits) | (next >> (8 - bits))) : value;
+         }
+      }
+   }
+}
+
+/* the cached channel words of a frame, decoding it into the ring on a miss. built with -O2: -O3
+   unrolled it to 5 KB, and every byte of code comes out of the memory the room data needs. */
+__attribute__((optimize("O2"))) static const DeceptusU16* spriteFrame(const AmigaGraphicsSprite* graphic, DeceptusU16 pairs)
 {
    const DeceptusU8* line_bytes;
    DeceptusU16* output;
    DeceptusU8 row[PLANES][SPRITE_PAIRS * 2];
    DeceptusU16 index, words, line, channel, stored, start;
-   DeceptusU8 plane, shift;
+   DeceptusU8 plane, shift, word_rows;
    for (index = 0; index < sprite_frame_count; ++index)
    {
       if (sprite_frames[index].offset == graphic->offset && sprite_frames[index].flip == graphic->flip)
@@ -1767,47 +1807,27 @@ static const DeceptusU16* spriteFrame(const AmigaGraphicsSprite* graphic, Decept
    shift = (DeceptusU8)(stored * 8 - graphic->width);
    /* attached pairs: the even channel shows planes 0-1, the odd one planes 2-3 of each 16 pixels. */
    line_bytes = sprite_compact;
-   if (stored == pairs * 2 && (!graphic->flip || shift < 8) && !((ULONG)sprite_compact & 1))
+   word_rows = (DeceptusU8)((stored == pairs * 2) && !((ULONG)sprite_compact & 1));
+   if (word_rows && graphic->flip)
    {
-      /* each channel word straight from the compact rows: unflipped it is the plane row's word as
-         stored, flipped it is two mirrored bytes from the row's far end, shifted left by the
-         sub-byte remainder with the following byte's bits (zero past the row end). */
+      mirrorSpriteChannels(sprite_compact, sprite_cache + start, graphic->height, pairs, shift);
+   }
+   else if (word_rows)
+   {
+      /* each channel word is the plane row's word as stored. */
       DeceptusU16 stride, *channel_output;
-      const DeceptusU8 *ends[PLANES], *end;
-      DeceptusU8 next;
       stride = (DeceptusU16)(graphic->height * 2);
       for (line = 0; line < graphic->height; ++line, line_bytes += stored * PLANES)
       {
+         const DeceptusU16* words = (const DeceptusU16*)line_bytes;
          output = sprite_cache + start + line * 2;
-         if (!graphic->flip)
+         for (channel = 0; channel < pairs; ++channel, ++words)
          {
-            const DeceptusU16* words = (const DeceptusU16*)line_bytes;
-            for (channel = 0; channel < pairs; ++channel, ++words)
-            {
-               channel_output = output + (DeceptusU32)channel * 2 * stride;
-               channel_output[0] = words[0];
-               channel_output[1] = words[pairs];
-               channel_output[stride] = words[pairs * 2];
-               channel_output[stride + 1] = words[pairs * 3];
-            }
-            continue;
-         }
-         for (plane = 0; plane < PLANES; ++plane)
-         {
-            ends[plane] = line_bytes + (plane + 1) * stored;
-         }
-         for (channel = 0; channel < pairs * 2; ++channel, output += stride)
-         {
-            plane = (DeceptusU8)((channel & 1) * 2);
-            for (index = 0; index < 2; ++index)
-            {
-               end = ends[plane + index] - (channel >> 1) * 2;
-               next = (channel >> 1) * 2 + 2 < stored ? sprite_mirror[end[-3]] : 0;
-               output[index] =
-                  shift
-                     ? (DeceptusU16)((((DeceptusU16)sprite_mirror[end[-1]] << 8 | sprite_mirror[end[-2]]) << shift) | (next >> (8 - shift)))
-                     : (DeceptusU16)((DeceptusU16)sprite_mirror[end[-1]] << 8 | sprite_mirror[end[-2]]);
-            }
+            channel_output = output + (DeceptusU32)channel * 2 * stride;
+            channel_output[0] = words[0];
+            channel_output[1] = words[pairs];
+            channel_output[stride] = words[pairs * 2];
+            channel_output[stride + 1] = words[pairs * 3];
          }
       }
    }
@@ -2002,7 +2022,7 @@ static void clearSpritePixels(DeceptusU16 line, DeceptusU16 pair, DeceptusU16 ma
 }
 
 /* the player's hardware sprite is drawn in front of the whole playfield, so foreground tiles cannot
-   cover her by priority: clear her pixels wherever the static foreground is set instead. lines of
+   cover him by priority: clear his pixels wherever the static foreground is set instead. lines of
    the sprite start at screen row y; its pairs of channels cover 16 columns each from screen column x. */
 static void hideSpriteBehindForeground(DeceptusI16 x, DeceptusI16 y, DeceptusU16 lines, DeceptusU16 pairs)
 {
@@ -2087,8 +2107,8 @@ static DeceptusU16 bobMaskBits(const DeceptusU16* row, DeceptusI16 words, Decept
    return bits;
 }
 
-/* the bobs requested before the player are drawn in front of her (sprites emitted earlier are in
-   front), but her hardware sprite covers every bob: clear her pixels under their masks instead. */
+/* the bobs requested before the player are drawn in front of him (sprites emitted earlier are in
+   front), but his hardware sprite covers every bob: clear his pixels under their masks instead. */
 static void hideSpriteBehindBobs(DeceptusI16 x, DeceptusI16 y, DeceptusU16 lines, DeceptusU16 pairs)
 {
    const AmigaNativeBob* bob;
@@ -2167,7 +2187,7 @@ static void prepareSprites(void)
        (overlay->graphic.width + 15) / 16 <= SPRITE_PAIRS)
    {
       /* the item may stand out on any side of the player's own lines: facing left, the helmet starts
-         a few pixels left of her, and the composed sprite then starts a column further left when
+         a few pixels left of him, and the composed sprite then starts a column further left when
          one is free. */
       overlay_frame = spriteFrame(&overlay->graphic, (overlay->graphic.width + 15) / 16);
       top = overlay->y < top ? overlay->y : top;
@@ -2216,7 +2236,7 @@ static void prepareSprites(void)
       data[lines * 2] = data[lines * 2 + 1] = 0;
       if (overlay_frame || (column >= (DeceptusI16)player_pairs))
       {
-         /* composed lines start empty: rows outside the player and columns beside her. */
+         /* composed lines start empty: rows outside the player and columns beside him. */
          spriteBlit(0, data, lines);
       }
       if ((column < 0) || (column >= (DeceptusI16)player_pairs))
