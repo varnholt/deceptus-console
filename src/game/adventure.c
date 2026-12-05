@@ -695,6 +695,12 @@ DeceptusU8 deceptusAdventureTick(DeceptusAdventure* game, DeceptusU16 buttons)
       {
          continue;
       }
+      /* cutting the map into rooms can put an exit inside a wall that is still closed (the dark
+         tunnel before the head torch): the wall would stop the player, so the exit must too. */
+      if (deceptusMechanismSolid(&engine->mechanisms, &portal->bounds))
+      {
+         continue;
+      }
       if (portal->destination >= game->definition->campaign->room_count)
       {
          engine->content_error = 8;
