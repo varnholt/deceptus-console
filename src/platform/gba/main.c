@@ -480,7 +480,7 @@ static DeceptusU16 mechanismFamilyFirst(DeceptusU8 family)
    }
 }
 
-/* the mechanisms in front of the player (front nonzero) or behind her: earlier objects are in front. */
+/* the mechanisms in front of the player (front nonzero) or behind him: earlier objects are in front. */
 static void mechanismObjects(DeceptusU16* count, DeceptusU8 front)
 {
    MechanismPart sprite;

@@ -132,7 +132,7 @@ static DeceptusU8 mechanismIndexSprites(const DeceptusEngine* engine, DeceptusAp
 }
 
 /* sprites emitted earlier are drawn in front of later ones: the mechanisms in front of the player
- * come before her, from the list the room start keeps of them. */
+ * come before him, from the list the room start keeps of them. */
 static DeceptusU8 frontMechanismSprites(const DeceptusEngine* engine, DeceptusAppearanceOutput* output)
 {
    DeceptusU8 front;
@@ -146,7 +146,7 @@ static DeceptusU8 frontMechanismSprites(const DeceptusEngine* engine, DeceptusAp
    return 1;
 }
 
-/* the mechanisms behind the player, after her. the definitions are walked by pointer: indexing them
+/* the mechanisms behind the player, after him. the definitions are walked by pointer: indexing them
  * multiplies by their size on every step on the 65816. */
 static DeceptusU8 backMechanismSprites(const DeceptusEngine* engine, DeceptusAppearanceOutput* output)
 {

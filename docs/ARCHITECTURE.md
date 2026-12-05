@@ -135,10 +135,10 @@ hardware queues. The visitor adds no intermediate frame buffer or heap storage.
 Sprites emitted earlier are drawn in front of later ones. Mechanisms the source
 draws above the player's depth (z over 20, `MECHANISM_IN_FRONT`: levers, wooden
 planks, crushers, spike balls, spike layers) are emitted before the player and the
-rest after her; the GBA renderer keeps the same order. The Amiga player is one
-hardware sprite in front of the whole playfield, so its renderer clears her pixels
+rest after him; the GBA renderer keeps the same order. The Amiga player is one
+hardware sprite in front of the whole playfield, so its renderer clears his pixels
 under the static foreground tile masks and under the masks of the bobs emitted
-before her. Grab ropes are emitted as pieces between points along the rope, the
+before him. Grab ropes are emitted as pieces between points along the rope, the
 knot piece from the anchor and then 8px links, each picked from 17 pre-turned
 images by its direction (`src/game/ropelink.c`, no trigonometry).
 A rope wholly off screen emits nothing. Ropes start hanging at rest (each link

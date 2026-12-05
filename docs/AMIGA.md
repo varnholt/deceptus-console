@@ -537,6 +537,13 @@ decoding it into the sprite frame cache. After the mirror, the row's padding
 whole bytes first. Before this was done in whole bytes, frames 8 or more pixels
 narrower than their row (the 22 and 23 pixel frames of the run cycle) decoded
 as empty rows, and the player vanished for those frames when walking left.
+Those frames take the same word-building loop as the others: it starts a byte
+earlier at the row end and reads bytes past the row start as clear. They used
+to go through a byte-by-byte route that cost about 600 scan lines per frame,
+the worst stutters in the cannon room after its first seconds; every
+left-facing frame now converts in about 160-210 lines. The frame cache function
+is built with `-O2`: `-O3` unrolled it to 5 KB, and every byte of program comes
+out of the memory the room data needs.
 
 ## Verified prototype scope
 
