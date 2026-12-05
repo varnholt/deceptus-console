@@ -2,7 +2,9 @@
 #include <string.h>
 #include "../system/lz4.h"
 #include "amiga_native_assets.h"
-#include "deceptus/compression.h"
+
+/* the only flag a frame record carries (HARDWARE_SPRITE_FLAG, tools/amiga_native_assets.py). */
+#define SPRITE_HARDWARE_FLAG 1UL
 
 static DeceptusU16 readWord(const DeceptusU8* bytes)
 {
@@ -14,96 +16,9 @@ static DeceptusU32 readLong(const DeceptusU8* bytes)
    return ((DeceptusU32)readWord(bytes) << 16) | readWord(bytes + 2);
 }
 
-DeceptusU8 amigaGraphicsSetRaster(AmigaGraphics* graphics, const DeceptusU8* pixels, DeceptusU32 size)
-{
-   DeceptusU16 columns;
-   DeceptusU32 blocks, block;
-   DeceptusU32 start, previous, next;
-   graphics->raster = 0;
-   graphics->raster_size = 0;
-   columns = (graphics->width + 15) / 16;
-   blocks = (DeceptusU32)columns * ((graphics->height + AMIGA_RASTER_ROWS - 1) / AMIGA_RASTER_ROWS);
-   start = 12 + (blocks + 1) * 4;
-   if (!pixels || size < start || pixels[0] != 'A' || pixels[1] != 'C' || pixels[2] != '0' || pixels[3] != '2' ||
-       readWord(pixels + 4) != graphics->width || readWord(pixels + 6) != graphics->height || readWord(pixels + 8) != 16 ||
-       readWord(pixels + 10) != columns || readLong(pixels + 12))
-   {
-      return 0;
-   }
-   previous = 0;
-   for (block = 0; block < blocks; ++block)
-   {
-      next = readLong(pixels + 16 + block * 4);
-      if (next <= previous || next > size - start)
-      {
-         return 0;
-      }
-      previous = next;
-   }
-   if (previous != size - start)
-   {
-      return 0;
-   }
-   graphics->raster = pixels;
-   graphics->raster_size = size;
-   return 1;
-}
-
-DeceptusU8 amigaGraphicsRasterBlock(
-   const AmigaGraphics* graphics,
-   DeceptusU16 column,
-   DeceptusU16 band,
-   DeceptusU8* pixels,
-   DeceptusU32 capacity
-)
-{
-   DeceptusU16 columns, bands;
-   DeceptusU32 start, first, last, block;
-   columns = (graphics->width + 15) / 16;
-   bands = (graphics->height + AMIGA_RASTER_ROWS - 1) / AMIGA_RASTER_ROWS;
-   start = 12 + ((DeceptusU32)columns * bands + 1) * 4;
-   if (!graphics->raster || column >= columns || band >= bands || capacity < AMIGA_RASTER_BYTES || graphics->raster_size < start)
-   {
-      return 0;
-   }
-   block = (DeceptusU32)column * bands + band;
-   first = readLong(graphics->raster + 12 + block * 4);
-   last = readLong(graphics->raster + 16 + block * 4);
-   if (first >= last || last > graphics->raster_size - start)
-   {
-      return 0;
-   }
-   return amigaLz4Decode(graphics->raster + start + first, last - first, pixels, AMIGA_RASTER_BYTES);
-}
-
 static DeceptusU8 worldRange(const AmigaGraphics* graphics, DeceptusU32 offset, DeceptusU32 size)
 {
    return offset <= graphics->world_size && size <= graphics->world_size - offset;
-}
-
-static DeceptusU8 blockRange(
-   const AmigaGraphics* graphics,
-   DeceptusU32 table,
-   DeceptusU16 index,
-   DeceptusU32 base,
-   DeceptusU32* offset,
-   DeceptusU32* size
-)
-{
-   DeceptusU32 first, last;
-   if (!worldRange(graphics, table, ((DeceptusU32)index + 2) * 4))
-   {
-      return 0;
-   }
-   first = readLong(graphics->world + table + (DeceptusU32)index * 4);
-   last = readLong(graphics->world + table + ((DeceptusU32)index + 1) * 4);
-   if (first > last || base > graphics->world_size || !worldRange(graphics, base, last))
-   {
-      return 0;
-   }
-   *offset = base + first;
-   *size = last - first;
-   return 1;
 }
 
 DeceptusU8 amigaGraphicsInit(
@@ -119,41 +34,24 @@ DeceptusU8 amigaGraphicsInit(
    DeceptusU16 index, resource;
    AmigaGraphicsSprite sprite;
    memset(graphics, 0, sizeof(*graphics));
-   if (!world || !sprites || world_size < 48 || world[0] != 'A' || world[2] != '0' ||
-       !((world[1] == 'G' && world[3] == '3') || (world[1] == 'N' && (world[3] == '1' || world[3] == '2' || world[3] == '3'))) ||
-       first_size > sprite_size || (first_size < sprite_size && !tail) || readWord(world + 14) != AMIGA_TILE_GROUP ||
-       readLong(world + 44) != sprite_size)
+   if (!world || !sprites || (world_size < 48) || (world[0] != 'A') || (world[1] != 'N') || (world[2] != '0') ||
+       (world[3] != '3') || (first_size > sprite_size) || ((first_size < sprite_size) && !tail) ||
+       (readLong(world + 44) != sprite_size))
    {
       return 0;
    }
-   graphics->native_only = world[1] == 'N';
-   graphics->interleaved_sprites = graphics->native_only && (world[3] == '2' || world[3] == '3');
-   graphics->compact_masks = graphics->native_only && world[3] == '3';
    graphics->world = world;
    graphics->sprites = sprites;
    graphics->world_size = world_size;
    graphics->sprite_size = sprite_size;
    graphics->sprite_first_size = first_size;
    graphics->sprite_tail = tail;
-   graphics->width = readWord(world + 4);
-   graphics->height = readWord(world + 6);
-   graphics->pattern_count = readWord(world + 8);
    graphics->sprite_count = readWord(world + 10);
    graphics->clip_count = readWord(world + 12);
    graphics->palette = readLong(world + 16);
-   graphics->tile_table = readLong(world + 20);
-   graphics->tile_data = readLong(world + 24);
-   graphics->background = readLong(world + 28);
-   graphics->foreground = readLong(world + 32);
    graphics->clips = readLong(world + 36);
    graphics->sprite_table = readLong(world + 40);
-   if (!graphics->width || !graphics->height || graphics->width > 2040 || graphics->height > 2040 || (graphics->width & 7) ||
-       (graphics->height & 7) || (!graphics->native_only && !graphics->pattern_count) ||
-       graphics->sprite_count > AMIGA_GRAPHICS_RESOURCES || !worldRange(graphics, graphics->palette, 64) ||
-       (!graphics->native_only && !worldRange(graphics, graphics->tile_table, (((DeceptusU32)graphics->pattern_count + 15) / 16 + 1) * 4)
-       ) ||
-       (graphics->native_only &&
-        (graphics->pattern_count || graphics->tile_table || graphics->tile_data || graphics->background || graphics->foreground)) ||
+   if ((graphics->sprite_count > AMIGA_GRAPHICS_RESOURCES) || !worldRange(graphics, graphics->palette, 64) ||
        !worldRange(graphics, graphics->sprite_table, (DeceptusU32)graphics->sprite_count * 28) ||
        !worldRange(graphics, graphics->clips, (DeceptusU32)graphics->clip_count * 26))
    {
@@ -176,37 +74,6 @@ DeceptusU8 amigaGraphicsInit(
    return 1;
 }
 
-DeceptusU32 amigaGraphicsSpriteSplit(const DeceptusU8* world, DeceptusU32 size, DeceptusU32 available)
-{
-   DeceptusU32 table, offset, bytes, split;
-   DeceptusU16 index, count;
-   if (!world || size < 48)
-   {
-      return 0;
-   }
-   count = readWord(world + 10);
-   table = readLong(world + 40);
-   if (table > size || (DeceptusU32)count * 28 > size - table)
-   {
-      return 0;
-   }
-   split = 0;
-   for (index = 0; index < count; ++index)
-   {
-      DeceptusU8 orientation;
-      for (orientation = 0; orientation < 2; ++orientation)
-      {
-         offset = readLong(world + table + (DeceptusU32)index * 28 + 12 + orientation * 8);
-         bytes = readLong(world + table + (DeceptusU32)index * 28 + 16 + orientation * 8);
-         if (bytes && offset <= available && bytes <= available - offset && offset + bytes > split)
-         {
-            split = offset + bytes;
-         }
-      }
-   }
-   return split;
-}
-
 DeceptusU8 amigaGraphicsPalette(const AmigaGraphics* graphics, DeceptusU16* palette)
 {
    DeceptusU8 index;
@@ -223,45 +90,6 @@ DeceptusU8 amigaGraphicsPalette(const AmigaGraphics* graphics, DeceptusU16* pale
       }
    }
    return 1;
-}
-
-DeceptusU8 amigaGraphicsRow(
-   const AmigaGraphics* graphics,
-   DeceptusU32 map,
-   DeceptusU16 columns,
-   DeceptusU16 rows,
-   DeceptusU16 row,
-   DeceptusU16* cells
-)
-{
-   DeceptusU16 index;
-   DeceptusU32 offset, size, table_size;
-   table_size = ((DeceptusU32)rows + 1) * 4;
-   if (!columns || columns > 256 || row >= rows || !worldRange(graphics, map, table_size) ||
-       !blockRange(graphics, map, row, map + table_size, &offset, &size) ||
-       !deceptusRleDecodeWords(graphics->world + offset, size, cells, columns))
-   {
-      return 0;
-   }
-   for (index = 0; index < columns; ++index)
-   {
-      if (cells[index] >= graphics->pattern_count)
-      {
-         return 0;
-      }
-   }
-   return 1;
-}
-
-DeceptusU8 amigaGraphicsTileGroup(const AmigaGraphics* graphics, DeceptusU16 group, DeceptusU8* destination)
-{
-   DeceptusU32 offset, size;
-   if ((DeceptusU32)group * AMIGA_TILE_GROUP >= graphics->pattern_count ||
-       !blockRange(graphics, graphics->tile_table, group, graphics->tile_data, &offset, &size))
-   {
-      return 0;
-   }
-   return amigaLz4Decode(graphics->world + offset, size, destination, AMIGA_TILE_GROUP_BYTES);
 }
 
 DeceptusU8 amigaGraphicsClip(const AmigaGraphics* graphics, DeceptusU16 index, AmigaGraphicsClip* clip)
@@ -309,36 +137,31 @@ DeceptusU8 amigaGraphicsSpriteInfo(const AmigaGraphics* graphics, DeceptusU16 re
    sprite->width = readWord(bytes + 8);
    sprite->height = readWord(bytes + 10);
    sprite->row_bytes = ((sprite->width + 15) / 16 + 1) * 2;
-   sprite->hardware = 0;
-   if (graphics->compact_masks)
-   {
-      /* compact frames are mirrored when cached; their third word holds flags instead. */
-      if (readLong(bytes + 24) || (readLong(bytes + 20) & ~1UL))
-      {
-         return 0;
-      }
-      sprite->hardware = (DeceptusU8)(readLong(bytes + 20) & 1);
-   }
-   else if (!readLong(bytes + 24) && readLong(bytes + 20))
+   /* frames are stored unmirrored and mirrored when cached; the third word holds flags instead. */
+   if (readLong(bytes + 24) || (readLong(bytes + 20) & ~SPRITE_HARDWARE_FLAG))
    {
       return 0;
    }
-   sprite->flip = flip && (graphics->compact_masks || !readLong(bytes + 24));
-   sprite->interleaved = graphics->interleaved_sprites;
-   /* compact native frames carry the build's playfield plane count; older formats have five. */
-   sprite->planes = graphics->compact_masks ? AMIGA_NATIVE_PLANES : 5;
-   if (flip && !sprite->flip && !graphics->compact_masks)
-   {
-      sprite->offset = readLong(bytes + 20);
-      sprite->bytes = readLong(bytes + 24);
-   }
-   else
-   {
-      sprite->offset = readLong(bytes + 12);
-      sprite->bytes = readLong(bytes + 16);
-   }
+   sprite->hardware = (DeceptusU8)((readLong(bytes + 20) & SPRITE_HARDWARE_FLAG) != 0);
+   sprite->flip = flip;
+   sprite->offset = readLong(bytes + 12);
+   sprite->bytes = readLong(bytes + 16);
    return sprite->bytes && sprite->width && sprite->height && sprite->width <= 256 && sprite->height <= 256 &&
           sprite->offset <= graphics->sprite_size && sprite->bytes <= graphics->sprite_size - sprite->offset;
+}
+
+/* the stored bytes of a frame, which lie in either resource bank; 0 when out of range. */
+static const DeceptusU8* spriteSource(const AmigaGraphics* graphics, const AmigaGraphicsSprite* sprite)
+{
+   if ((sprite->offset > graphics->sprite_size) || (sprite->bytes > graphics->sprite_size - sprite->offset))
+   {
+      return 0;
+   }
+   if (sprite->offset < graphics->sprite_first_size)
+   {
+      return sprite->bytes <= graphics->sprite_first_size - sprite->offset ? graphics->sprites + sprite->offset : 0;
+   }
+   return graphics->sprite_tail ? graphics->sprite_tail + (sprite->offset - graphics->sprite_first_size) : 0;
 }
 
 DeceptusU8 amigaGraphicsSpriteDecode(
@@ -348,56 +171,29 @@ DeceptusU8 amigaGraphicsSpriteDecode(
    DeceptusU32 capacity
 )
 {
-   DeceptusU32 size, offset, compact;
-   DeceptusU16 row, stored, words, index;
+   DeceptusU32 size, compact;
+   DeceptusU16 row, words, index;
    DeceptusU16 *output, *first;
    DeceptusU8* tail;
    const DeceptusU16* input;
-   const DeceptusU8* source;
-   size = (DeceptusU32)sprite->row_bytes * sprite->height * (graphics->interleaved_sprites ? sprite->planes * 2 : 6);
-   if (size > capacity || sprite->offset > graphics->sprite_size || sprite->bytes > graphics->sprite_size - sprite->offset)
-   {
-      return 0;
-   }
-   offset = sprite->offset;
-   if (offset < graphics->sprite_first_size)
-   {
-      if (sprite->bytes > graphics->sprite_first_size - offset)
-      {
-         return 0;
-      }
-      source = graphics->sprites + offset;
-   }
-   else
-   {
-      offset -= graphics->sprite_first_size;
-      if (!graphics->sprite_tail)
-      {
-         return 0;
-      }
-      source = graphics->sprite_tail + offset;
-   }
-   if (!graphics->compact_masks)
-   {
-      return amigaLz4Decode(source, sprite->bytes, destination, size);
-   }
-   /* compact frames omit the blitter's zero shift word and store one mask plane. decode them into
-      the tail of the frame, then widen rows front to back. the output never overtakes the unread
-      input: the tail starts h * ((planes - 1) * words + planes + 1) words ahead, a pixel row closes
-      the gap by one word and a mask row by planes * words - words + 1, which leaves at least
+   size = (DeceptusU32)sprite->row_bytes * sprite->height * AMIGA_NATIVE_PLANES * 2;
+   compact = (DeceptusU32)(sprite->row_bytes - 2) * sprite->height * (AMIGA_NATIVE_PLANES + 1);
+   tail = destination + size - compact;
+   /* frames are stored without the blitter's zero shift word and with one mask plane. decode them
+      into the tail of the frame, then widen rows front to back. the output never overtakes the
+      unread input: the tail starts h * ((planes - 1) * words + planes + 1) words ahead, a pixel row
+      closes the gap by one word and a mask row by planes * words - words + 1, which leaves at least
       (planes - 1) * words + 1 words before the last mask row's input. a mask row's later copies
       repeat its first widened copy, never the input they may overwrite. */
-   stored = sprite->row_bytes - 2;
-   compact = (DeceptusU32)stored * sprite->height * (sprite->planes + 1);
-   tail = destination + size - compact;
-   if ((sprite->row_bytes & 1) || ((DeceptusU32)destination & 1) || !amigaLz4Decode(source, sprite->bytes, tail, compact))
+   if ((size > capacity) || (sprite->row_bytes & 1) || ((DeceptusU32)destination & 1) ||
+       !amigaGraphicsSpriteCompact(graphics, sprite, tail, compact))
    {
       return 0;
    }
    words = sprite->row_bytes / 2;
    input = (const DeceptusU16*)tail;
    output = (DeceptusU16*)destination;
-   for (row = sprite->height * sprite->planes; row; --row)
+   for (row = sprite->height * AMIGA_NATIVE_PLANES; row; --row)
    {
       for (index = words - 1; index; --index)
       {
@@ -413,7 +209,7 @@ DeceptusU8 amigaGraphicsSpriteDecode(
          *output++ = *input++;
       }
       *output++ = 0;
-      for (index = (DeceptusU16)(words * (sprite->planes - 1)); index; --index)
+      for (index = (DeceptusU16)(words * (AMIGA_NATIVE_PLANES - 1)); index; --index)
       {
          *output++ = *first++;
       }
@@ -428,30 +224,13 @@ DeceptusU32 amigaGraphicsSpriteCompact(
    DeceptusU32 capacity
 )
 {
-   DeceptusU32 compact, offset;
+   DeceptusU32 compact;
    const DeceptusU8* source;
-   compact = (DeceptusU32)(sprite->row_bytes - 2) * sprite->height * (sprite->planes + 1);
-   if (!graphics->compact_masks || compact > capacity || sprite->offset > graphics->sprite_size ||
-       sprite->bytes > graphics->sprite_size - sprite->offset)
+   compact = (DeceptusU32)(sprite->row_bytes - 2) * sprite->height * (AMIGA_NATIVE_PLANES + 1);
+   source = spriteSource(graphics, sprite);
+   if ((compact > capacity) || !source)
    {
       return 0;
-   }
-   offset = sprite->offset;
-   if (offset < graphics->sprite_first_size)
-   {
-      if (sprite->bytes > graphics->sprite_first_size - offset)
-      {
-         return 0;
-      }
-      source = graphics->sprites + offset;
-   }
-   else
-   {
-      if (!graphics->sprite_tail)
-      {
-         return 0;
-      }
-      source = graphics->sprite_tail + (offset - graphics->sprite_first_size);
    }
    return amigaLz4Decode(source, sprite->bytes, destination, compact) ? compact : 0;
 }
@@ -481,7 +260,7 @@ void amigaGraphicsSpriteFlip(DeceptusU8* pixels, const AmigaGraphicsSprite* spri
    }
    bytes = (sprite->width + 7) / 8;
    shift = (DeceptusU8)(bytes * 8 - sprite->width);
-   for (row = 0; row < sprite->height * (sprite->interleaved ? sprite->planes * 2 : 6); ++row)
+   for (row = 0; row < sprite->height * AMIGA_NATIVE_PLANES * 2; ++row)
    {
       for (left = 0; left < (bytes + 1) / 2; ++left)
       {
@@ -500,70 +279,6 @@ void amigaGraphicsSpriteFlip(DeceptusU8* pixels, const AmigaGraphicsSprite* spri
       }
       pixels += sprite->row_bytes;
    }
-}
-
-static DeceptusU32 nativeClipFrameBytes(const AmigaGraphicsClip* clip)
-{
-   DeceptusI16 left;
-   left = clip->bounds.x / 16;
-   if (clip->bounds.x < 0 && clip->bounds.x % 16)
-   {
-      --left;
-   }
-   return (DeceptusU32)((clip->bounds.x - left * 16 + clip->bounds.width + 15) / 16) * 2 * clip->bounds.height * 6;
-}
-
-DeceptusU8 amigaGraphicsSetNativeClips(AmigaGraphics* graphics, const DeceptusU8* pixels, DeceptusU32 size)
-{
-   DeceptusU16 index;
-   DeceptusU32 start, previous, next, bytes;
-   AmigaGraphicsClip clip;
-   graphics->native_clips = 0;
-   start = 8 + ((DeceptusU32)graphics->clip_count + 1) * 4;
-   if (!pixels || size < start || pixels[0] != 'A' || pixels[1] != 'L' || pixels[2] != '0' || pixels[3] != '1' ||
-       readWord(pixels + 4) != graphics->clip_count || readWord(pixels + 6) || readLong(pixels + 8))
-   {
-      return 0;
-   }
-   previous = 0;
-   for (index = 0; index < graphics->clip_count; ++index)
-   {
-      if (!amigaGraphicsClip(graphics, index, &clip))
-      {
-         return 0;
-      }
-      bytes = nativeClipFrameBytes(&clip);
-      if (!bytes || clip.frames > (size - start - previous) / bytes)
-      {
-         return 0;
-      }
-      bytes *= clip.frames;
-      next = readLong(pixels + 12 + (DeceptusU32)index * 4);
-      if (next < previous || next > size - start || next - previous != bytes)
-      {
-         return 0;
-      }
-      previous = next;
-   }
-   if (previous != size - start)
-   {
-      return 0;
-   }
-   graphics->native_clips = pixels;
-   return 1;
-}
-
-const DeceptusU16* amigaGraphicsNativeClip(const AmigaGraphics* graphics, DeceptusU16 index, DeceptusU16 frame)
-{
-   AmigaGraphicsClip clip;
-   DeceptusU32 start, offset;
-   if (!graphics->native_clips || index >= graphics->clip_count || !amigaGraphicsClip(graphics, index, &clip) || frame >= clip.frames)
-   {
-      return 0;
-   }
-   start = 8 + ((DeceptusU32)graphics->clip_count + 1) * 4;
-   offset = readLong(graphics->native_clips + 8 + (DeceptusU32)index * 4);
-   return (const DeceptusU16*)(graphics->native_clips + start + offset + (DeceptusU32)frame * nativeClipFrameBytes(&clip));
 }
 
 DeceptusU8 amigaGraphicsStormEntries(const AmigaGraphics* graphics, DeceptusU8* entries, DeceptusU8* count)
