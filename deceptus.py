@@ -148,12 +148,10 @@ def play(args, config):
     if args.target == 'smd':
         sdk = ['--sdk', config['sgdk']] if 'sgdk' in config else []
         return run(python('run_smd.py', '--scene', args.scene or 'tutorial', *data, *sdk, *extra))
-    # the Amiga launcher still defaults to its one-room prototype; the opening uses the native renderer.
     scene = args.scene or 'tutorial'
-    renderer = ['--renderer', 'native'] if scene == 'tutorial' else []
     sdk = ['--sdk', config['amiga_sdk']] if 'amiga_sdk' in config else []
     kickstart = ['--kickstart', args.kickstart] if args.kickstart else []
-    return run(python('run_amiga.py', '--scene', scene, *renderer, *data, *sdk, *kickstart, *extra))
+    return run(python('run_amiga.py', '--scene', scene, *data, *sdk, *kickstart, *extra))
 
 
 # build
@@ -177,7 +175,7 @@ def build(args, config):
             print('See build/consoles/<target>.log for the failing step.', file=sys.stderr)
     if 'amiga' in targets:
         # build_consoles.py has no Amiga worker; the Amiga build runs after the others.
-        if run(python('tools/build_amiga.py', '--scene', 'tutorial', '--renderer', 'native',
+        if run(python('tools/build_amiga.py', '--scene', 'tutorial',
                       '--sdk', amiga_sdk(config), '--data', data)):
             print('amiga: FAILED (build)', file=sys.stderr)
             result = 1

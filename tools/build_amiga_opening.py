@@ -21,9 +21,8 @@ OPENING_SOURCES = (
     'src/game/roomcontent.c', 'src/game/weapons/playersword.c',
     'src/game/player/playeranimation.c', 'src/game/items/itemheadtorch.c',
     'src/platform/amiga/video/rooms.c', 'src/platform/amiga/video/graphics.c',
-    'src/platform/amiga/video/spritecache.c', 'src/platform/amiga/video/tilearchive.c', 'src/platform/amiga/system/lz4.c',
-    'src/platform/amiga/video/rastercache.c',
-    'src/platform/amiga/opening.c', 'src/platform/amiga/video/opening_video.c',
+    'src/platform/amiga/video/tilearchive.c', 'src/platform/amiga/system/lz4.c',
+    'src/platform/amiga/opening.c', 'src/platform/amiga/video/opening_streamed.c',
     'src/platform/amiga/video/opening_ui.c',
     'src/platform/amiga/video/scrollsurface.c',
 )
@@ -66,9 +65,7 @@ def validate_assets(data, generated):
         raise ValueError('Amiga opening assets are stale or partial; rebuild without --reuse-assets')
     for room in report['rooms']:
         for variant in (room, room['sword']):
-            for extension, key in (('.agp', 'sha256'), ('.asp', 'sprites_sha256'),
-                                   ('.abg', 'background_sha256'), ('.acr', 'raster_sha256'),
-                                   ('.acp', 'composite_sha256')):
+            for extension, key in (('.agp', 'sha256'), ('.asp', 'sprites_sha256')):
                 path = generated / f"area{room['room']}" / (variant['basename'] + extension)
                 if hashlib.sha256(path.read_bytes()).hexdigest() != variant[key]:
                     raise ValueError(f'Amiga opening graphics changed: {path}')
@@ -161,7 +158,7 @@ def check_startup_memory(program):
     print(f'A500 startup memory left after the room banks: Chip {chip}, other {other}')
 
 
-def build_opening(sdk, data, output, reuse_assets=False, renderer='legacy'):
+def build_opening(sdk, data, output, reuse_assets=False):
     data, output = Path(data).resolve(), Path(output).resolve()
     generated = output / 'assets'
     if reuse_assets:
@@ -170,14 +167,12 @@ def build_opening(sdk, data, output, reuse_assets=False, renderer='legacy'):
         simulation = compile_rooms(amiga_recipes(recipes), generated / 'rooms')
         write_common(data, generated, recipes, simulation, report['families'],
                      max(variant['max_sprite_bytes'] for room in report['rooms'] for variant in (room, room['sword'])),
-                     max(room['clips'] for room in report['rooms']), report['rooms'])
+                     max(room['clips'] for room in report['rooms']))
     else:
         report = compile_opening(data, generated)
     prepare_native_assets(generated, report)
-    message_boxes = None
-    if renderer == 'native':
-        message_boxes = compile_message_boxes(data, ROOT / 'assets/generated/gba', generated)
-    budget = check_native_budget(generated, report, message_boxes['room_bytes']) if renderer == 'native' else None
+    message_boxes = compile_message_boxes(data, ROOT / 'assets/generated/gba', generated)
+    budget = check_native_budget(generated, report, message_boxes['room_bytes'])
     # partition only at independent sprite-block boundaries; no frame-time allocation.
     for room in report['rooms']:
         for variant in (room, room['sword']):
@@ -187,16 +182,11 @@ def build_opening(sdk, data, output, reuse_assets=False, renderer='legacy'):
     sources = [ROOT / name for name in SOURCES
                if name not in ('src/platform/amiga/main.c', 'src/platform/amiga/video/video.c')]
     sources.extend(ROOT / name for name in OPENING_SOURCES)
-    if renderer == 'native':
-        sources = [ROOT / 'src/platform/amiga/video/opening_streamed.c'
-                   if source.name == 'opening_video.c' else source for source in sources]
     sources.append(generated / 'opening_content.c')
     sources.append(generated / 'amiga_native_assets.c')
     sources += compile_audio(data, generated)
-    if renderer == 'native':
-        sources.append(generated / 'amiga_message_box.c')
+    sources.append(generated / 'amiga_message_box.c')
     build_report = dict(scope='experimental streamed 26-room Amiga opening',
-                        renderer=renderer,
                         full_game=False, pixel_scale=1, dithering=False,
                         resource_normal_bytes=RESOURCE_NORMAL_BYTES, resource_chip_bytes=RESOURCE_CHIP_BYTES,
                         graphics=report, native_budget=budget, message_boxes=message_boxes)

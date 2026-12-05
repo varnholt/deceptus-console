@@ -331,11 +331,6 @@ ROOM_CODE void amigaOpeningVideoRelease(void)
    pages[0] = pages[1] = 0;
 }
 
-DeceptusU8 amigaOpeningVideoUsesTiles(void)
-{
-   return 1;
-}
-
 DeceptusU32 amigaOpeningVideoMessageBoxBytes(DeceptusU8 room)
 {
    return room < AMIGA_BOX_ROOMS ? amiga_box_room_bytes[room] : 0;
@@ -1556,20 +1551,19 @@ static void widenBobFrame(const AmigaGraphicsSprite* graphic, const DeceptusU16*
    }
 }
 
-/* decodes a frame into its arena slot: compact frames by lz4 into the slot's tail, then widened by
-   the blitter; older formats and frames too large for one blit entirely on the cpu. */
+/* decodes a frame into its arena slot: by lz4 into the slot's tail, then widened by the blitter;
+   frames too large for one blit entirely on the cpu. */
 static DeceptusU8 decodeBobFrame(const AmigaGraphicsSprite* graphic, DeceptusU16* pixels, DeceptusU32 size)
 {
    DeceptusU32 compact_bytes;
    DeceptusU16* compact;
-   if (!graphics->compact_masks || (graphic->height * PLANES > BLIT_MAX_ROWS) || (graphic->row_bytes / 2 > BLIT_MAX_WORDS))
+   if ((graphic->height * PLANES > BLIT_MAX_ROWS) || (graphic->row_bytes / 2 > BLIT_MAX_WORDS))
    {
       return amigaGraphicsSpriteDecode(graphics, graphic, (DeceptusU8*)pixels, size);
    }
    compact_bytes = (DeceptusU32)(graphic->row_bytes - 2) * graphic->height * (PLANES + 1);
    compact = (DeceptusU16*)((DeceptusU8*)pixels + (DeceptusU32)graphic->row_bytes * graphic->height * PLANES * 2 - compact_bytes);
-   if ((graphic->row_bytes & 1) || (graphic->planes != PLANES) ||
-       !amigaGraphicsSpriteCompact(graphics, graphic, (DeceptusU8*)compact, compact_bytes))
+   if ((graphic->row_bytes & 1) || !amigaGraphicsSpriteCompact(graphics, graphic, (DeceptusU8*)compact, compact_bytes))
    {
       return 0;
    }
@@ -2239,7 +2233,7 @@ static void prepareSprites(void)
       return;
    }
    pairs = (bob->graphic.width + 15) / 16;
-   if (pairs > SPRITE_PAIRS || bob->graphic.planes != PLANES || bob->graphic.row_bytes - 2 != pairs * 2)
+   if ((pairs > SPRITE_PAIRS) || (bob->graphic.row_bytes - 2 != pairs * 2))
    {
       return;
    }
@@ -2631,7 +2625,7 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    graphics = amigaRoomGraphics();
    tiles = amigaRoomTiles();
    error = 0;
-   if (!amigaScrollSurfaceInit(&surface, SURFACE_COLUMNS, SURFACE_HEIGHT, PLANES) || !graphics->interleaved_sprites || !tiles->bytes ||
+   if (!amigaScrollSurfaceInit(&surface, SURFACE_COLUMNS, SURFACE_HEIGHT, PLANES) || !tiles->bytes ||
        !amigaGraphicsPalette(graphics, palette) || !amigaGraphicsStormEntries(graphics, storm_entries, &storm_count))
    {
       error = 1;

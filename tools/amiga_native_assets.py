@@ -10,7 +10,7 @@ import struct
 import numpy as np
 
 from asset_decode import decode_lz4, unpackbits
-from amiga_room_tiles import PLANES, RAW_GROWTH_BYTES, opening_tiles
+from amiga_room_tiles import PLANES, opening_tiles
 from asset_resources import pack_resources
 from amiga_clip_overrides import apply_plans, plan_clips
 from lz4_block import encode_block
@@ -217,13 +217,7 @@ def compact_world(world):
     header[0], header[3] = b'AN01', 0
     header[7:14] = [palette, 0, 0, 0, 0, clip_table, sprite_table]
     struct.pack_into('>4s6H8I', result, 0, *header)
-    boundaries = []
-    for index in range(header[4]):
-        for offset in (12, 20):
-            start, length = struct.unpack_from('>2I', sprites, index * 28 + offset)
-            if length:
-                boundaries.append(start + length)
-    return bytes(result), sorted(set(boundaries))
+    return bytes(result)
 
 
 # the player's animation families (normal, swim, sword, rope) are drawn by sprite DMA when the
@@ -386,7 +380,7 @@ def _aligned(value):
     return (value + 3) & ~3
 
 
-def prepare_native_assets(generated, report, normal_capacity=88 * 1024):
+def prepare_native_assets(generated, report):
     from amiga_opening_assets import RESOURCE_NORMAL_BYTES as normal_bank
     generated = Path(generated)
     identity = hashlib.sha256(b''.join(Path(__file__).with_name(name).read_bytes()
@@ -399,10 +393,8 @@ def prepare_native_assets(generated, report, normal_capacity=88 * 1024):
     manifest_path = generated / 'native-layers.json'
     previous = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     records = []
-    sizes = []
     streamed_sizes = []
     for room in report['rooms']:
-        room_sizes = []
         streamed_room_sizes = []
         for variant in (room, room['sword']):
             folder = generated / f"area{room['room']}"
@@ -410,7 +402,7 @@ def prepare_native_assets(generated, report, normal_capacity=88 * 1024):
             key = f"area{room['room']}/{basename}"
             old = previous.get('records', {}).get(key, {})
             paths = [folder / (basename + extension)
-                     for extension in ('.acb', '.aco', '.agn', '.atg', '.ans', '.asb', '.ant')]
+                     for extension in ('.atg', '.ans', '.asb', '.ant')]
             valid = (previous.get('converter') == identity and old.get('source') == variant['sha256']
                      and all(path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == digest
                              for path, digest in zip(paths, old.get('hashes', []))) and len(old.get('hashes', [])) == len(paths))
@@ -418,7 +410,7 @@ def prepare_native_assets(generated, report, normal_capacity=88 * 1024):
             # amiga treatments re-time some shared clips; the source frames stay as generated.
             plans = plan_clips(source_world, room['room'])
             world = apply_plans(source_world, plans)
-            metadata, boundaries = compact_world(world)
+            metadata = compact_world(world)
             if not valid:
                 base, overlays = native_layers(source_world, plans=plans)
                 width, height = struct.unpack_from('>2H', world, 4)
@@ -454,28 +446,20 @@ def prepare_native_assets(generated, report, normal_capacity=88 * 1024):
                     used = max(0, len(atlas) - len(smallest))
                     atlas, animations = opening_tiles(base, width, height, world, overlays,
                                                       max(0, used - overflow - 1024))
-                payloads = ((base, overlays, metadata, atlas, sprite_metadata, sprites, animations)
-                            if base else (b'',) * len(paths))
+                payloads = (atlas, sprite_metadata, sprites, animations) if base else (b'',) * len(paths)
                 for path, payload in zip(paths, payloads):
                     path.write_bytes(payload)
             hashes = [hashlib.sha256(path.read_bytes()).hexdigest() for path in paths]
             records.append((key, dict(source=variant['sha256'], hashes=hashes,
-                                      native_static_sprite_bytes=sum(path.stat().st_size for path in paths[3:]))))
-            streamed_room_sizes.append([path.stat().st_size for path in paths[3:]])
-            required = max(0, variant['sprite_bytes'] - normal_capacity)
-            prefix = next((offset for offset in boundaries if offset >= required), 0) if required else 0
-            room_sizes.append([paths[0].stat().st_size, paths[1].stat().st_size if variant['clips'] else 0,
-                               paths[2].stat().st_size, prefix])
-        sizes.append(room_sizes)
+                                      native_static_sprite_bytes=sum(path.stat().st_size for path in paths))))
+            streamed_room_sizes.append([path.stat().st_size for path in paths])
         streamed_sizes.append(streamed_room_sizes)
     manifest_path.write_text(json.dumps(dict(converter=identity, records=dict(records)), indent=2) + '\n')
     (generated / 'amiga_native_assets.h').write_text(
         '#include "amiga_opening_assets.h"\n'
         f'#define AMIGA_NATIVE_PLANES {PLANES}\n'
-        'extern const DeceptusU32 amiga_native_sizes[AMIGA_OPENING_ROOMS][2][4];\n'
         'extern const DeceptusU32 amiga_streamed_sizes[AMIGA_OPENING_ROOMS][2][4];\n'
         'extern const DeceptusU16 amiga_native_font[95][18];\n')
-    rows = ['   {{' + ','.join(map(str, normal)) + '},{' + ','.join(map(str, sword)) + '}},' for normal, sword in sizes]
     streamed_rows = ['   {{' + ','.join(map(str, normal)) + '},{' + ','.join(map(str, sword)) + '}},'
                      for normal, sword in streamed_sizes]
     font = re.search(r'const DeceptusU16 amiga_font\[95\]\[18\] = \{.*?\n\};',
@@ -484,8 +468,6 @@ def prepare_native_assets(generated, report, normal_capacity=88 * 1024):
         raise ValueError('native font data is missing from the target archive')
     font = font.group().replace('amiga_font[95][18] =', 'amiga_native_font[95][18] __attribute__((section(".MEMF_CHIP"))) =')
     (generated / 'amiga_native_assets.c').write_text(
-        '#include "amiga_native_assets.h"\nconst DeceptusU32 amiga_native_sizes[AMIGA_OPENING_ROOMS][2][4] '
-        '__attribute__((section(".MEMF_CHIP"))) = {\n'
-        + '\n'.join(rows) + '\n};\n'
+        '#include "amiga_native_assets.h"\n'
         + 'const DeceptusU32 amiga_streamed_sizes[AMIGA_OPENING_ROOMS][2][4] = {\n'
         + '\n'.join(streamed_rows) + '\n};\n' + font + '\n')
