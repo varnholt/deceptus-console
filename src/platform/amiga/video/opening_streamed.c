@@ -470,9 +470,9 @@ static void copyRows(DeceptusU16 offset, DeceptusU16* linear, DeceptusU16 width,
    while (rows)
    {
       count = amigaScrollSurfaceRows(&surface, offset, rows);
-      if (count > 1023)
+      if (count > BLIT_MAX_ROWS)
       {
-         count = 1023;
+         count = BLIT_MAX_ROWS;
       }
       waitBlitter();
       blit_setup = 0;
@@ -510,9 +510,9 @@ static void blitPixels(
    while (rows)
    {
       count = amigaScrollSurfaceRows(&surface, offset, rows);
-      if (count > 1023)
+      if (count > BLIT_MAX_ROWS)
       {
-         count = 1023;
+         count = BLIT_MAX_ROWS;
       }
       waitBlitter();
       blit_setup = 0;
@@ -603,9 +603,9 @@ static void clearRectangle(const DeceptusRect* rectangle)
    while (rows)
    {
       count = amigaScrollSurfaceRows(&surface, offset, rows);
-      if (count > 1023)
+      if (count > BLIT_MAX_ROWS)
       {
-         count = 1023;
+         count = BLIT_MAX_ROWS;
       }
       waitBlitter();
       /* d = c and not a; a is the constant all-ones word clipped by the edge masks. */
@@ -1557,21 +1557,17 @@ static void widenBobFrame(const AmigaGraphicsSprite* graphic, const DeceptusU16*
 }
 
 /* decodes a frame into its arena slot: compact frames by lz4 into the slot's tail, then widened by
-   the blitter; older formats entirely on the cpu. */
+   the blitter; older formats and frames too large for one blit entirely on the cpu. */
 static DeceptusU8 decodeBobFrame(const AmigaGraphicsSprite* graphic, DeceptusU16* pixels, DeceptusU32 size)
 {
    DeceptusU32 compact_bytes;
    DeceptusU16* compact;
-   if (!graphics->compact_masks)
+   if (!graphics->compact_masks || (graphic->height * PLANES > BLIT_MAX_ROWS) || (graphic->row_bytes / 2 > BLIT_MAX_WORDS))
    {
       return amigaGraphicsSpriteDecode(graphics, graphic, (DeceptusU8*)pixels, size);
    }
    compact_bytes = (DeceptusU32)(graphic->row_bytes - 2) * graphic->height * (PLANES + 1);
    compact = (DeceptusU16*)((DeceptusU8*)pixels + (DeceptusU32)graphic->row_bytes * graphic->height * PLANES * 2 - compact_bytes);
-   if ((graphic->height * PLANES > BLIT_MAX_ROWS) || (graphic->row_bytes / 2 > BLIT_MAX_WORDS))
-   {
-      return amigaGraphicsSpriteDecode(graphics, graphic, (DeceptusU8*)pixels, size);
-   }
    if ((graphic->row_bytes & 1) || (graphic->planes != PLANES) ||
        !amigaGraphicsSpriteCompact(graphics, graphic, (DeceptusU8*)compact, compact_bytes))
    {
