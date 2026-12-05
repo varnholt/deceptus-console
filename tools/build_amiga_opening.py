@@ -24,7 +24,7 @@ OPENING_SOURCES = (
     'src/platform/amiga/video/tilearchive.c', 'src/platform/amiga/system/lz4.c',
     'src/platform/amiga/opening.c', 'src/platform/amiga/video/opening_streamed.c',
     'src/platform/amiga/video/opening_ui.c',
-    'src/platform/amiga/video/scrollsurface.c',
+    'src/platform/amiga/video/scrollsurface.c', 'src/platform/amiga/video/ropecache.c',
 )
 
 

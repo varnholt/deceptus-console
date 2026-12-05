@@ -57,6 +57,9 @@ def build_program(sdk, output, sources, report, generated):
                 or source.name in ('roomcontent.c', 'renderblend.c')):
             # bound resource/UI, room-load and once-per-picture blend code size so AmigaDOS can load the 1 MiB build.
             source_flags = [flag for flag in flags if flag != '-O3'] + ['-Os']
+        if source.name in ('ropelink.c', 'ropecache.c'):
+            # rope pieces are worked out only when a rope moved: -O3 unrolled them by about 1.3 KB of startup memory.
+            source_flags = [flag for flag in flags if flag != '-O3'] + ['-O2']
         command = [compiler, *source_flags, *platform_flags, '-std=c90',
                    '-Wall', '-Wextra', '-Werror',
                    '-c', source, '-o', target]

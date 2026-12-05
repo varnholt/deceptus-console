@@ -1,6 +1,7 @@
 #ifndef ROPE_LINK_H
 #define ROPE_LINK_H
 #include "deceptus/types.h"
+#include "deceptus/appearance.h"
 
 /* the grab rope is drawn as straight pieces between points along it, each turned to its direction:
  * image k of a piece runs at -90 + 11.25 k degrees from straight down towards the right, so image
@@ -28,5 +29,10 @@ void ropeLinkCell(
    DeceptusI16* x,
    DeceptusI16* y
 );
+
+/* the shared grab rope drawing in parts, for a platform's own rope_sprites: whether a rope can show
+   at the current camera, and its pieces in screen coordinates. */
+DeceptusU8 isRopeOnScreen(const struct DeceptusEngine* engine, DeceptusU8 rope);
+DeceptusU8 emitRopePieces(const struct DeceptusEngine* engine, DeceptusU8 rope, DeceptusSpriteEmitter emit, void* context);
 
 #endif
