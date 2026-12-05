@@ -312,7 +312,9 @@ and returning during this delay preserves its remaining time. Sword ownership
 persists across rooms; its animation and enemy damage state reset with the room.
 
 Horizontal portals use the original authored entrance rectangles and arrival
-positions. Room changes save and restore mechanism state and keep inventory and
+positions. An exit stays shut while a closed wall or door stands in it: cutting
+the map into rooms can put an exit inside a wall such as the dark tunnel's.
+Room changes save and restore mechanism state and keep inventory and
 flags. They do not preserve every enemy, projectile or arbitrary Lua global.
 Dialogue and menu modes stop the normal adventure simulation. The title's
 background has a separate presentation clock so it can keep rotating.
@@ -338,6 +340,9 @@ Envelope interpolation uses the `arith.h` primitives, so a 68000 divides with it
 own instruction instead of a library call; `tools/song_assets.py` rejects envelopes
 whose ticks do not ascend below 32768, which keeps that division exact. The Amiga
 driver keeps each channel's Paula period until the song changes its frequency.
+Unlike a tracker, the player never stops: past the last order, or where the last order
+jumps to itself to hold a fading ending, the song starts over at its restart order
+with its starting volume and tempo.
 
 Which track plays follows the original (`include/deceptus/music.h`,
 `src/game/music.c`): the title and the pause menus play the menu track, a level its
