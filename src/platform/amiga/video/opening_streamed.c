@@ -38,6 +38,9 @@
 #define UI_BAND_WORDS 20
 #define UI_MASK_BYTES (UI_BANDS * UI_BAND_ROWS * UI_BAND_WORDS * 2)
 #define SPRITE_ARENA_MAX (72UL * 1024)
+/* one blit's size register: ten bits of rows (0 would mean 1024), six bits of words. */
+#define BLIT_MAX_ROWS 1023
+#define BLIT_MAX_WORDS 63
 #define NATIVE_SPRITE_BYTES (AMIGA_SPRITE_SCRATCH_BYTES / 6 * 10 / 5 * PLANES)
 #define CHIP __attribute__((section(".MEMF_CHIP")))
 
@@ -467,9 +470,9 @@ static void copyRows(DeceptusU16 offset, DeceptusU16* linear, DeceptusU16 width,
    while (rows)
    {
       count = amigaScrollSurfaceRows(&surface, offset, rows);
-      if (count > 1023)
+      if (count > BLIT_MAX_ROWS)
       {
-         count = 1023;
+         count = BLIT_MAX_ROWS;
       }
       waitBlitter();
       blit_setup = 0;
@@ -507,9 +510,9 @@ static void blitPixels(
    while (rows)
    {
       count = amigaScrollSurfaceRows(&surface, offset, rows);
-      if (count > 1023)
+      if (count > BLIT_MAX_ROWS)
       {
-         count = 1023;
+         count = BLIT_MAX_ROWS;
       }
       waitBlitter();
       blit_setup = 0;
@@ -600,9 +603,9 @@ static void clearRectangle(const DeceptusRect* rectangle)
    while (rows)
    {
       count = amigaScrollSurfaceRows(&surface, offset, rows);
-      if (count > 1023)
+      if (count > BLIT_MAX_ROWS)
       {
-         count = 1023;
+         count = BLIT_MAX_ROWS;
       }
       waitBlitter();
       /* d = c and not a; a is the constant all-ones word clipped by the edge masks. */
@@ -1512,6 +1515,68 @@ static void clippedBob(const AmigaNativeBob* bob, const DeceptusU16* sprite, con
    repairGuard(0, 0);
 }
 
+/* widens a compact frame (no zero shift word, one mask plane) that sits at the end of its arena slot
+   into the blitter layout, as amigaGraphicsSpriteDecode does on the cpu: that copy was about 60% of
+   a frame's decode time (a cannon frame: 460 lines, now 270). the blits run front to back
+   behind the cpu's order, so their output never overtakes unread input (see the decoder). each row
+   reads one word too many, which the last-word mask clears into the zero shift word; the modulo
+   steps back over it. the other mask copies repeat the first widened one, never the input. the
+   blits are left running: drawing and the next decode wait for the blitter. */
+static void widenBobFrame(const AmigaGraphicsSprite* graphic, const DeceptusU16* compact, DeceptusU16* pixels)
+{
+   DeceptusU16 words, stored_words, copy;
+   DeceptusU16* mask;
+   words = graphic->row_bytes / 2;
+   stored_words = words - 1;
+   mask = pixels + (DeceptusU32)graphic->height * PLANES * words;
+   waitBlitter();
+   blit_setup = 0;
+   hardware->bltcon0 = SRCA | DEST | A_TO_D;
+   hardware->bltcon1 = 0;
+   hardware->bltafwm = 65535U;
+   hardware->bltalwm = 0;
+   hardware->bltamod = (DeceptusU16)-2;
+   hardware->bltdmod = 0;
+   hardware->bltapt = (APTR)compact;
+   hardware->bltdpt = pixels;
+   hardware->bltsize = (DeceptusU16)(((graphic->height * PLANES) << 6) | words);
+   waitBlitter();
+   hardware->bltdmod = (DeceptusU16)((PLANES - 1) * graphic->row_bytes);
+   hardware->bltapt = (APTR)(compact + (DeceptusU32)graphic->height * PLANES * stored_words);
+   hardware->bltdpt = mask;
+   hardware->bltsize = (DeceptusU16)((graphic->height << 6) | words);
+   for (copy = 1; copy < PLANES; ++copy)
+   {
+      waitBlitter();
+      hardware->bltalwm = 65535U;
+      hardware->bltamod = (DeceptusU16)((PLANES - 1) * graphic->row_bytes);
+      hardware->bltapt = (APTR)mask;
+      hardware->bltdpt = mask + copy * words;
+      hardware->bltsize = (DeceptusU16)((graphic->height << 6) | words);
+   }
+}
+
+/* decodes a frame into its arena slot: compact frames by lz4 into the slot's tail, then widened by
+   the blitter; older formats and frames too large for one blit entirely on the cpu. */
+static DeceptusU8 decodeBobFrame(const AmigaGraphicsSprite* graphic, DeceptusU16* pixels, DeceptusU32 size)
+{
+   DeceptusU32 compact_bytes;
+   DeceptusU16* compact;
+   if (!graphics->compact_masks || (graphic->height * PLANES > BLIT_MAX_ROWS) || (graphic->row_bytes / 2 > BLIT_MAX_WORDS))
+   {
+      return amigaGraphicsSpriteDecode(graphics, graphic, (DeceptusU8*)pixels, size);
+   }
+   compact_bytes = (DeceptusU32)(graphic->row_bytes - 2) * graphic->height * (PLANES + 1);
+   compact = (DeceptusU16*)((DeceptusU8*)pixels + (DeceptusU32)graphic->row_bytes * graphic->height * PLANES * 2 - compact_bytes);
+   if ((graphic->row_bytes & 1) || (graphic->planes != PLANES) ||
+       !amigaGraphicsSpriteCompact(graphics, graphic, (DeceptusU8*)compact, compact_bytes))
+   {
+      return 0;
+   }
+   widenBobFrame(graphic, compact, pixels);
+   return 1;
+}
+
 static const DeceptusU16* bobPixels(const AmigaGraphicsSprite* graphic)
 {
    DeceptusU16 index;
@@ -1557,12 +1622,14 @@ static const DeceptusU16* bobPixels(const AmigaGraphicsSprite* graphic)
    }
    pixels = (DeceptusU16*)((DeceptusU8*)sprite_pixels + sprite_arena_used);
    AMIGA_PERF(++amiga_debug[27];)
-   if (!amigaGraphicsSpriteDecode(graphics, graphic, (DeceptusU8*)pixels, size))
+   if (!decodeBobFrame(graphic, pixels, size))
    {
       return 0;
    }
    if (graphic->flip)
    {
+      /* the cpu mirrors the widened frame. */
+      waitBlitter();
       amigaGraphicsSpriteFlip((DeceptusU8*)pixels, graphic);
    }
    AMIGA_PERF(amiga_debug[24] += size;)
