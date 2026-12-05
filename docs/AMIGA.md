@@ -492,6 +492,15 @@ and 88 KiB normal resource banks. Compressed sprites that fit wholly in normal
 RAM move there during loading, leaving Chip space for native graphics and
 decoded caches.
 
+The streamed renderer decodes a compact frame (no zero shift word, one mask
+plane) by LZ4 into the end of its arena slot, then lets the blitter widen it into
+the blit layout: a zero word per row and the mask repeated per plane. That copy
+was about 60% of a frame's decode time on the CPU (room 20: 26,000 of 44,000
+lines); a new cannon frame now costs about 270 lines instead of 460. The blits
+read one word past each row and clear it with the last-word mask; their output
+matches the CPU widening byte for byte. Frames too tall for one blit keep the CPU
+route.
+
 `prepareCaches` borrows the unused tails of both resource banks until the next
 graphics load. Tile storage holds a directory and up to 254 decoded groups,
 capped by the room's group count. Decoded sprites can use up to 64 KiB. Only when a full room composite avoids scroll-strip tile reconstruction does
