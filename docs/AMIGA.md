@@ -158,6 +158,18 @@ left-facing frame now converts in about 160-210 lines. The frame cache function
 is built with `-O2`: `-O3` unrolled it to 5 KB, and every byte of program comes
 out of the memory the room data needs.
 
+The grab ropes are drawn through the appearance definition's `rope_sprites` hook
+(`video/ropecache.c`). It keeps each rope's pieces from the last picture, in world
+pixels, together with the rope's points and link lengths, and hands them out again
+while those are unchanged. A rope that moved is worked out by the shared drawing
+exactly as before, so the pieces are always the shared ones. Working out a rope's
+30 or so pieces cost about 120 lines per picture. In the mausoleum (room 22) the
+object list drops from 305 to 176 lines per picture, and the room from 11.8 to
+13.6 pictures per second. Drawing the pieces still costs about 150 lines there.
+The shared piece walk (`src/game/ropelink.c`) and the cache are built with `-O2`:
+they run only when a rope moved, and `-O3` unrolled them by about 1.3 KB of
+startup memory. The cache costs about 1.5 KB, 1.1 KB of it the kept pieces.
+
 ## Verified prototype scope
 
 ### Interleaved renderer starting point

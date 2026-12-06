@@ -302,11 +302,12 @@ def write_common(data, output, recipes, simulation, families, sprite_bytes, clip
         (output / f'amiga_{stem}_resources.h').write_text(source)
         lines.append(f'#include "amiga_{stem}_resources.h"')
     lines.extend([
+        '#include "video/ropecache.h"',
         'const DeceptusAppearanceDef amiga_appearance_definition = {',
         '   {amiga_sword_clips, amiga_sword_durations, sizeof(amiga_sword_durations),',
         '    sizeof(amiga_sword_clips)/sizeof(amiga_sword_clips[0])},',
         '   amiga_headtorch_normal, amiga_headtorch_swim, amiga_headtorch_rope,',
-        '   amiga_headtorch_sword, amiga_headtorch_lamp_offsets, 0};',
+        '   amiga_headtorch_sword, amiga_headtorch_lamp_offsets, amigaRopeSprites};',
         'const DeceptusU16 amiga_sprite_families[DECEPTUS_SPRITE_FAMILY_COUNT] = {'
         + ','.join(str(family['first']) for family in families) + '};',
         'const char *const amiga_room_titles[AMIGA_OPENING_ROOMS] = {'

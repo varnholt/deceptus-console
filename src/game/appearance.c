@@ -167,60 +167,14 @@ static DeceptusU8 backMechanismSprites(const DeceptusEngine* engine, DeceptusApp
    return 1;
 }
 
-/* a rope never reaches farther from its anchor than its length, and a piece's cell than ROPE_LINK_CELL
-   around it: a rope wholly off screen draws nothing. */
-static DeceptusU8 ropeOnScreen(const DeceptusEngine* engine, DeceptusU8 rope, DeceptusU16 length)
-{
-   DeceptusI16 x, y;
-   DeceptusU8 node;
-   node = 1;
-   if (!deceptusGrabRopePointFrom(engine, rope, 0, &node, &x, &y))
-   {
-      return 0;
-   }
-   return ((DeceptusI32)x + length + ROPE_LINK_CELL > engine->camera_x) &&
-          ((DeceptusI32)x - length - ROPE_LINK_CELL < (DeceptusI32)engine->camera_x + engine->video.width) &&
-          ((DeceptusI32)y + length + ROPE_LINK_CELL > engine->camera_y) &&
-          ((DeceptusI32)y - length - ROPE_LINK_CELL < (DeceptusI32)engine->camera_y + engine->video.height);
-}
-
-/* each piece runs between two points along the rope: the knot piece from the anchor, then plain
- * links, the last one ending at the rope's end. */
 static DeceptusU8 ropeSprites(const DeceptusEngine* engine, DeceptusAppearanceOutput* output)
 {
-   DeceptusU16 distance, length, covered, full;
-   DeceptusU8 rope, node, image;
-   DeceptusI16 x0, y0, x1, y1, x, y;
+   DeceptusU8 rope;
    for (rope = 0; rope < engine->grab_ropes.count; ++rope)
    {
-      length = deceptusGrabRopeLength(engine, rope);
-      if (!ropeOnScreen(engine, rope, length))
+      if (isRopeOnScreen(engine, rope) && (emitRopePieces(engine, rope, output->emit, output->context) == 0))
       {
-         continue;
-      }
-      node = 1;
-      deceptusGrabRopePointFrom(engine, rope, 0, &node, &x0, &y0);
-      for (distance = 0; distance < length; distance += covered)
-      {
-         full = distance ? ROPE_LINK_LENGTH : ROPE_KNOT_LENGTH;
-         covered = full;
-         if (covered > length - distance)
-         {
-            covered = length - distance;
-         }
-         deceptusGrabRopePointFrom(engine, rope, distance + covered, &node, &x1, &y1);
-         image = ropeLinkAngle((DeceptusI16)(x1 - x0), (DeceptusI16)(y1 - y0));
-         if (distance == 0)
-         {
-            image = (DeceptusU8)(image + ROPE_LINK_IMAGE_KNOT);
-         }
-         ropeLinkCell(x0, y0, x1, y1, covered, full, &x, &y);
-         if (!addSprite(output, SPRITE_ROPE_LINK, image, x - engine->camera_x, y - engine->camera_y, 0))
-         {
-            return 0;
-         }
-         x0 = x1;
-         y0 = y1;
+         return 0;
       }
    }
    return 1;
