@@ -24,9 +24,11 @@
 #define LINK_STEPS (SPIKE_BALL_LINKS + 1)
 #define LINK_STEPS_SHIFT 3
 typedef char link_steps_are_a_power_of_two[(LINK_STEPS == (1 << LINK_STEPS_SHIFT)) ? 1 : -1];
+typedef char chain_length_fits_a_16_bit_factor[(CHAIN_LENGTH <= 65535L) ? 1 : -1];
 
 /* tan of the angles from straight down halfway between two ball images, in 1/256: image k shows the
- * ball turned 90 - 11.25 k degrees from straight down towards the right. */
+ * ball turned 90 - 11.25 k degrees from straight down towards the right. they fall from first to
+ * last, which ballImage's search relies on. */
 static const DeceptusI16 rotation_bounds[SPIKE_BALL_ROTATIONS - 1] =
    {2599, 844, 479, 312, 210, 137, 78, 25, -25, -78, -137, -210, -312, -479, -844, -2599};
 
@@ -43,9 +45,36 @@ static const SpikeBall* findBall(const DeceptusMechanismSet* set, DeceptusU16 in
    return 0;
 }
 
+/* the products below give exactly the c products' bits; 16-bit factors take the cpu's own multiply
+ * where c would call a 32-bit multiply routine. */
+static DeceptusU32 magnitudeOf(DeceptusI32 value)
+{
+   return (value < 0) ? (DeceptusU32)-value : (DeceptusU32)value;
+}
+
+static DeceptusU32 squareOf(DeceptusI32 value)
+{
+   DeceptusU32 magnitude;
+   magnitude = magnitudeOf(value);
+   if (magnitude <= 65535UL)
+   {
+      return arithSquareU16((DeceptusU16)magnitude);
+   }
+   return (DeceptusU32)(value * value);
+}
+
+static DeceptusI32 timesChainLength(DeceptusU32 magnitude)
+{
+   if (magnitude <= 65535UL)
+   {
+      return (DeceptusI32)arithMulU16((DeceptusU16)magnitude, (DeceptusU16)CHAIN_LENGTH);
+   }
+   return (DeceptusI32)(magnitude * (DeceptusU32)CHAIN_LENGTH);
+}
+
 static DeceptusI32 scaleToChain(DeceptusI32 value, DeceptusI32 length)
 {
-   return (value < 0) ? -((-value) * CHAIN_LENGTH / length) : (value * CHAIN_LENGTH / length);
+   return (value < 0) ? -(timesChainLength(magnitudeOf(value)) / length) : (timesChainLength(magnitudeOf(value)) / length);
 }
 
 static void swing(SpikeBall* ball)
@@ -63,7 +92,7 @@ static void swing(SpikeBall* ball)
    ball->previous_y = ball->y;
    ball->x += velocity_x;
    ball->y += velocity_y;
-   length = (DeceptusI32)arithRootU32((DeceptusU32)(ball->x * ball->x) + (DeceptusU32)(ball->y * ball->y));
+   length = (DeceptusI32)arithRootU32(squareOf(ball->x) + squareOf(ball->y));
    if (length != 0)
    {
       ball->x = scaleToChain(ball->x, length);
@@ -105,15 +134,28 @@ static DeceptusU8 touches(DeceptusI16 centre_x, DeceptusI16 centre_y, const Dece
    }
    near_x -= centre_x;
    near_y -= centre_y;
-   return (near_x * near_x + near_y * near_y) < (DeceptusI32)BALL_RADIUS * BALL_RADIUS;
+   return (DeceptusI32)(squareOf(near_x) + squareOf(near_y)) < (DeceptusI32)BALL_RADIUS * BALL_RADIUS;
+}
+
+/* height * bound for a height above the anchor's (positive). */
+static DeceptusI32 heightTimesBound(DeceptusI32 height, DeceptusI16 bound)
+{
+   DeceptusI32 product;
+   if (height > 65535L)
+   {
+      return height * bound;
+   }
+   product = (DeceptusI32)arithMulU16((DeceptusU16)height, (DeceptusU16)((bound < 0) ? -bound : bound));
+   return (bound < 0) ? -product : product;
 }
 
 static DeceptusU8 ballImage(const SpikeBall* ball)
 {
    DeceptusI32 across;
-   DeceptusU8 image;
+   DeceptusU8 first, last, middle;
    /* at or above the anchor's height: the outermost image on that side. kept to plain branches and
-    * a bounded loop: a while loop guarded by image < count && comparison froze the SNES build. */
+    * a loop with a single comparison: a while loop guarded by image < count && comparison froze the
+    * SNES build. */
    if (ball->y <= 0)
    {
       if (ball->x > 0)
@@ -123,14 +165,23 @@ static DeceptusU8 ballImage(const SpikeBall* ball)
       return SPIKE_BALL_ROTATIONS - 1;
    }
    across = ball->x << POSITION_SHIFT;
-   for (image = 0; image < SPIKE_BALL_ROTATIONS - 1; ++image)
+   /* the first bound the ball lies right of, or the last image: as the bounds fall, so do their
+    * products with the ball's height, and the images from that bound on all qualify. */
+   first = 0;
+   last = SPIKE_BALL_ROTATIONS - 1;
+   while (first < last)
    {
-      if (across >= ball->y * rotation_bounds[image])
+      middle = (DeceptusU8)((first + last) / 2);
+      if (across >= heightTimesBound(ball->y, rotation_bounds[middle]))
       {
-         break;
+         last = middle;
+      }
+      else
+      {
+         first = (DeceptusU8)(middle + 1);
       }
    }
-   return image;
+   return first;
 }
 
 void spikeBallsInit(DeceptusMechanismSet* set)
