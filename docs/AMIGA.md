@@ -146,17 +146,26 @@ route.
 
 The streamed renderer's hardware-sprite player mirrors a left-facing frame while
 decoding it into the sprite frame cache. After the mirror, the row's padding
-(row width minus frame width) is at the left, and the pixels move left by it,
-whole bytes first. Before this was done in whole bytes, frames 8 or more pixels
-narrower than their row (the 22 and 23 pixel frames of the run cycle) decoded
-as empty rows, and the player vanished for those frames when walking left.
-Those frames take the same word-building loop as the others: it starts a byte
-earlier at the row end and reads bytes past the row start as clear. They used
-to go through a byte-by-byte route that cost about 600 scan lines per frame,
-the worst stutters in the cannon room after its first seconds; every
-left-facing frame now converts in about 160-210 lines. The frame cache function
-is built with `-O2`: `-O3` unrolled it to 5 KB, and every byte of program comes
-out of the memory the room data needs.
+(row width minus frame width) is at the left. The pixels are not shifted back:
+the sprite is placed further left by the padding instead, and the head torch drawn
+into it likewise. Each channel word is then two mirrored bytes, with no bit shifts.
+Shifting the pixels in whole bytes used to matter: frames 8 or more pixels narrower
+than their row (the 22 and 23 pixel frames of the run cycle) decoded as empty rows,
+and the player vanished for those frames when walking left. Placing the sprite by
+the padding keeps those frames whole by construction. A left-facing frame
+first costs about 90 lines to unpack and used to cost up to 200 more to mirror.
+Such a frame is unpacked about once every ten pictures, and that spike shows as a
+late picture. The frame cache function is built with `-O2`: `-O3` unrolled it to
+5 KB, and every byte of program comes out of the memory the room data needs.
+
+The player sprite takes about 114 lines a picture over the whole route (136
+before). Two more changes went into that besides the mirror. The frame cache checks
+the two frames it found last (the player's and the head torch's) before searching
+all entries. Hiding the player behind the static foreground skips each 16-pixel
+column whose two map cells have no foreground. What remains, in lines a picture
+over the route: unpacking new frames about 20, copying them into the sprite
+channels about 21, drawing the head torch about 24 (about 50 in the rooms where it
+is worn), and the foreground and object cut-outs about 35.
 
 ## Verified prototype scope
 
