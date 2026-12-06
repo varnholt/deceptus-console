@@ -1733,7 +1733,19 @@ typedef struct AmigaSpriteFrame
 static DeceptusU16* sprite_cache;
 static AmigaSpriteFrame sprite_frames[SPRITE_CACHE_ENTRIES];
 static DeceptusU16 sprite_frame_count, sprite_cache_used;
-static DeceptusU8 sprite_compact[SPRITE_COMPACT_BYTES];
+/* words: the channel copies read its rows a word at a time. */
+static DeceptusU16 sprite_compact[SPRITE_COMPACT_BYTES / 2];
+/* the two entries found last, newest first (see spriteFrame). */
+static DeceptusU16 recent_frames[2];
+
+static void rememberFrame(DeceptusU16 index)
+{
+   if (recent_frames[0] != index)
+   {
+      recent_frames[1] = recent_frames[0];
+      recent_frames[0] = index;
+   }
+}
 static DeceptusU8 sprite_mirror[256];
 
 static ROOM_CODE void spriteMirrorTable(void)
@@ -1752,88 +1764,63 @@ static ROOM_CODE void spriteMirrorTable(void)
    sprite_frame_count = sprite_cache_used = 0;
 }
 
-/* one line's plane row as pixels, mirrored when the frame faces left. only frames whose rows the
-   word copies in spriteFrame cannot take come here, once per frame into the cache: kept small. */
-static BOX_CODE void spriteRow(const DeceptusU8* source, DeceptusU8* row, DeceptusU8 bytes, DeceptusU8 flip, DeceptusU8 shift)
+/* the columns a cached frame's pixels start right of its sprite's left edge. a left-facing frame is
+   mirrored with its row's padding, which then lies at the left; the sprite is placed further left
+   by the padding instead of the pixels being shifted. */
+static DeceptusI16 mirrorPadding(const AmigaGraphicsSprite* graphic)
 {
-   DeceptusU8 index, skip, current, next;
-   if (!flip)
-   {
-      for (index = 0; index < bytes; ++index)
-      {
-         row[index] = source[index];
-      }
-      return;
-   }
-   for (index = 0; index < bytes; ++index)
-   {
-      row[index] = sprite_mirror[source[bytes - 1 - index]];
-   }
-   /* the row's padding, at its right end, is at the left after the mirror: move the pixels left by
-      it, whole bytes first. a frame narrower than its row by 8 or more pixels (the 22 and 23 pixel
-      run frames) would otherwise come out empty, and the player would vanish facing left. */
-   skip = (DeceptusU8)(shift >> 3);
-   shift &= 7;
-   for (index = 0; index < bytes; ++index)
-   {
-      current = index + skip < bytes ? row[index + skip] : 0;
-      next = index + skip + 1 < bytes ? row[index + skip + 1] : 0;
-      row[index] = shift ? (DeceptusU8)((current << shift) | (next >> (8 - shift))) : current;
-   }
+   return graphic->flip ? (DeceptusI16)((graphic->row_bytes - 2) * 8 - graphic->width) : 0;
 }
 
-/* a left-facing frame's channel words, height lines each, channels one after another: each word
-   is two mirrored bytes counted back from its plane row's end, shifted left by the padding's
-   sub-byte remainder with the following byte's bits. whole bytes of padding (frames 8 or more
-   pixels narrower than their row) are skipped, and bytes past the row start read as clear. lines
-   run innermost, so the per-channel checks stay out of the line loop. */
-static void mirrorSpriteChannels(const DeceptusU8* rows, DeceptusU16* output, DeceptusU16 height, DeceptusU16 pairs, DeceptusU8 shift)
+/* a left-facing frame's channel words, height lines each, channels one after another: each word is
+   two mirrored bytes counted back from its plane row's end (see mirrorPadding). */
+static void mirrorSpriteChannels(const DeceptusU8* rows, DeceptusU16* output, DeceptusU16 height, DeceptusU16 pairs)
 {
    const DeceptusU8* end;
    DeceptusU16* word;
-   DeceptusU16 channel, line, row_step, value;
-   DeceptusU8 stored, padding_bytes, bits, pixel_bytes, distance, plane, index, has_low, has_next, low, next;
+   DeceptusU16 channel, line, row_step;
+   DeceptusU8 stored, plane, index;
    stored = (DeceptusU8)(pairs * 2);
    row_step = (DeceptusU16)(stored * PLANES);
-   padding_bytes = (DeceptusU8)(shift >> 3);
-   bits = (DeceptusU8)(shift & 7);
-   pixel_bytes = (DeceptusU8)(stored - padding_bytes);
    for (channel = 0; channel < pairs * 2; ++channel)
    {
-      /* this channel's first byte is the distance-th counted back from the row end. */
-      distance = (DeceptusU8)((channel >> 1) * 2 + 1);
-      has_low = (DeceptusU8)(distance + 1 <= pixel_bytes);
-      has_next = (DeceptusU8)(distance + 2 <= pixel_bytes);
       for (index = 0; index < 2; ++index)
       {
          /* attached pairs: the even channel shows planes 0-1, the odd one planes 2-3. */
          plane = (DeceptusU8)((channel & 1) * 2 + index);
-         end = rows + (plane + 1) * stored - padding_bytes - (channel >> 1) * 2;
+         end = rows + (plane + 1) * stored - (channel >> 1) * 2;
          word = output + (DeceptusU32)channel * height * 2 + index;
          for (line = 0; line < height; ++line, end += row_step, word += 2)
          {
-            low = has_low ? sprite_mirror[end[-2]] : 0;
-            next = has_next ? sprite_mirror[end[-3]] : 0;
-            value = (DeceptusU16)(((DeceptusU16)sprite_mirror[end[-1]] << 8) | low);
-            *word = bits ? (DeceptusU16)((value << bits) | (next >> (8 - bits))) : value;
+            *word = (DeceptusU16)(((DeceptusU16)sprite_mirror[end[-1]] << 8) | sprite_mirror[end[-2]]);
          }
       }
    }
 }
 
-/* the cached channel words of a frame, decoding it into the ring on a miss. built with -O2: -O3
-   unrolled it to 5 KB, and every byte of code comes out of the memory the room data needs. */
+/* the cached channel words of a frame whose rows are exactly pairs words wide, decoding it into the
+   ring on a miss. built with -O2: -O3 unrolled it to 5 KB, and every byte of code comes out of the
+   memory the room data needs. */
 __attribute__((optimize("O2"))) static const DeceptusU16* spriteFrame(const AmigaGraphicsSprite* graphic, DeceptusU16 pairs)
 {
    const DeceptusU8* line_bytes;
    DeceptusU16* output;
-   DeceptusU8 row[PLANES][SPRITE_PAIRS * 2];
-   DeceptusU16 index, words, line, channel, stored, start;
-   DeceptusU8 plane, shift, word_rows;
+   DeceptusU16 index, words, line, channel, start;
+   /* the player and the worn item ask in turn, each mostly for the frame it showed last: their two
+      entries are checked before the search. an entry moved by an eviction just fails the check. */
+   for (index = 0; index < 2; ++index)
+   {
+      if ((recent_frames[index] < sprite_frame_count) && (sprite_frames[recent_frames[index]].offset == graphic->offset) &&
+          (sprite_frames[recent_frames[index]].flip == graphic->flip))
+      {
+         return sprite_cache + sprite_frames[recent_frames[index]].start;
+      }
+   }
    for (index = 0; index < sprite_frame_count; ++index)
    {
       if (sprite_frames[index].offset == graphic->offset && sprite_frames[index].flip == graphic->flip)
       {
+         rememberFrame(index);
          return sprite_cache + sprite_frames[index].start;
       }
    }
@@ -1859,26 +1846,24 @@ __attribute__((optimize("O2"))) static const DeceptusU16* spriteFrame(const Amig
    {
       sprite_frames[0] = sprite_frames[--sprite_frame_count];
    }
-   stored = graphic->row_bytes - 2;
    AMIGA_PERF(++amiga_debug[27];) /* hardware frame decodes share the bob decode counter */
-   if (!amigaGraphicsSpriteCompact(graphics, graphic, sprite_compact, sizeof(sprite_compact)))
+   if ((graphic->row_bytes - 2 != pairs * 2) ||
+       !amigaGraphicsSpriteCompact(graphics, graphic, (DeceptusU8*)sprite_compact, sizeof(sprite_compact)))
    {
       return 0;
    }
-   shift = (DeceptusU8)(stored * 8 - graphic->width);
    /* attached pairs: the even channel shows planes 0-1, the odd one planes 2-3 of each 16 pixels. */
-   line_bytes = sprite_compact;
-   word_rows = (DeceptusU8)((stored == pairs * 2) && !((ULONG)sprite_compact & 1));
-   if (word_rows && graphic->flip)
+   if (graphic->flip)
    {
-      mirrorSpriteChannels(sprite_compact, sprite_cache + start, graphic->height, pairs, shift);
+      mirrorSpriteChannels((const DeceptusU8*)sprite_compact, sprite_cache + start, graphic->height, pairs);
    }
-   else if (word_rows)
+   else
    {
       /* each channel word is the plane row's word as stored. */
       DeceptusU16 stride, *channel_output;
       stride = (DeceptusU16)(graphic->height * 2);
-      for (line = 0; line < graphic->height; ++line, line_bytes += stored * PLANES)
+      line_bytes = (const DeceptusU8*)sprite_compact;
+      for (line = 0; line < graphic->height; ++line, line_bytes += pairs * 2 * PLANES)
       {
          const DeceptusU16* words = (const DeceptusU16*)line_bytes;
          output = sprite_cache + start + line * 2;
@@ -1892,27 +1877,11 @@ __attribute__((optimize("O2"))) static const DeceptusU16* spriteFrame(const Amig
          }
       }
    }
-   else
-   {
-      for (line = 0; line < graphic->height; ++line, line_bytes += stored * PLANES)
-      {
-         for (plane = 0; plane < PLANES; ++plane)
-         {
-            spriteRow(line_bytes + plane * stored, row[plane], (DeceptusU8)stored, graphic->flip, shift);
-         }
-         for (channel = 0; channel < pairs * 2; ++channel)
-         {
-            output = sprite_cache + start + (DeceptusU32)channel * 2 * graphic->height + line * 2;
-            plane = (DeceptusU8)((channel & 1) * 2);
-            output[0] = ((DeceptusU16)row[plane][(channel >> 1) * 2] << 8) | row[plane][(channel >> 1) * 2 + 1];
-            output[1] = ((DeceptusU16)row[plane + 1][(channel >> 1) * 2] << 8) | row[plane + 1][(channel >> 1) * 2 + 1];
-         }
-      }
-   }
    sprite_frames[sprite_frame_count].offset = graphic->offset;
    sprite_frames[sprite_frame_count].flip = graphic->flip;
    sprite_frames[sprite_frame_count].start = start;
    sprite_frames[sprite_frame_count].words = words;
+   rememberFrame(sprite_frame_count);
    ++sprite_frame_count;
    sprite_cache_used = start + words;
    return sprite_cache + start;
@@ -1973,7 +1942,7 @@ static void spriteOverlay(
    even = frame;
    for (pair = 0; pair < overlay_pairs; ++pair, even += height * 4)
    {
-      x = (DeceptusI16)(overlay->x - left + (DeceptusI16)pair * 16);
+      x = (DeceptusI16)(overlay->x - mirrorPadding(&overlay->graphic) - left + (DeceptusI16)pair * 16);
       if (x <= -16)
       {
          continue;
@@ -2088,7 +2057,10 @@ static void clearSpritePixels(DeceptusU16 line, DeceptusU16 pair, DeceptusU16 ma
 static void hideSpriteBehindForeground(DeceptusI16 x, DeceptusI16 y, DeceptusU16 lines, DeceptusU16 pairs)
 {
    DeceptusU16 cells[SPRITE_PAIRS + 1][16];
-   DeceptusU16 line, band, step, pair, mask, shift;
+   DeceptusU8 present[SPRITE_PAIRS + 1];
+   const DeceptusU16 *left, *right;
+   DeceptusU16 *low, *high;
+   DeceptusU16 line, band, step, pair, mask, shift, back;
    DeceptusI16 world_x, world_y, column, row;
    DeceptusU8 scan, covered, waited;
    waited = 0;
@@ -2100,6 +2072,7 @@ static void hideSpriteBehindForeground(DeceptusI16 x, DeceptusI16 y, DeceptusU16
    }
    column = (DeceptusI16)(world_x >> 4);
    shift = (DeceptusU16)(world_x & 15);
+   back = (DeceptusU16)(16 - shift);
    for (line = 0; line < lines; line += band)
    {
       row = (DeceptusI16)((world_y + line) >> 4);
@@ -2112,14 +2085,8 @@ static void hideSpriteBehindForeground(DeceptusI16 x, DeceptusI16 y, DeceptusU16
       covered = 0;
       for (pair = 0; pair <= pairs; ++pair)
       {
-         if (foregroundCellMask((DeceptusI16)(column + pair), row, cells[pair]))
-         {
-            covered = 1;
-         }
-         else
-         {
-            memset(cells[pair], 0, sizeof(cells[pair]));
-         }
+         present[pair] = foregroundCellMask((DeceptusI16)(column + pair), row, cells[pair]);
+         covered |= present[pair];
       }
       if (!covered)
       {
@@ -2131,18 +2098,32 @@ static void hideSpriteBehindForeground(DeceptusI16 x, DeceptusI16 y, DeceptusU16
          waitBlitter();
          waited = 1;
       }
-      for (step = 0; step < band; ++step)
+      /* a sprite column takes the cell under it shifted left and the next cell's start; columns
+         over two cells without foreground are skipped whole. */
+      for (pair = 0; pair < pairs; ++pair)
       {
-         for (pair = 0; pair < pairs; ++pair)
+         left = present[pair] ? cells[pair] + scan : 0;
+         right = (shift && present[pair + 1]) ? cells[pair + 1] + scan : 0;
+         if (!left && !right)
          {
-            mask = (DeceptusU16)(cells[pair][scan + step] << shift);
-            if (shift)
+            continue;
+         }
+         low = sprite_dma[draw_buffer][pair * 2] + 2 + line * 2;
+         high = sprite_dma[draw_buffer][pair * 2 + 1] + 2 + line * 2;
+         for (step = 0; step < band; ++step, low += 2, high += 2)
+         {
+            mask = left ? (DeceptusU16)(left[step] << shift) : 0;
+            if (right)
             {
-               mask |= (DeceptusU16)(cells[pair + 1][scan + step] >> (16 - shift));
+               mask |= (DeceptusU16)(right[step] >> back);
             }
             if (mask)
             {
-               clearSpritePixels((DeceptusU16)(line + step), pair, mask);
+               mask = (DeceptusU16)~mask;
+               low[0] &= mask;
+               low[1] &= mask;
+               high[0] &= mask;
+               high[1] &= mask;
             }
          }
       }
@@ -2223,7 +2204,7 @@ static void prepareSprites(void)
    const DeceptusU16 *frame, *overlay_frame;
    DeceptusU16* data;
    DeceptusU16 channel, pairs, player_pairs, lead, wanted, first, last, vstart, vstop, hstart, lines, offset, count;
-   DeceptusI16 top, bottom, left, column;
+   DeceptusI16 top, bottom, left, column, player_x, item_right;
    bob = &hardware_bob;
    overlay = overlay_used ? &hardware_overlay : 0;
    hardware_shown[draw_buffer] = 0;
@@ -2239,7 +2220,8 @@ static void prepareSprites(void)
    }
    frame = spriteFrame(&bob->graphic, pairs);
    player_pairs = pairs;
-   left = bob->x;
+   player_x = (DeceptusI16)(bob->x - mirrorPadding(&bob->graphic));
+   left = player_x;
    lead = 0;
    overlay_frame = 0;
    top = bob->y;
@@ -2253,20 +2235,22 @@ static void prepareSprites(void)
       overlay_frame = spriteFrame(&overlay->graphic, (overlay->graphic.width + 15) / 16);
       top = overlay->y < top ? overlay->y : top;
       bottom = overlay->y + (DeceptusI16)overlay->graphic.height > bottom ? overlay->y + (DeceptusI16)overlay->graphic.height : bottom;
-      if (overlay->x < bob->x)
+      /* the item's pixels, wherever its cached frame starts (spriteOverlay places that). */
+      item_right = (DeceptusI16)(overlay->x + (DeceptusI16)overlay->graphic.width);
+      if (overlay->x < player_x)
       {
-         count = (DeceptusU16)((overlay->x + (DeceptusI16)overlay->graphic.width - (bob->x - 16) + 15) / 16);
+         count = (DeceptusU16)((item_right - (player_x - 16) + 15) / 16);
          wanted = count > player_pairs + 1 ? count : player_pairs + 1;
          if (wanted <= SPRITE_PAIRS)
          {
             lead = 1;
-            left = (DeceptusI16)(bob->x - 16);
+            left = (DeceptusI16)(player_x - 16);
             pairs = wanted;
          }
       }
       if (!lead)
       {
-         count = (DeceptusU16)((overlay->x + (DeceptusI16)overlay->graphic.width - bob->x + 15) / 16);
+         count = (DeceptusU16)((item_right - player_x + 15) / 16);
          pairs = count > pairs ? (count > SPRITE_PAIRS ? SPRITE_PAIRS : count) : pairs;
       }
    }
