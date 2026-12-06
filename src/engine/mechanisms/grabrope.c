@@ -260,42 +260,69 @@ static DeceptusU8 areCellsOpen(const DeceptusRoom* room, DeceptusI16 left, Decep
    return 1;
 }
 
+/* the open area's sides in cells, in the order they grow; odd sides grow toward higher numbers. */
+#define SIDE_LEFT 0
+#define SIDE_RIGHT 1
+#define SIDE_TOP 2
+#define SIDE_BOTTOM 3
+#define SIDES 4
+
+/* whether the strip of cells just outside one side of the area is open. */
+static DeceptusU8 isStripOpen(const DeceptusRoom* room, const DeceptusI16* sides, DeceptusU8 side)
+{
+   DeceptusI16 strip;
+   strip = (DeceptusI16)(((side & 1) != 0) ? sides[side] : sides[side] - 1);
+   if (side < SIDE_TOP)
+   {
+      return areCellsOpen(room, strip, sides[SIDE_TOP], (DeceptusI16)(strip + 1), sides[SIDE_BOTTOM]);
+   }
+   return areCellsOpen(room, sides[SIDE_LEFT], strip, sides[SIDE_RIGHT], (DeceptusI16)(strip + 1));
+}
+
 /* grows the open area from the cell of the rope's first link, one row or column of cells at a time,
    up to the rope's reach on every side. a side that meets a solid cell stays where it is: its next
    strip only gets longer, and keeps that cell. */
 static void findOpenArea(const DeceptusEngine* engine, DeceptusGrabRope* rope, const DeceptusMechanismDef* definition)
 {
-   DeceptusI16 left, top, right, bottom, reach_left, reach_top, reach_right, reach_bottom;
-   DeceptusU8 grows_left, grows_top, grows_right, grows_bottom;
+   DeceptusI16 sides[SIDES], limits[SIDES];
+   DeceptusI32 reach;
+   DeceptusU8 side, growing;
    rope->open_left = rope->open_top = rope->open_right = rope->open_bottom = 0;
-   left = deceptusPositionCell(rope->x[1]);
-   top = deceptusPositionCell(rope->y[1]);
-   right = (DeceptusI16)(left + 1);
-   bottom = (DeceptusI16)(top + 1);
-   if (!areCellsOpen(engine->room, left, top, right, bottom))
+   sides[SIDE_LEFT] = deceptusPositionCell(rope->x[1]);
+   sides[SIDE_TOP] = deceptusPositionCell(rope->y[1]);
+   sides[SIDE_RIGHT] = (DeceptusI16)(sides[SIDE_LEFT] + 1);
+   sides[SIDE_BOTTOM] = (DeceptusI16)(sides[SIDE_TOP] + 1);
+   if (!areCellsOpen(engine->room, sides[SIDE_LEFT], sides[SIDE_TOP], sides[SIDE_RIGHT], sides[SIDE_BOTTOM]))
    {
       return;
    }
-   reach_left = pixelCell((DeceptusI32)definition->bounds.x - ropeReach(definition));
-   reach_right = (DeceptusI16)(pixelCell((DeceptusI32)definition->bounds.x + ropeReach(definition)) + 1);
-   reach_top = pixelCell((DeceptusI32)definition->bounds.y - ropeReach(definition));
-   reach_bottom = (DeceptusI16)(pixelCell((DeceptusI32)definition->bounds.y + ropeReach(definition)) + 1);
-   grows_left = grows_top = grows_right = grows_bottom = 1;
-   while (grows_left || grows_top || grows_right || grows_bottom)
+   reach = ropeReach(definition);
+   limits[SIDE_LEFT] = pixelCell((DeceptusI32)definition->bounds.x - reach);
+   limits[SIDE_RIGHT] = (DeceptusI16)(pixelCell((DeceptusI32)definition->bounds.x + reach) + 1);
+   limits[SIDE_TOP] = pixelCell((DeceptusI32)definition->bounds.y - reach);
+   limits[SIDE_BOTTOM] = (DeceptusI16)(pixelCell((DeceptusI32)definition->bounds.y + reach) + 1);
+   /* one bit per side still growing. */
+   growing = (1 << SIDES) - 1;
+   while (growing != 0)
    {
-      grows_left = grows_left && (left > reach_left) && areCellsOpen(engine->room, (DeceptusI16)(left - 1), top, left, bottom);
-      left = (DeceptusI16)(left - grows_left);
-      grows_right = grows_right && (right < reach_right) && areCellsOpen(engine->room, right, top, (DeceptusI16)(right + 1), bottom);
-      right = (DeceptusI16)(right + grows_right);
-      grows_top = grows_top && (top > reach_top) && areCellsOpen(engine->room, left, (DeceptusI16)(top - 1), right, top);
-      top = (DeceptusI16)(top - grows_top);
-      grows_bottom = grows_bottom && (bottom < reach_bottom) && areCellsOpen(engine->room, left, bottom, right, (DeceptusI16)(bottom + 1));
-      bottom = (DeceptusI16)(bottom + grows_bottom);
+      for (side = 0; side < SIDES; ++side)
+      {
+         if (((growing >> side) & 1) == 0)
+         {
+            continue;
+         }
+         if ((sides[side] == limits[side]) || (isStripOpen(engine->room, sides, side) == 0))
+         {
+            growing = (DeceptusU8)(growing & ~(1 << side));
+            continue;
+         }
+         sides[side] = (DeceptusI16)(sides[side] + (((side & 1) != 0) ? 1 : -1));
+      }
    }
-   rope->open_left = left * CELL_FIXED;
-   rope->open_top = top * CELL_FIXED;
-   rope->open_right = right * CELL_FIXED;
-   rope->open_bottom = bottom * CELL_FIXED;
+   rope->open_left = sides[SIDE_LEFT] * CELL_FIXED;
+   rope->open_top = sides[SIDE_TOP] * CELL_FIXED;
+   rope->open_right = sides[SIDE_RIGHT] * CELL_FIXED;
+   rope->open_bottom = sides[SIDE_BOTTOM] * CELL_FIXED;
 }
 
 DeceptusU8 deceptusGrabRopesInit(DeceptusEngine* engine)
