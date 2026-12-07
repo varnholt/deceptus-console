@@ -49,6 +49,17 @@ DeceptusU16 deceptusGrabRopeDistance(DeceptusI32 x, DeceptusI32 y)
    return arithRootU32(square(x) + square(y));
 }
 
+/* fixed-point units per map cell. */
+#define CELL_FIXED ((DeceptusI32)DECEPTUS_CELL_SIZE * DECEPTUS_ONE)
+
+/* the point's lookups cover the cells from (x - one, y - one) to (x, y); cell numbers grow with the
+   position, so those cells lie in the open area exactly when both corners do. */
+static DeceptusU8 isInOpenArea(const DeceptusGrabRope* rope, DeceptusFixed x, DeceptusFixed y)
+{
+   return ((DeceptusI32)x - DECEPTUS_ONE >= rope->open_left) && ((DeceptusI32)x < rope->open_right) &&
+          ((DeceptusI32)y - DECEPTUS_ONE >= rope->open_top) && ((DeceptusI32)y < rope->open_bottom);
+}
+
 static DeceptusU8 ropePointClear(const DeceptusEngine* engine, const DeceptusGrabRope* rope, DeceptusFixed x, DeceptusFixed y)
 {
    DeceptusRect point;
@@ -57,6 +68,10 @@ static DeceptusU8 ropePointClear(const DeceptusEngine* engine, const DeceptusGra
    point.y = deceptusFloor(y) - 1;
    point.width = 2;
    point.height = 2;
+   if (isInOpenArea(rope, x, y))
+   {
+      return (rope->dynamic_solids == 0) || (deceptusMechanismProjectileSolid(&engine->mechanisms, &point) == 0);
+   }
    first_column = deceptusPositionCell(x - DECEPTUS_ONE);
    last_column = deceptusPositionCell(x);
    last_row = deceptusPositionCell(y);
@@ -169,13 +184,19 @@ static void ropeSolve(DeceptusEngine* engine, DeceptusGrabRope* rope, DeceptusU8
    }
 }
 
+/* how far, in pixels, the rope and a player on it can reach from the anchor: the full chain,
+   attachment link, anchor slack and player extent. */
+static DeceptusI32 ropeReach(const DeceptusMechanismDef* rope)
+{
+   return (DeceptusI32)rope->bounds.height + rope->bounds.height / rope->value + 36;
+}
+
 static DeceptusU8 ropeDynamicSolids(const DeceptusEngine* engine, const DeceptusMechanismDef* rope)
 {
    const DeceptusMechanismDef* definition;
    DeceptusI32 reach, left, right, top, bottom;
    DeceptusU8 index;
-   /* cover the full chain, attachment link, anchor slack and player extent. */
-   reach = (DeceptusI32)rope->bounds.height + rope->bounds.height / rope->value + 36;
+   reach = ropeReach(rope);
    left = (DeceptusI32)rope->bounds.x - reach;
    right = (DeceptusI32)rope->bounds.x + reach;
    top = (DeceptusI32)rope->bounds.y - reach;
@@ -216,6 +237,95 @@ static DeceptusU8 ropeDynamicSolids(const DeceptusEngine* engine, const Deceptus
    return 0;
 }
 
+/* the map cell holding pixel, rounding toward negative infinity: deceptusPositionCell's rounding for a
+ * 32-bit pixel, because anchor +- reach can leave the 16-bit fixed-point range that function takes. */
+static DeceptusI16 pixelCell(DeceptusI32 pixel)
+{
+   return (DeceptusI16)(pixel >= 0 ? pixel / DECEPTUS_CELL_SIZE : -1 - ((-1 - pixel) / DECEPTUS_CELL_SIZE));
+}
+
+/* whether no cell of columns [left, right) x rows [top, bottom) is solid. */
+static DeceptusU8 areCellsOpen(const DeceptusRoom* room, DeceptusI16 left, DeceptusI16 top, DeceptusI16 right, DeceptusI16 bottom)
+{
+   DeceptusI16 column, row;
+   for (row = top; row < bottom; ++row)
+   {
+      for (column = left; column < right; ++column)
+      {
+         if (deceptusCell(room, column, row) & DECEPTUS_SOLID)
+         {
+            return 0;
+         }
+      }
+   }
+   return 1;
+}
+
+/* the open area's sides in cells, in the order they grow; odd sides grow toward higher numbers. */
+#define SIDE_LEFT 0
+#define SIDE_RIGHT 1
+#define SIDE_TOP 2
+#define SIDE_BOTTOM 3
+#define SIDES 4
+
+/* whether the strip of cells just outside one side of the area is open. */
+static DeceptusU8 isStripOpen(const DeceptusRoom* room, const DeceptusI16* sides, DeceptusU8 side)
+{
+   DeceptusI16 strip;
+   strip = (DeceptusI16)(((side & 1) != 0) ? sides[side] : sides[side] - 1);
+   if (side < SIDE_TOP)
+   {
+      return areCellsOpen(room, strip, sides[SIDE_TOP], (DeceptusI16)(strip + 1), sides[SIDE_BOTTOM]);
+   }
+   return areCellsOpen(room, sides[SIDE_LEFT], strip, sides[SIDE_RIGHT], (DeceptusI16)(strip + 1));
+}
+
+/* grows the open area from the cell of the rope's first link, one row or column of cells at a time,
+   up to the rope's reach on every side. a side that meets a solid cell stays where it is: its next
+   strip only gets longer, and keeps that cell. */
+static void findOpenArea(const DeceptusEngine* engine, DeceptusGrabRope* rope, const DeceptusMechanismDef* definition)
+{
+   DeceptusI16 sides[SIDES], limits[SIDES];
+   DeceptusI32 reach;
+   DeceptusU8 side, growing;
+   rope->open_left = rope->open_top = rope->open_right = rope->open_bottom = 0;
+   sides[SIDE_LEFT] = deceptusPositionCell(rope->x[1]);
+   sides[SIDE_TOP] = deceptusPositionCell(rope->y[1]);
+   sides[SIDE_RIGHT] = (DeceptusI16)(sides[SIDE_LEFT] + 1);
+   sides[SIDE_BOTTOM] = (DeceptusI16)(sides[SIDE_TOP] + 1);
+   if (!areCellsOpen(engine->room, sides[SIDE_LEFT], sides[SIDE_TOP], sides[SIDE_RIGHT], sides[SIDE_BOTTOM]))
+   {
+      return;
+   }
+   reach = ropeReach(definition);
+   limits[SIDE_LEFT] = pixelCell((DeceptusI32)definition->bounds.x - reach);
+   limits[SIDE_RIGHT] = (DeceptusI16)(pixelCell((DeceptusI32)definition->bounds.x + reach) + 1);
+   limits[SIDE_TOP] = pixelCell((DeceptusI32)definition->bounds.y - reach);
+   limits[SIDE_BOTTOM] = (DeceptusI16)(pixelCell((DeceptusI32)definition->bounds.y + reach) + 1);
+   /* one bit per side still growing. */
+   growing = (1 << SIDES) - 1;
+   while (growing != 0)
+   {
+      for (side = 0; side < SIDES; ++side)
+      {
+         if (((growing >> side) & 1) == 0)
+         {
+            continue;
+         }
+         if ((sides[side] == limits[side]) || (isStripOpen(engine->room, sides, side) == 0))
+         {
+            growing = (DeceptusU8)(growing & ~(1 << side));
+            continue;
+         }
+         sides[side] = (DeceptusI16)(sides[side] + (((side & 1) != 0) ? 1 : -1));
+      }
+   }
+   rope->open_left = sides[SIDE_LEFT] * CELL_FIXED;
+   rope->open_top = sides[SIDE_TOP] * CELL_FIXED;
+   rope->open_right = sides[SIDE_RIGHT] * CELL_FIXED;
+   rope->open_bottom = sides[SIDE_BOTTOM] * CELL_FIXED;
+}
+
 DeceptusU8 deceptusGrabRopesInit(DeceptusEngine* engine)
 {
    const DeceptusMechanismDef* definition;
@@ -252,6 +362,7 @@ DeceptusU8 deceptusGrabRopesInit(DeceptusEngine* engine)
          rope->y[node] = rope->previous_y[node] = rope->y[node - 1] + rest + stretch;
       }
       ropeMeasure(rope);
+      findOpenArea(engine, rope, definition);
    }
    return 1;
 }
