@@ -50,7 +50,7 @@ DeceptusU8 amigaGraphicsClip(const AmigaGraphics* graphics, DeceptusU16 index, A
 /* trim offsets retain both facings. */
 DeceptusU8 amigaGraphicsSpriteInfo(const AmigaGraphics* graphics, DeceptusU16 resource, DeceptusU8 flip, AmigaGraphicsSprite* sprite);
 /* the same for a frame record amigaGraphicsInit accepted, without its checks (resource below AMIGA_GRAPHICS_RESOURCES). */
-DeceptusU8 amigaGraphicsCheckedSpriteInfo(const AmigaGraphics* graphics, DeceptusU16 resource, DeceptusU8 flip, AmigaGraphicsSprite* sprite);
+DeceptusU8 amigaGraphicsAcceptedSpriteInfo(const AmigaGraphics* graphics, DeceptusU16 resource, DeceptusU8 flip, AmigaGraphicsSprite* sprite);
 DeceptusU8 amigaGraphicsSpriteDecode(
    const AmigaGraphics* graphics,
    const AmigaGraphicsSprite* sprite,

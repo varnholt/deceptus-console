@@ -5,6 +5,17 @@
 
 /* the only flag a frame record carries (HARDWARE_SPRITE_FLAG, tools/amiga_native_assets.py). */
 #define SPRITE_HARDWARE_FLAG 1UL
+/* a frame record: 14 big-endian words, read in place (the table starts at an even address). */
+#define SPRITE_RECORD_BYTES 28
+#define RECORD_TRIM_X 1
+#define RECORD_FLIP_TRIM_X 2
+#define RECORD_TRIM_Y 3
+#define RECORD_WIDTH 4
+#define RECORD_HEIGHT 5
+#define RECORD_OFFSET 6
+#define RECORD_BYTES 8
+#define RECORD_FLAGS 10
+#define RECORD_UNUSED 12
 
 static DeceptusU16 readWord(const DeceptusU8* bytes)
 {
@@ -52,7 +63,7 @@ DeceptusU8 amigaGraphicsInit(
    graphics->clips = readLong(world + 36);
    graphics->sprite_table = readLong(world + 40);
    if ((graphics->sprite_count > AMIGA_GRAPHICS_RESOURCES) || (((DeceptusU32)world | graphics->sprite_table) & 1) || !worldRange(graphics, graphics->palette, 64) ||
-       !worldRange(graphics, graphics->sprite_table, (DeceptusU32)graphics->sprite_count * 28) ||
+       !worldRange(graphics, graphics->sprite_table, (DeceptusU32)graphics->sprite_count * SPRITE_RECORD_BYTES) ||
        !worldRange(graphics, graphics->clips, (DeceptusU32)graphics->clip_count * 26))
    {
       return 0;
@@ -60,7 +71,7 @@ DeceptusU8 amigaGraphicsInit(
    memset(graphics->resources, 255, sizeof(graphics->resources));
    for (index = 0; index < graphics->sprite_count; ++index)
    {
-      resource = readWord(world + graphics->sprite_table + (DeceptusU32)index * 28);
+      resource = readWord(world + graphics->sprite_table + (DeceptusU32)index * SPRITE_RECORD_BYTES);
       if (resource >= AMIGA_GRAPHICS_RESOURCES || graphics->resources[resource] != 65535U)
       {
          return 0;
@@ -117,60 +128,61 @@ DeceptusU8 amigaGraphicsClip(const AmigaGraphics* graphics, DeceptusU16 index, A
           (!clip->durations || worldRange(graphics, clip->durations, (DeceptusU32)clip->frames * 2));
 }
 
+static const DeceptusU16* spriteRecord(const AmigaGraphics* graphics, DeceptusU16 index)
+{
+   return (const DeceptusU16*)(graphics->world + graphics->sprite_table + (DeceptusU32)index * SPRITE_RECORD_BYTES);
+}
+
+static void decodeSpriteRecord(const DeceptusU16* record, DeceptusU8 flip, AmigaGraphicsSprite* sprite)
+{
+   sprite->trim_x = (DeceptusI16)record[RECORD_TRIM_X];
+   sprite->flip_trim_x = (DeceptusI16)record[RECORD_FLIP_TRIM_X];
+   sprite->trim_y = (DeceptusI16)record[RECORD_TRIM_Y];
+   sprite->width = record[RECORD_WIDTH];
+   sprite->height = record[RECORD_HEIGHT];
+   sprite->row_bytes = (DeceptusU16)(((sprite->width + 15) / 16 + 1) * 2);
+   sprite->offset = *(const DeceptusU32*)(record + RECORD_OFFSET);
+   sprite->bytes = *(const DeceptusU32*)(record + RECORD_BYTES);
+   sprite->hardware = (DeceptusU8)((*(const DeceptusU32*)(record + RECORD_FLAGS) & SPRITE_HARDWARE_FLAG) != 0);
+   sprite->flip = flip;
+}
+
 DeceptusU8 amigaGraphicsSpriteInfo(const AmigaGraphics* graphics, DeceptusU16 resource, DeceptusU8 flip, AmigaGraphicsSprite* sprite)
 {
-   const DeceptusU8* bytes;
+   const DeceptusU16* record;
    DeceptusU16 index;
    if (resource >= AMIGA_GRAPHICS_RESOURCES)
    {
       return 0;
    }
    index = graphics->resources[resource];
-   if (index >= graphics->sprite_count || !worldRange(graphics, graphics->sprite_table, ((DeceptusU32)index + 1) * 28))
+   if ((index >= graphics->sprite_count) ||
+       !worldRange(graphics, graphics->sprite_table, ((DeceptusU32)index + 1) * SPRITE_RECORD_BYTES))
    {
       return 0;
    }
-   bytes = graphics->world + graphics->sprite_table + (DeceptusU32)index * 28;
-   sprite->trim_x = (DeceptusI16)readWord(bytes + 2);
-   sprite->flip_trim_x = (DeceptusI16)readWord(bytes + 4);
-   sprite->trim_y = (DeceptusI16)readWord(bytes + 6);
-   sprite->width = readWord(bytes + 8);
-   sprite->height = readWord(bytes + 10);
-   sprite->row_bytes = ((sprite->width + 15) / 16 + 1) * 2;
+   record = spriteRecord(graphics, index);
    /* frames are stored unmirrored and mirrored when cached; the third word holds flags instead. */
-   if (readLong(bytes + 24) || (readLong(bytes + 20) & ~SPRITE_HARDWARE_FLAG))
+   if ((*(const DeceptusU32*)(record + RECORD_UNUSED) != 0) ||
+       ((*(const DeceptusU32*)(record + RECORD_FLAGS) & ~SPRITE_HARDWARE_FLAG) != 0))
    {
       return 0;
    }
-   sprite->hardware = (DeceptusU8)((readLong(bytes + 20) & SPRITE_HARDWARE_FLAG) != 0);
-   sprite->flip = flip;
-   sprite->offset = readLong(bytes + 12);
-   sprite->bytes = readLong(bytes + 16);
+   decodeSpriteRecord(record, flip, sprite);
    return sprite->bytes && sprite->width && sprite->height && sprite->width <= 256 && sprite->height <= 256 &&
           sprite->offset <= graphics->sprite_size && sprite->bytes <= graphics->sprite_size - sprite->offset;
 }
 
-/* a frame record amigaGraphicsInit has already checked, read a word at a time: the per-picture path. */
-DeceptusU8 amigaGraphicsCheckedSpriteInfo(const AmigaGraphics* graphics, DeceptusU16 resource, DeceptusU8 flip, AmigaGraphicsSprite* sprite)
+/* a frame record amigaGraphicsInit accepted, without repeating its checks: the per-picture path. */
+DeceptusU8 amigaGraphicsAcceptedSpriteInfo(const AmigaGraphics* graphics, DeceptusU16 resource, DeceptusU8 flip, AmigaGraphicsSprite* sprite)
 {
-   const DeceptusU16* record;
    DeceptusU16 index;
    index = graphics->resources[resource];
    if (index == 65535U)
    {
       return 0;
    }
-   record = (const DeceptusU16*)(graphics->world + graphics->sprite_table + (DeceptusU32)index * 28);
-   sprite->trim_x = (DeceptusI16)record[1];
-   sprite->flip_trim_x = (DeceptusI16)record[2];
-   sprite->trim_y = (DeceptusI16)record[3];
-   sprite->width = record[4];
-   sprite->height = record[5];
-   sprite->row_bytes = (DeceptusU16)((((sprite->width + 15) >> 4) + 1) << 1);
-   sprite->offset = *(const DeceptusU32*)(record + 6);
-   sprite->bytes = *(const DeceptusU32*)(record + 8);
-   sprite->hardware = (DeceptusU8)(record[11] & SPRITE_HARDWARE_FLAG);
-   sprite->flip = flip;
+   decodeSpriteRecord(spriteRecord(graphics, index), flip, sprite);
    return 1;
 }
 
