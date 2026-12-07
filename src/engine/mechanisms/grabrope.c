@@ -237,7 +237,8 @@ static DeceptusU8 ropeDynamicSolids(const DeceptusEngine* engine, const Deceptus
    return 0;
 }
 
-/* the map cell holding pixel, rounding toward negative infinity. */
+/* the map cell holding pixel, rounding toward negative infinity: deceptusPositionCell's rounding for a
+ * 32-bit pixel, because anchor +- reach can leave the 16-bit fixed-point range that function takes. */
 static DeceptusI16 pixelCell(DeceptusI32 pixel)
 {
    return (DeceptusI16)(pixel >= 0 ? pixel / DECEPTUS_CELL_SIZE : -1 - ((-1 - pixel) / DECEPTUS_CELL_SIZE));

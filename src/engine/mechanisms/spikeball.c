@@ -24,7 +24,9 @@
 #define LINK_STEPS (SPIKE_BALL_LINKS + 1)
 #define LINK_STEPS_SHIFT 3
 typedef char link_steps_are_a_power_of_two[(LINK_STEPS == (1 << LINK_STEPS_SHIFT)) ? 1 : -1];
-typedef char chain_length_fits_a_16_bit_factor[(CHAIN_LENGTH <= 65535L) ? 1 : -1];
+/* the largest factor of a 16x16-bit product. */
+#define LARGEST_16_BIT_FACTOR 65535UL
+typedef char chain_length_fits_a_16_bit_factor[(CHAIN_LENGTH <= LARGEST_16_BIT_FACTOR) ? 1 : -1];
 
 /* tan of the angles from straight down halfway between two ball images, in 1/256: image k shows the
  * ball turned 90 - 11.25 k degrees from straight down towards the right. they fall from first to
@@ -56,7 +58,7 @@ static DeceptusU32 squareOf(DeceptusI32 value)
 {
    DeceptusU32 magnitude;
    magnitude = magnitudeOf(value);
-   if (magnitude <= 65535UL)
+   if (magnitude <= LARGEST_16_BIT_FACTOR)
    {
       return arithSquareU16((DeceptusU16)magnitude);
    }
@@ -65,7 +67,7 @@ static DeceptusU32 squareOf(DeceptusI32 value)
 
 static DeceptusI32 timesChainLength(DeceptusU32 magnitude)
 {
-   if (magnitude <= 65535UL)
+   if (magnitude <= LARGEST_16_BIT_FACTOR)
    {
       return (DeceptusI32)arithMulU16((DeceptusU16)magnitude, (DeceptusU16)CHAIN_LENGTH);
    }
@@ -141,7 +143,7 @@ static DeceptusU8 touches(DeceptusI16 centre_x, DeceptusI16 centre_y, const Dece
 static DeceptusI32 heightTimesBound(DeceptusI32 height, DeceptusI16 bound)
 {
    DeceptusI32 product;
-   if (height > 65535L)
+   if (height > (DeceptusI32)LARGEST_16_BIT_FACTOR)
    {
       return height * bound;
    }
