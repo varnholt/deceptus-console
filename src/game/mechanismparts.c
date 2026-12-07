@@ -29,14 +29,18 @@ static DeceptusU8 isCollapsedOrFallen(const DeceptusMechanismState* state)
    return (state->frame >= COLLAPSE_FALLEN_FRAME) || (state->phase == COLLAPSE_PHASE_FALLEN);
 }
 
-/* every target leaves sprites outside its screen undrawn, and a spike ball works out its chain link
- * by link: one entirely off screen shows nothing. */
+DeceptusU8 isAreaOnScreen(const DeceptusEngine* engine, DeceptusI32 left, DeceptusI32 top, DeceptusI32 right, DeceptusI32 bottom)
+{
+   return (right > engine->camera_x) && (left < (DeceptusI32)engine->camera_x + engine->video.width) &&
+          (bottom > engine->camera_y) && (top < (DeceptusI32)engine->camera_y + engine->video.height);
+}
+
+/* a spike ball works out its chain link by link: one entirely off screen shows nothing. */
 static DeceptusU8 isSpikeBallOnScreen(const DeceptusEngine* engine, DeceptusU16 index)
 {
    DeceptusRect area;
    spikeBallDrawArea(&engine->mechanisms, index, &area);
-   return (area.x < engine->camera_x + (DeceptusI16)engine->video.width) && (area.x + area.width > engine->camera_x) &&
-          (area.y < engine->camera_y + (DeceptusI16)engine->video.height) && (area.y + area.height > engine->camera_y);
+   return isAreaOnScreen(engine, area.x, area.y, (DeceptusI32)area.x + area.width, (DeceptusI32)area.y + area.height);
 }
 
 DeceptusU8 mechanismPartCount(const DeceptusEngine* engine, DeceptusU16 index)

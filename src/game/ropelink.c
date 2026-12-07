@@ -1,6 +1,7 @@
 /* original counterpart: the textured strip src/game/mechanisms/rope.cpp draws along its chain. the
  * consoles draw it as pre-turned straight pieces, picked without trigonometry. */
 #include "deceptus/ropelink.h"
+#include "deceptus/mechanismparts.h"
 #include "deceptus/engine.h"
 #include "deceptus/grabrope.h"
 #include "arith.h"
@@ -118,10 +119,13 @@ DeceptusU8 isRopeOnScreen(const DeceptusEngine* engine, DeceptusU8 rope)
    {
       return 0;
    }
-   return ((DeceptusI32)x + length + ROPE_LINK_CELL > engine->camera_x) &&
-          ((DeceptusI32)x - length - ROPE_LINK_CELL < (DeceptusI32)engine->camera_x + engine->video.width) &&
-          ((DeceptusI32)y + length + ROPE_LINK_CELL > engine->camera_y) &&
-          ((DeceptusI32)y - length - ROPE_LINK_CELL < (DeceptusI32)engine->camera_y + engine->video.height);
+   return isAreaOnScreen(
+      engine,
+      (DeceptusI32)x - length - ROPE_LINK_CELL,
+      (DeceptusI32)y - length - ROPE_LINK_CELL,
+      (DeceptusI32)x + length + ROPE_LINK_CELL,
+      (DeceptusI32)y + length + ROPE_LINK_CELL
+   );
 }
 
 /* each piece runs between two points along the rope: the knot piece from the anchor, then plain

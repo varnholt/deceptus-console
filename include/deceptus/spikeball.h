@@ -19,11 +19,11 @@
 void spikeBallsInit(DeceptusMechanismSet* set);
 /* one tick of every spike ball; nonzero when a ball touches the body at bounds. */
 DeceptusU8 spikeBallsTick(DeceptusMechanismSet* set, const DeceptusRect* bounds);
-/* the image and room position of one piece of the spike ball at mechanism index:
- * part 0 is the ball, the others the chain links, part < SPIKE_BALL_PART_COUNT. */
 /* the area every part of the spike ball at mechanism index lies in this frame: the chain runs from
  * the anchor to the ball. */
 void spikeBallDrawArea(const DeceptusMechanismSet* set, DeceptusU16 index, DeceptusRect* area);
+/* the image and room position of one piece of the spike ball at mechanism index:
+ * part 0 is the ball, the others the chain links, part < SPIKE_BALL_PART_COUNT. */
 void spikeBallPart(const DeceptusMechanismSet* set, DeceptusU16 index, DeceptusU8 part, DeceptusU8* image, DeceptusI16* x, DeceptusI16* y);
 
 #endif
