@@ -188,5 +188,7 @@ DeceptusU8 deceptusMechanismProjectileSolid(const DeceptusMechanismSet* set, con
 DeceptusU8 deceptusMechanismSidewaysSolid(const DeceptusMechanismSet* set, const DeceptusRect* bounds);
 /* what stops the box at mechanism index box: the bodies' solids, other boxes and box colliders. */
 DeceptusU8 deceptusMechanismBoxSolid(const DeceptusMechanismSet* set, const DeceptusRect* bounds, DeceptusU8 box);
+/* whether a closed door or a standing wall overlaps bounds; boxes, platforms and enemies do not count. */
+DeceptusU8 isWalledOff(const DeceptusMechanismSet* set, const DeceptusRect* bounds);
 
 #endif
