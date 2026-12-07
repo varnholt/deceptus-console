@@ -1416,7 +1416,7 @@ static DeceptusU8 requestBob(void* context, const DeceptusSpriteAppearance* appe
       return 1;
    }
    bob = &bobs[bob_count];
-   if (!amigaGraphicsSpriteInfo(graphics, resource, appearance->flip_x, &bob->graphic))
+   if (!amigaGraphicsAcceptedSpriteInfo(graphics, resource, appearance->flip_x, &bob->graphic))
    {
       return 0;
    }
