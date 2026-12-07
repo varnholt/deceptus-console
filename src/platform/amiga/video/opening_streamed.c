@@ -285,6 +285,12 @@ static DeceptusI16 tileFloor(DeceptusI16 value)
    return value < 0 ? (DeceptusI16)(-((-(DeceptusI32)value + 15) / 16)) : value / 16;
 }
 
+/* the 16-pixel columns a frame covers: one attached sprite pair each. */
+static DeceptusU16 spritePairs(const AmigaGraphicsSprite* graphic)
+{
+   return (DeceptusU16)((graphic->width + 15) / 16);
+}
+
 static void waitBlitter(void)
 {
    (void)hardware->dmaconr;
@@ -1970,7 +1976,7 @@ static void spriteOverlay(
    const DeceptusU16 *even, *odd;
    DeceptusU16 *low0, *low1, *high0, *high1;
    height = overlay->graphic.height;
-   overlay_pairs = (overlay->graphic.width + 15) / 16;
+   overlay_pairs = spritePairs(&overlay->graphic);
    /* overlay line l lands on composed row l - start; only rows 0 .. lines-1 exist. */
    start = (DeceptusI16)(top + (DeceptusI16)first - overlay->y);
    stop = (DeceptusI16)(start + (DeceptusI16)lines);
@@ -2255,7 +2261,7 @@ typedef struct AmigaSpriteLayout
 
 static DeceptusU8 fitsSpriteColumns(const AmigaGraphicsSprite* graphic)
 {
-   return (graphic->row_bytes - 2 == (graphic->width + 15) / 16 * 2) && ((graphic->width + 15) / 16 <= SPRITE_PAIRS);
+   return (graphic->row_bytes - 2 == spritePairs(graphic) * 2) && (spritePairs(graphic) <= SPRITE_PAIRS);
 }
 
 /* lays the player's sprite out, widened for the worn item when there is one. */
@@ -2263,7 +2269,7 @@ static void layoutSprite(const AmigaNativeBob* bob, const AmigaNativeBob* overla
 {
    DeceptusI16 player_x, item_right;
    DeceptusU16 count, wanted;
-   layout->pairs = layout->player_pairs = (bob->graphic.width + 15) / 16;
+   layout->pairs = layout->player_pairs = spritePairs(&bob->graphic);
    player_x = (DeceptusI16)(bob->x - mirrorPadding(&bob->graphic));
    layout->left = player_x;
    layout->lead = 0;
@@ -2408,6 +2414,7 @@ __attribute__((optimize("Os"))) static void storeComposedLines(const AmigaSprite
    {
       spriteBlit(sprite_dma[draw_buffer][channel] + 2, composed + (DeceptusU32)channel * composedLines(layout) * 2, layout->lines);
    }
+   /* the foreground and front-bob passes rewrite these channel lines next: the copies must have read them. */
    waitBlitter();
 }
 
@@ -2425,7 +2432,7 @@ static DeceptusU8 composeSprite(const AmigaNativeBob* bob, const AmigaNativeBob*
       return 1;
    }
    frame = spriteFrame(&bob->graphic, layout->player_pairs);
-   overlay_frame = spriteFrame(&overlay->graphic, (overlay->graphic.width + 15) / 16);
+   overlay_frame = spriteFrame(&overlay->graphic, spritePairs(&overlay->graphic));
    if (!frame)
    {
       return 0;
