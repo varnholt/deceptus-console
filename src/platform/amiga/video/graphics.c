@@ -51,7 +51,7 @@ DeceptusU8 amigaGraphicsInit(
    graphics->palette = readLong(world + 16);
    graphics->clips = readLong(world + 36);
    graphics->sprite_table = readLong(world + 40);
-   if ((graphics->sprite_count > AMIGA_GRAPHICS_RESOURCES) || !worldRange(graphics, graphics->palette, 64) ||
+   if ((graphics->sprite_count > AMIGA_GRAPHICS_RESOURCES) || (((DeceptusU32)world | graphics->sprite_table) & 1) || !worldRange(graphics, graphics->palette, 64) ||
        !worldRange(graphics, graphics->sprite_table, (DeceptusU32)graphics->sprite_count * 28) ||
        !worldRange(graphics, graphics->clips, (DeceptusU32)graphics->clip_count * 26))
    {
@@ -148,6 +148,30 @@ DeceptusU8 amigaGraphicsSpriteInfo(const AmigaGraphics* graphics, DeceptusU16 re
    sprite->bytes = readLong(bytes + 16);
    return sprite->bytes && sprite->width && sprite->height && sprite->width <= 256 && sprite->height <= 256 &&
           sprite->offset <= graphics->sprite_size && sprite->bytes <= graphics->sprite_size - sprite->offset;
+}
+
+/* a frame record amigaGraphicsInit has already checked, read a word at a time: the per-picture path. */
+DeceptusU8 amigaGraphicsCheckedSpriteInfo(const AmigaGraphics* graphics, DeceptusU16 resource, DeceptusU8 flip, AmigaGraphicsSprite* sprite)
+{
+   const DeceptusU16* record;
+   DeceptusU16 index;
+   index = graphics->resources[resource];
+   if (index == 65535U)
+   {
+      return 0;
+   }
+   record = (const DeceptusU16*)(graphics->world + graphics->sprite_table + (DeceptusU32)index * 28);
+   sprite->trim_x = (DeceptusI16)record[1];
+   sprite->flip_trim_x = (DeceptusI16)record[2];
+   sprite->trim_y = (DeceptusI16)record[3];
+   sprite->width = record[4];
+   sprite->height = record[5];
+   sprite->row_bytes = (DeceptusU16)((((sprite->width + 15) >> 4) + 1) << 1);
+   sprite->offset = *(const DeceptusU32*)(record + 6);
+   sprite->bytes = *(const DeceptusU32*)(record + 8);
+   sprite->hardware = (DeceptusU8)(record[11] & SPRITE_HARDWARE_FLAG);
+   sprite->flip = flip;
+   return 1;
 }
 
 /* the stored bytes of a frame, which lie in either resource bank; 0 when out of range. */
