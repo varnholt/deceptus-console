@@ -190,6 +190,38 @@ static DeceptusI16 linkOffset(DeceptusI32 position, DeceptusU8 part)
    return (DeceptusI16)(product >> POSITION_SHIFT);
 }
 
+void spikeBallDrawArea(const DeceptusMechanismSet* set, DeceptusU16 index, DeceptusRect* area)
+{
+   const SpikeBall* ball;
+   DeceptusI16 left, top, width, height;
+   left = 0;
+   top = 0;
+   width = 0;
+   height = 0;
+   ball = findBall(set, index);
+   /* a ball without its swing state is drawn with its corner at the anchor, a swinging one centred
+    * on its position; the links lie between the anchor and the ball. branches, not ?:, for 816-tcc. */
+   if (ball != 0)
+   {
+      width = (DeceptusI16)(ball->x >> POSITION_SHIFT);
+      height = (DeceptusI16)(ball->y >> POSITION_SHIFT);
+   }
+   if (width < 0)
+   {
+      left = width;
+      width = (DeceptusI16)-width;
+   }
+   if (height < 0)
+   {
+      top = height;
+      height = (DeceptusI16)-height;
+   }
+   area->x = (DeceptusI16)(anchorX(set, index) + left - SPIKE_BALL_FRAME_SIZE / 2);
+   area->y = (DeceptusI16)(anchorY(set, index) + top - SPIKE_BALL_FRAME_SIZE / 2);
+   area->width = (DeceptusI16)(width + 2 * SPIKE_BALL_FRAME_SIZE);
+   area->height = (DeceptusI16)(height + 2 * SPIKE_BALL_FRAME_SIZE);
+}
+
 void spikeBallPart(const DeceptusMechanismSet* set, DeceptusU16 index, DeceptusU8 part, DeceptusU8* image, DeceptusI16* x, DeceptusI16* y)
 {
    const SpikeBall* ball;

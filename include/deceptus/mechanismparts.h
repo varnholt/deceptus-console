@@ -12,7 +12,8 @@ typedef struct MechanismPart
    DeceptusU8 family;
 } MechanismPart;
 
-/* how many parts the mechanism at index shows this frame; zero when it is hidden or has no sprite. */
+/* how many parts the mechanism at index shows this frame; zero when it is hidden or has no sprite,
+ * and for a spike ball entirely off screen. */
 DeceptusU8 mechanismPartCount(const DeceptusEngine* engine, DeceptusU16 index);
 /* one of those parts, part < mechanismPartCount. */
 void mechanismPart(const DeceptusEngine* engine, DeceptusU16 index, DeceptusU8 part, MechanismPart* result);
