@@ -285,6 +285,12 @@ static DeceptusI16 tileFloor(DeceptusI16 value)
    return value < 0 ? (DeceptusI16)(-((-(DeceptusI32)value + 15) / 16)) : value / 16;
 }
 
+/* the 16-pixel columns a frame covers: one attached sprite pair each. */
+static DeceptusU16 spritePairs(const AmigaGraphicsSprite* graphic)
+{
+   return (DeceptusU16)((graphic->width + 15) / 16);
+}
+
 static void waitBlitter(void)
 {
    (void)hardware->dmaconr;
@@ -1410,7 +1416,7 @@ static DeceptusU8 requestBob(void* context, const DeceptusSpriteAppearance* appe
       return 1;
    }
    bob = &bobs[bob_count];
-   if (!amigaGraphicsSpriteInfo(graphics, resource, appearance->flip_x, &bob->graphic))
+   if (!amigaGraphicsAcceptedSpriteInfo(graphics, resource, appearance->flip_x, &bob->graphic))
    {
       return 0;
    }
@@ -1720,15 +1726,20 @@ static void drawBob(const AmigaNativeBob* bob)
 }
 
 /* hardware sprite frames are decoded once into channel words (per channel: two words per line) in a
-   small ring cache; showing a cached frame is a copy of its visible lines plus position words. */
+   small ring cache; showing a cached frame is a copy of its visible lines plus position words. the
+   player composed with a worn item is cached the same way, so the item is drawn into his lines only
+   when that pair of frames first appears at that distance. */
 #define SPRITE_COMPACT_BYTES ((SPRITE_PAIRS * 2) * SPRITE_LINES * (PLANES + 1))
 #define SPRITE_CACHE_WORDS (16UL * 1024)
 #define SPRITE_CACHE_ENTRIES 64
+#define NO_OVERLAY 0xffffffffUL
 typedef struct AmigaSpriteFrame
 {
-   DeceptusU32 offset;
+   DeceptusU32 offset, overlay_offset;
    DeceptusU16 start, words;
-   DeceptusU8 flip;
+   /* where the item's frame lies from the player's, in pixels. */
+   DeceptusI16 overlay_x, overlay_y;
+   DeceptusU8 flip, overlay_flip;
 } AmigaSpriteFrame;
 static DeceptusU16* sprite_cache;
 static AmigaSpriteFrame sprite_frames[SPRITE_CACHE_ENTRIES];
@@ -1798,42 +1809,46 @@ static void mirrorSpriteChannels(const DeceptusU8* rows, DeceptusU16* output, De
    }
 }
 
-/* the cached channel words of a frame whose rows are exactly pairs words wide, decoding it into the
-   ring on a miss. built with -O2: -O3 unrolled it to 5 KB, and every byte of code comes out of the
-   memory the room data needs. */
-__attribute__((optimize("O2"))) static const DeceptusU16* spriteFrame(const AmigaGraphicsSprite* graphic, DeceptusU16 pairs)
+static DeceptusU8 isSameSprite(const AmigaSpriteFrame* entry, const AmigaSpriteFrame* key)
 {
-   const DeceptusU8* line_bytes;
-   DeceptusU16* output;
-   DeceptusU16 index, words, line, channel, start;
-   /* the player and the worn item ask in turn, each mostly for the frame it showed last: their two
-      entries are checked before the search. an entry moved by an eviction just fails the check. */
+   return (entry->offset == key->offset) && (entry->flip == key->flip) && (entry->overlay_offset == key->overlay_offset) &&
+          (entry->overlay_flip == key->overlay_flip) && (entry->overlay_x == key->overlay_x) && (entry->overlay_y == key->overlay_y);
+}
+
+/* the cached channel words of key, or 0. the player and the worn item ask in turn, each mostly for
+   the frame it showed last: their two entries are checked before the search. an entry moved by an
+   eviction just fails the check. */
+static DeceptusU16* findCachedSprite(const AmigaSpriteFrame* key)
+{
+   DeceptusU16 index;
    for (index = 0; index < 2; ++index)
    {
-      if ((recent_frames[index] < sprite_frame_count) && (sprite_frames[recent_frames[index]].offset == graphic->offset) &&
-          (sprite_frames[recent_frames[index]].flip == graphic->flip))
+      if ((recent_frames[index] < sprite_frame_count) && isSameSprite(&sprite_frames[recent_frames[index]], key))
       {
          return sprite_cache + sprite_frames[recent_frames[index]].start;
       }
    }
    for (index = 0; index < sprite_frame_count; ++index)
    {
-      if (sprite_frames[index].offset == graphic->offset && sprite_frames[index].flip == graphic->flip)
+      if (isSameSprite(&sprite_frames[index], key))
       {
          rememberFrame(index);
          return sprite_cache + sprite_frames[index].start;
       }
    }
-   words = (DeceptusU16)(pairs * 4 * graphic->height);
-   if (words > SPRITE_CACHE_WORDS)
-   {
-      return 0;
-   }
+   return 0;
+}
+
+/* where the next words of the ring start; the entries they overwrite are evicted (oldest first, as
+   the ring wraps), and one more when every entry is in use. this and the other cache-miss helpers
+   are built for size: they run only when a frame is new, and code takes memory from the room data. */
+__attribute__((optimize("Os"))) static DeceptusU16 reserveCachedSprite(DeceptusU16 words)
+{
+   DeceptusU16 index, start;
    start = sprite_cache_used + words > SPRITE_CACHE_WORDS ? 0 : sprite_cache_used;
-   /* evict the frames the new one overwrites (oldest first, as the ring wraps). */
    for (index = 0; index < sprite_frame_count;)
    {
-      if (sprite_frames[index].start < start + words && start < sprite_frames[index].start + sprite_frames[index].words)
+      if ((sprite_frames[index].start < start + words) && (start < sprite_frames[index].start + sprite_frames[index].words))
       {
          sprite_frames[index] = sprite_frames[--sprite_frame_count];
       }
@@ -1846,6 +1861,51 @@ __attribute__((optimize("O2"))) static const DeceptusU16* spriteFrame(const Amig
    {
       sprite_frames[0] = sprite_frames[--sprite_frame_count];
    }
+   return start;
+}
+
+/* enters the words reserved at start as key's; returns them. */
+__attribute__((optimize("Os"))) static DeceptusU16* recordCachedSprite(const AmigaSpriteFrame* key, DeceptusU16 start, DeceptusU16 words)
+{
+   sprite_frames[sprite_frame_count] = *key;
+   sprite_frames[sprite_frame_count].start = start;
+   sprite_frames[sprite_frame_count].words = words;
+   rememberFrame(sprite_frame_count);
+   ++sprite_frame_count;
+   sprite_cache_used = start + words;
+   return sprite_cache + start;
+}
+
+static void playerSpriteKey(AmigaSpriteFrame* key, const AmigaGraphicsSprite* graphic)
+{
+   key->offset = graphic->offset;
+   key->flip = graphic->flip;
+   key->overlay_offset = NO_OVERLAY;
+   key->overlay_flip = 0;
+   key->overlay_x = key->overlay_y = 0;
+}
+
+/* the cached channel words of a frame whose rows are exactly pairs words wide, decoding it into the
+   ring on a miss. built with -O2: -O3 unrolled it to 5 KB, and every byte of code comes out of the
+   memory the room data needs. */
+__attribute__((optimize("O2"))) static const DeceptusU16* spriteFrame(const AmigaGraphicsSprite* graphic, DeceptusU16 pairs)
+{
+   AmigaSpriteFrame key;
+   const DeceptusU8* line_bytes;
+   DeceptusU16 *cached, *output;
+   DeceptusU16 words, line, channel, start;
+   playerSpriteKey(&key, graphic);
+   cached = findCachedSprite(&key);
+   if (cached)
+   {
+      return cached;
+   }
+   words = (DeceptusU16)(pairs * 4 * graphic->height);
+   if (words > SPRITE_CACHE_WORDS)
+   {
+      return 0;
+   }
+   start = reserveCachedSprite(words);
    AMIGA_PERF(++amiga_debug[27];) /* hardware frame decodes share the bob decode counter */
    if ((graphic->row_bytes - 2 != pairs * 2) ||
        !amigaGraphicsSpriteCompact(graphics, graphic, (DeceptusU8*)sprite_compact, sizeof(sprite_compact)))
@@ -1877,14 +1937,7 @@ __attribute__((optimize("O2"))) static const DeceptusU16* spriteFrame(const Amig
          }
       }
    }
-   sprite_frames[sprite_frame_count].offset = graphic->offset;
-   sprite_frames[sprite_frame_count].flip = graphic->flip;
-   sprite_frames[sprite_frame_count].start = start;
-   sprite_frames[sprite_frame_count].words = words;
-   rememberFrame(sprite_frame_count);
-   ++sprite_frame_count;
-   sprite_cache_used = start + words;
-   return sprite_cache + start;
+   return recordCachedSprite(&key, start, words);
 }
 
 static void spriteBlit(const DeceptusU16* source, DeceptusU16* destination, DeceptusU16 lines)
@@ -1923,7 +1976,7 @@ static void spriteOverlay(
    const DeceptusU16 *even, *odd;
    DeceptusU16 *low0, *low1, *high0, *high1;
    height = overlay->graphic.height;
-   overlay_pairs = (overlay->graphic.width + 15) / 16;
+   overlay_pairs = spritePairs(&overlay->graphic);
    /* overlay line l lands on composed row l - start; only rows 0 .. lines-1 exist. */
    start = (DeceptusI16)(top + (DeceptusI16)first - overlay->y);
    stop = (DeceptusI16)(start + (DeceptusI16)lines);
@@ -2198,123 +2251,243 @@ static void hideSpriteBehindBobs(DeceptusI16 x, DeceptusI16 y, DeceptusU16 lines
    }
 }
 
+/* where the composed sprite lies: its columns, its lines on screen, and which of them hold the player. */
+typedef struct AmigaSpriteLayout
+{
+   DeceptusI16 left, top, bottom;
+   /* first and last: the composed lines inside the display window, counted from top. */
+   DeceptusU16 pairs, player_pairs, lead, first, last, lines;
+} AmigaSpriteLayout;
+
+static DeceptusU8 fitsSpriteColumns(const AmigaGraphicsSprite* graphic)
+{
+   return (graphic->row_bytes - 2 == spritePairs(graphic) * 2) && (spritePairs(graphic) <= SPRITE_PAIRS);
+}
+
+/* lays the player's sprite out, widened for the worn item when there is one. */
+static void layoutSprite(const AmigaNativeBob* bob, const AmigaNativeBob* overlay, AmigaSpriteLayout* layout)
+{
+   DeceptusI16 player_x, item_right;
+   DeceptusU16 count, wanted;
+   layout->pairs = layout->player_pairs = spritePairs(&bob->graphic);
+   player_x = (DeceptusI16)(bob->x - mirrorPadding(&bob->graphic));
+   layout->left = player_x;
+   layout->lead = 0;
+   layout->top = bob->y;
+   layout->bottom = (DeceptusI16)(bob->y + (DeceptusI16)bob->graphic.height);
+   if (overlay)
+   {
+      /* the item may stand out on any side of the player's own lines: facing left, the helmet starts
+         a few pixels left of him, and the composed sprite then starts a column further left when
+         one is free. */
+      layout->top = overlay->y < layout->top ? overlay->y : layout->top;
+      layout->bottom = overlay->y + (DeceptusI16)overlay->graphic.height > layout->bottom
+                          ? (DeceptusI16)(overlay->y + (DeceptusI16)overlay->graphic.height)
+                          : layout->bottom;
+      /* the item's pixels, wherever its cached frame starts (spriteOverlay places that). */
+      item_right = (DeceptusI16)(overlay->x + (DeceptusI16)overlay->graphic.width);
+      if (overlay->x < player_x)
+      {
+         count = (DeceptusU16)((item_right - (player_x - 16) + 15) / 16);
+         wanted = count > layout->player_pairs + 1 ? count : layout->player_pairs + 1;
+         if (wanted <= SPRITE_PAIRS)
+         {
+            layout->lead = 1;
+            layout->left = (DeceptusI16)(player_x - 16);
+            layout->pairs = wanted;
+         }
+      }
+      if (!layout->lead)
+      {
+         count = (DeceptusU16)((item_right - player_x + 15) / 16);
+         layout->pairs = count > layout->pairs ? (count > SPRITE_PAIRS ? SPRITE_PAIRS : count) : layout->pairs;
+      }
+   }
+   /* the display window clips sprites; only the top edge needs clipping here. */
+   layout->first = layout->top < 0 ? (DeceptusU16)-layout->top : 0;
+   layout->last = layout->bottom > 224 ? (DeceptusU16)(224 - layout->top) : (DeceptusU16)(layout->bottom - layout->top);
+   if (layout->last - layout->first > SPRITE_LINES)
+   {
+      layout->last = layout->first + SPRITE_LINES;
+   }
+   layout->lines = layout->last - layout->first;
+}
+
+/* each channel's position words and the end marker after its lines. */
+static void writeSpriteHeaders(const AmigaSpriteLayout* layout)
+{
+   DeceptusU16* data;
+   DeceptusU16 channel, vstart, vstop, hstart;
+   vstart = (DeceptusU16)(displayTop() + layout->top + layout->first);
+   vstop = (DeceptusU16)(displayTop() + layout->top + layout->last);
+   for (channel = 0; channel < layout->pairs * 2; ++channel)
+   {
+      hstart = (DeceptusU16)(0x80 + layout->left + (channel >> 1) * 16);
+      data = sprite_dma[draw_buffer][channel];
+      data[0] = (DeceptusU16)(((vstart & 255) << 8) | ((hstart >> 1) & 255));
+      data[1] = (DeceptusU16)(((vstop & 255) << 8) | ((vstart & 256) ? 4 : 0) | ((vstop & 256) ? 2 : 0) | (hstart & 1) |
+                              ((channel & 1) ? 0x80 : 0));
+      data[2 + layout->lines * 2] = data[3 + layout->lines * 2] = 0;
+   }
+}
+
+/* copies the player's visible lines (two words each) into the channels, one blit per channel;
+   composed lines start empty when the item is drawn over them, and so do columns beside him. */
+static void blitPlayerLines(const AmigaNativeBob* bob, const DeceptusU16* frame, const AmigaSpriteLayout* layout, DeceptusU8 composing)
+{
+   DeceptusU16* data;
+   DeceptusU16 channel, offset, count;
+   DeceptusI16 column;
+   offset = (DeceptusU16)(bob->y - layout->top);
+   for (channel = 0; channel < layout->pairs * 2; ++channel)
+   {
+      /* the player's own column in this channel; the lead column holds only the item. */
+      column = (DeceptusI16)((channel >> 1) - layout->lead);
+      data = sprite_dma[draw_buffer][channel] + 2;
+      if (composing || (column >= (DeceptusI16)layout->player_pairs))
+      {
+         spriteBlit(0, data, layout->lines);
+      }
+      if ((column < 0) || (column >= (DeceptusI16)layout->player_pairs))
+      {
+         continue;
+      }
+      count = (DeceptusU16)(layout->first > offset ? layout->first - offset : 0);
+      if (count >= bob->graphic.height)
+      {
+         continue;
+      }
+      count = (DeceptusU16)(bob->graphic.height - count < (DeceptusU16)(layout->last - (offset > layout->first ? offset : layout->first))
+                               ? bob->graphic.height - count
+                               : layout->last - (offset > layout->first ? offset : layout->first));
+      if (count)
+      {
+         spriteBlit(
+            frame + (DeceptusU32)(channel - layout->lead * 2) * 2 * bob->graphic.height +
+               (layout->first > offset ? layout->first - offset : 0) * 2,
+            data + (offset > layout->first ? offset - layout->first : 0) * 2,
+            count
+         );
+      }
+   }
+}
+
+static void composedSpriteKey(AmigaSpriteFrame* key, const AmigaNativeBob* bob, const AmigaNativeBob* overlay)
+{
+   playerSpriteKey(key, &bob->graphic);
+   key->overlay_offset = overlay->graphic.offset;
+   key->overlay_flip = overlay->graphic.flip;
+   key->overlay_x = (DeceptusI16)(overlay->x - bob->x);
+   key->overlay_y = (DeceptusI16)(overlay->y - bob->y);
+}
+
+/* the composed channels hold all bottom - top lines of each channel, one channel after another. */
+static DeceptusU16 composedLines(const AmigaSpriteLayout* layout)
+{
+   return (DeceptusU16)(layout->bottom - layout->top);
+}
+
+static void blitComposedLines(const DeceptusU16* composed, const AmigaSpriteLayout* layout)
+{
+   DeceptusU16 channel;
+   for (channel = 0; channel < layout->pairs * 2; ++channel)
+   {
+      spriteBlit(
+         composed + ((DeceptusU32)channel * composedLines(layout) + layout->first) * 2,
+         sprite_dma[draw_buffer][channel] + 2,
+         layout->lines
+      );
+   }
+}
+
+/* keeps the lines just composed, when none were clipped away. */
+__attribute__((optimize("Os"))) static void storeComposedLines(const AmigaSpriteFrame* key, const AmigaSpriteLayout* layout)
+{
+   DeceptusU16 *composed, channel, words;
+   if ((layout->first != 0) || (layout->lines != composedLines(layout)))
+   {
+      return;
+   }
+   words = (DeceptusU16)(layout->pairs * 2 * composedLines(layout) * 2);
+   composed = recordCachedSprite(key, reserveCachedSprite(words), words);
+   for (channel = 0; channel < layout->pairs * 2; ++channel)
+   {
+      spriteBlit(sprite_dma[draw_buffer][channel] + 2, composed + (DeceptusU32)channel * composedLines(layout) * 2, layout->lines);
+   }
+   /* the foreground and front-bob passes rewrite these channel lines next: the copies must have read them. */
+   waitBlitter();
+}
+
+/* composes the player and the worn item into this page's channels, from the cache when the pair
+   has been composed before. */
+static DeceptusU8 composeSprite(const AmigaNativeBob* bob, const AmigaNativeBob* overlay, const AmigaSpriteLayout* layout)
+{
+   AmigaSpriteFrame key;
+   const DeceptusU16 *composed, *frame, *overlay_frame;
+   composedSpriteKey(&key, bob, overlay);
+   composed = findCachedSprite(&key);
+   if (composed)
+   {
+      blitComposedLines(composed, layout);
+      return 1;
+   }
+   frame = spriteFrame(&bob->graphic, layout->player_pairs);
+   overlay_frame = spriteFrame(&overlay->graphic, spritePairs(&overlay->graphic));
+   if (!frame)
+   {
+      return 0;
+   }
+   blitPlayerLines(bob, frame, layout, 1);
+   if (!overlay_frame)
+   {
+      return 1;
+   }
+   waitBlitter();
+   spriteOverlay(overlay, overlay_frame, layout->left, layout->top, layout->first, layout->lines, layout->pairs);
+   storeComposedLines(&key, layout);
+   return 1;
+}
+
 static void prepareSprites(void)
 {
    const AmigaNativeBob *bob, *overlay;
-   const DeceptusU16 *frame, *overlay_frame;
-   DeceptusU16* data;
-   DeceptusU16 channel, pairs, player_pairs, lead, wanted, first, last, vstart, vstop, hstart, lines, offset, count;
-   DeceptusI16 top, bottom, left, column, player_x, item_right;
+   const DeceptusU16* frame;
+   AmigaSpriteLayout layout;
    bob = &hardware_bob;
-   overlay = overlay_used ? &hardware_overlay : 0;
+   overlay = overlay_used && fitsSpriteColumns(&hardware_overlay.graphic) ? &hardware_overlay : 0;
    hardware_shown[draw_buffer] = 0;
    if (!hardware_used || bob->y >= 224 || bob->y + (DeceptusI16)bob->graphic.height <= 0 || bob->x >= 320 ||
        bob->x + (DeceptusI16)bob->graphic.width <= 0)
    {
       return;
    }
-   pairs = (bob->graphic.width + 15) / 16;
-   if ((pairs > SPRITE_PAIRS) || (bob->graphic.row_bytes - 2 != pairs * 2))
+   if (!fitsSpriteColumns(&bob->graphic))
    {
       return;
    }
-   frame = spriteFrame(&bob->graphic, pairs);
-   player_pairs = pairs;
-   player_x = (DeceptusI16)(bob->x - mirrorPadding(&bob->graphic));
-   left = player_x;
-   lead = 0;
-   overlay_frame = 0;
-   top = bob->y;
-   bottom = bob->y + (DeceptusI16)bob->graphic.height;
-   if (overlay && overlay->graphic.row_bytes - 2 == (overlay->graphic.width + 15) / 16 * 2 &&
-       (overlay->graphic.width + 15) / 16 <= SPRITE_PAIRS)
+   layoutSprite(bob, overlay, &layout);
+   if (overlay)
    {
-      /* the item may stand out on any side of the player's own lines: facing left, the helmet starts
-         a few pixels left of him, and the composed sprite then starts a column further left when
-         one is free. */
-      overlay_frame = spriteFrame(&overlay->graphic, (overlay->graphic.width + 15) / 16);
-      top = overlay->y < top ? overlay->y : top;
-      bottom = overlay->y + (DeceptusI16)overlay->graphic.height > bottom ? overlay->y + (DeceptusI16)overlay->graphic.height : bottom;
-      /* the item's pixels, wherever its cached frame starts (spriteOverlay places that). */
-      item_right = (DeceptusI16)(overlay->x + (DeceptusI16)overlay->graphic.width);
-      if (overlay->x < player_x)
+      if (!composeSprite(bob, overlay, &layout))
       {
-         count = (DeceptusU16)((item_right - (player_x - 16) + 15) / 16);
-         wanted = count > player_pairs + 1 ? count : player_pairs + 1;
-         if (wanted <= SPRITE_PAIRS)
-         {
-            lead = 1;
-            left = (DeceptusI16)(player_x - 16);
-            pairs = wanted;
-         }
-      }
-      if (!lead)
-      {
-         count = (DeceptusU16)((item_right - player_x + 15) / 16);
-         pairs = count > pairs ? (count > SPRITE_PAIRS ? SPRITE_PAIRS : count) : pairs;
+         error = 1;
+         return;
       }
    }
-   if (!frame)
+   else
    {
-      error = 1;
-      return;
-   }
-   /* the display window clips sprites; only the top edge needs clipping here. */
-   first = top < 0 ? (DeceptusU16)-top : 0;
-   last = bottom > 224 ? (DeceptusU16)(224 - top) : (DeceptusU16)(bottom - top);
-   if (last - first > SPRITE_LINES)
-   {
-      last = first + SPRITE_LINES;
-   }
-   lines = last - first;
-   vstart = (DeceptusU16)(displayTop() + top + first);
-   vstop = (DeceptusU16)(displayTop() + top + last);
-   for (channel = 0; channel < pairs * 2; ++channel)
-   {
-      hstart = (DeceptusU16)(0x80 + left + (channel >> 1) * 16);
-      /* the player's own column in this channel; the lead column holds only the item. */
-      column = (DeceptusI16)((channel >> 1) - lead);
-      data = sprite_dma[draw_buffer][channel];
-      *data++ = (DeceptusU16)(((vstart & 255) << 8) | ((hstart >> 1) & 255));
-      *data++ = (DeceptusU16)(((vstop & 255) << 8) | ((vstart & 256) ? 4 : 0) | ((vstop & 256) ? 2 : 0) | (hstart & 1) |
-                              ((channel & 1) ? 0x80 : 0));
-      data[lines * 2] = data[lines * 2 + 1] = 0;
-      if (overlay_frame || (column >= (DeceptusI16)player_pairs))
+      frame = spriteFrame(&bob->graphic, layout.player_pairs);
+      if (!frame)
       {
-         /* composed lines start empty: rows outside the player and columns beside him. */
-         spriteBlit(0, data, lines);
+         error = 1;
+         return;
       }
-      if ((column < 0) || (column >= (DeceptusI16)player_pairs))
-      {
-         continue;
-      }
-      /* the player's visible lines (two words each) are one blitter copy into their rows. */
-      offset = (DeceptusU16)(bob->y - top);
-      count = (DeceptusU16)(first > offset ? first - offset : 0);
-      if (count >= bob->graphic.height)
-      {
-         continue;
-      }
-      count = (DeceptusU16)(bob->graphic.height - count < (DeceptusU16)(last - (offset > first ? offset : first))
-                               ? bob->graphic.height - count
-                               : last - (offset > first ? offset : first));
-      if (count)
-      {
-         spriteBlit(
-            frame + (DeceptusU32)(channel - lead * 2) * 2 * bob->graphic.height + (first > offset ? first - offset : 0) * 2,
-            data + (offset > first ? offset - first : 0) * 2,
-            count
-         );
-      }
+      blitPlayerLines(bob, frame, &layout, 0);
    }
-   if (overlay_frame)
-   {
-      waitBlitter();
-      spriteOverlay(overlay, overlay_frame, left, top, first, lines, pairs);
-   }
-   hideSpriteBehindForeground(left, (DeceptusI16)(top + first), lines, pairs);
-   hideSpriteBehindBobs(left, (DeceptusI16)(top + first), lines, pairs);
-   hardware_shown[draw_buffer] = (DeceptusU8)(pairs * 2);
+   writeSpriteHeaders(&layout);
+   hideSpriteBehindForeground(layout.left, (DeceptusI16)(layout.top + layout.first), layout.lines, layout.pairs);
+   hideSpriteBehindBobs(layout.left, (DeceptusI16)(layout.top + layout.first), layout.lines, layout.pairs);
+   hardware_shown[draw_buffer] = (DeceptusU8)(layout.pairs * 2);
 }
 
 static void copperWrite(DeceptusU16** cursor, DeceptusU16 reg, DeceptusU16 value)

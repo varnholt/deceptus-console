@@ -10,6 +10,9 @@ typedef struct DeceptusGrabRope
    DeceptusFixed x[DECEPTUS_GRAB_ROPE_NODES], y[DECEPTUS_GRAB_ROPE_NODES];
    DeceptusFixed previous_x[DECEPTUS_GRAB_ROPE_NODES], previous_y[DECEPTUS_GRAB_ROPE_NODES];
    DeceptusU16 cumulative_length[DECEPTUS_GRAB_ROPE_NODES], total_length;
+   /* fixed-point bounds of map cells near the anchor that hold nothing solid, found once at init:
+      a point whose cell lookups all fall inside skips them. empty when the anchor's cell is solid. */
+   DeceptusI32 open_left, open_top, open_right, open_bottom;
    DeceptusU8 mechanism_index, node_count, damping_ticks, dynamic_solids;
    /* the last tick left every node where it was: a rope at rest is a fixed point of the tick. */
    DeceptusU8 settled;

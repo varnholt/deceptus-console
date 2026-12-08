@@ -730,14 +730,34 @@ static void readRow(SongPlayer* player)
    }
 }
 
+/* a game song plays on: past its end it starts over at its restart order with the volume and tempo
+   it began with, so a fade at the end does not carry into the next round. */
+static void startOver(SongPlayer* player)
+{
+   player->order = player->song->restart < player->song->order_count ? player->song->restart : 0;
+   player->global_volume = SONG_VOLUME_MAX;
+   player->speed = player->song->speed;
+   player->bpm = player->song->bpm;
+}
+
 static void nextRow(SongPlayer* player)
 {
    DeceptusU16 row;
    if (player->jump)
    {
       player->jump = 0;
-      player->order = player->jump_order;
       row = player->break_row;
+      /* the last order jumping to itself holds the ending forever, often fading it out to silence:
+         that is the song's end. */
+      if ((player->jump_order == player->order) && (player->order + 1 >= player->song->order_count))
+      {
+         player->order = player->song->order_count;
+         row = 0;
+      }
+      else
+      {
+         player->order = player->jump_order;
+      }
    }
    else
    {
@@ -755,7 +775,7 @@ static void nextRow(SongPlayer* player)
    }
    if (player->order >= player->song->order_count)
    {
-      player->order = player->song->restart < player->song->order_count ? player->song->restart : 0;
+      startOver(player);
    }
    if (row >= patternRows(player))
    {
