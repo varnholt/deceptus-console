@@ -16,6 +16,7 @@
 #define DECEPTUS_SOLID_QUERY_PROJECTILE 1
 #define DECEPTUS_SOLID_QUERY_SIDEWAYS 2
 #define DECEPTUS_SOLID_QUERY_BOX 3
+#define SOLID_QUERY_WALL 4
 
 /* a moving solid stays a candidate for every query: its bins would change as it moves. */
 static void bindSolidMechanism(DeceptusMechanismSet* set, DeceptusU16 index, DeceptusU8 moving)
@@ -92,6 +93,12 @@ const DeceptusRect* deceptusMechanismBounds(const DeceptusMechanismSet* set, Dec
    return &set->definitions[index].bounds;
 }
 
+/* the kinds that wall off a passage while they stand: doors, blocking rects and breakable walls. */
+static DeceptusU8 isWallKind(DeceptusU8 kind)
+{
+   return (kind == DECEPTUS_MECH_DOOR) || (kind == DECEPTUS_MECH_BLOCK) || (kind == DECEPTUS_MECH_DESTRUCTIBLE);
+}
+
 /* ignore names the box a box query moves, which does not stop itself. */
 static DeceptusU8 mechanismSolidQuery(const DeceptusMechanismSet* set, const DeceptusRect* bounds, DeceptusU8 query, DeceptusU16 ignore)
 {
@@ -118,6 +125,10 @@ static DeceptusU8 mechanismSolidQuery(const DeceptusMechanismSet* set, const Dec
       }
       index = set->solid_indices[candidate];
       kind = set->definitions[index].kind;
+      if ((query == SOLID_QUERY_WALL) && !isWallKind(kind))
+      {
+         continue;
+      }
       /* every solid kind below requires this overlap and has no side effects, so testing it first
          only skips work; most candidates share a 64-pixel bin without touching the probe. */
       if ((index == ignore) || (overlaps(bounds, deceptusMechanismBounds(set, index)) == 0))
@@ -187,4 +198,9 @@ DeceptusU8 deceptusMechanismSidewaysSolid(const DeceptusMechanismSet* set, const
 DeceptusU8 deceptusMechanismBoxSolid(const DeceptusMechanismSet* set, const DeceptusRect* bounds, DeceptusU8 box)
 {
    return mechanismSolidQuery(set, bounds, DECEPTUS_SOLID_QUERY_BOX, box);
+}
+
+DeceptusU8 isWalledOff(const DeceptusMechanismSet* set, const DeceptusRect* bounds)
+{
+   return mechanismSolidQuery(set, bounds, SOLID_QUERY_WALL, DECEPTUS_SOLID_IGNORE_NONE);
 }
