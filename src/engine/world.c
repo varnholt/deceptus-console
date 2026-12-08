@@ -1,5 +1,6 @@
 #include "arith.h"
 #include "deceptus/physics.h"
+#include "deceptus/tickrate.h"
 
 DeceptusI16 deceptusFloor(DeceptusFixed value)
 {
@@ -8,6 +9,14 @@ DeceptusI16 deceptusFloor(DeceptusFixed value)
       return (DeceptusI16)(value / DECEPTUS_ONE);
    }
    return (DeceptusI16)(-1 - ((-1 - value) / DECEPTUS_ONE));
+}
+
+DeceptusI16 deceptusRateStep(DeceptusU8* fraction, DeceptusU16 per_tick_256)
+{
+   DeceptusU16 total;
+   total = (DeceptusU16)(*fraction + per_tick_256);
+   *fraction = (DeceptusU8)total;
+   return (DeceptusI16)(total >> 8);
 }
 
 DeceptusU8 roomCellReference(const DeceptusRoom* room, DeceptusI16 column, DeceptusI16 row)

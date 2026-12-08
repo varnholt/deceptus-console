@@ -26,7 +26,7 @@ def _constants():
 
 
 def encode_room(source, recipe):
-    """DRM1 has big-endian scalars and no pointers, padding or compiler ABI."""
+    """DRM2 has big-endian scalars and no pointers, padding or compiler ABI."""
     source = Path(source)
     constants = _constants()
     collision, columns, rows = collision_data(source, recipe)
@@ -41,9 +41,9 @@ def encode_room(source, recipe):
     water = recipe.get('water_physics')
     player = [recipe.get(name, 0) for name in (
         'max_health', 'skills', 'player_gravity', 'player_gravity_fraction',
-        'player_speed', 'player_fall_gravity')]
+        'player_speed', 'player_fall_gravity', 'player_fall_gravity_fraction')]
     payload = bytearray(struct.pack(
-        '>4sHH6h4H7B', b'DRM1', columns, rows,
+        '>4sHH6h4H8B', b'DRM2', columns, rows,
         *(recipe['spawn'] + recipe['patrol'] + recipe['door']),
         len(definitions), len(targets), len(actors), len(paths),
         *player, bool(water)))
@@ -71,7 +71,7 @@ def encode_room(source, recipe):
     if water:
         payload.extend(struct.pack('>26B', *water,
                                    *recipe.get('water_splash_ticks', [0] * 20)))
-    expected = (35 + len(collision) + len(definitions) * MECHANISM_BYTES + len(targets) * 2
+    expected = (36 + len(collision) + len(definitions) * MECHANISM_BYTES + len(targets) * 2
                 + len(actors) * 35 + len(paths) * 4 + (26 if water else 0))
     if len(payload) != expected:
         raise ValueError('room encoder layout mismatch')
@@ -91,7 +91,7 @@ def compile_rooms(recipes, output):
         rooms.append(dict(room=index, file=filename, title=recipe['title'],
                           bytes=len(payload), sha256=hashlib.sha256(payload).hexdigest(),
                           **counts))
-    report = dict(format='DRM1', byte_order='big-endian', rooms=rooms,
+    report = dict(format='DRM2', byte_order='big-endian', rooms=rooms,
                   capacities={name: max(room[name] for room in rooms)
                               for name in ('bytes', 'mechanisms', 'targets',
                                            'enemies', 'paths')})
