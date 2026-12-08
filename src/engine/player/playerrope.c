@@ -1,6 +1,22 @@
 /* original counterparts: player/playerrope.cpp and player/playerropehold.cpp. */
 #include <string.h>
 #include "deceptus/physics.h"
+#include "deceptus/tickrate.h"
+
+/* rates in sub-pixels per second (squared), durations in milliseconds: include/deceptus/tickrate.h. */
+#define ROPE_GRAVITY_256 DECEPTUS_ACCEL_256(14400L)
+/* source 14m/s^2 tangential control. */
+#define ROPE_CONTROL_256 DECEPTUS_ACCEL_256(10800L)
+#define ROPE_JUMP_OFF_SPEED DECEPTUS_SPEED(2640)
+#define ROPE_PULL_SPEED DECEPTUS_SPEED(1140)
+#define ROPE_REGRAB_TICKS DECEPTUS_TICKS_MS(1000)
+#define ROPE_GRACE_TICKS DECEPTUS_TICKS_MS(600)
+/* the hold animation shows three frames over 183 ms: from 0, 67 and 133 ms. */
+#define ROPE_CYCLE_TICKS DECEPTUS_TICKS_MS(183)
+#define ROPE_SECOND_FRAME_TICKS DECEPTUS_TICKS_MS(67)
+#define ROPE_THIRD_FRAME_TICKS DECEPTUS_TICKS_MS(133)
+/* a held body moves less than one collision cell per tick (include/deceptus/physics.h). */
+#define ROPE_VELOCITY_LIMIT (DECEPTUS_FIXED(DECEPTUS_CELL_SIZE) - 1)
 
 void deceptusPlayerRopeReset(DeceptusEngine* engine)
 {
@@ -9,13 +25,13 @@ void deceptusPlayerRopeReset(DeceptusEngine* engine)
 
 static DeceptusFixed playerRopeLimit(DeceptusI32 velocity)
 {
-   if (velocity > 127)
+   if (velocity > ROPE_VELOCITY_LIMIT)
    {
-      return 127;
+      return ROPE_VELOCITY_LIMIT;
    }
-   if (velocity < -127)
+   if (velocity < -ROPE_VELOCITY_LIMIT)
    {
-      return -127;
+      return -ROPE_VELOCITY_LIMIT;
    }
    return (DeceptusFixed)velocity;
 }
@@ -35,6 +51,16 @@ static void playerRopeMove(DeceptusEngine* engine)
       deceptusEventPush(engine, DECEPTUS_EVENT_LAND);
    }
    player->frame = player->velocity_y < 0 ? 16 : 17;
+}
+
+/* this tick's gravity: the room's per-tick value, or the default carried through the player's fraction. */
+static DeceptusI16 playerRopeGravity(DeceptusEngine* engine)
+{
+   if (engine->room->player_gravity)
+   {
+      return engine->room->player_gravity;
+   }
+   return deceptusRateStep(&engine->entities[0].gravity_fraction, ROPE_GRAVITY_256);
 }
 
 static DeceptusU8 playerRopeNear(const DeceptusGrabRope* rope, const DeceptusEntity* player)
@@ -121,7 +147,7 @@ DeceptusU8 deceptusPlayerRopeTick(DeceptusEngine* engine, const DeceptusInput* i
    const DeceptusMechanismDef* definition;
    DeceptusI32 dx, dy, square, acceleration_x, acceleration_y;
    DeceptusFixed previous_x, previous_y, next_x, next_y;
-   DeceptusI16 direction, gravity;
+   DeceptusI16 direction, control;
    DeceptusU16 distance, pull;
    DeceptusU8 grabbed;
    hold = &engine->player_rope;
@@ -144,12 +170,11 @@ DeceptusU8 deceptusPlayerRopeTick(DeceptusEngine* engine, const DeceptusInput* i
    {
       grabbed = playerRopeGrab(engine);
    }
-   gravity = engine->room->player_gravity ? engine->room->player_gravity : 4;
    if (!hold->attached)
    {
       if (hold->grace_ticks && !player->grounded)
       {
-         player->velocity_y = playerRopeLimit((DeceptusI32)player->velocity_y + gravity);
+         player->velocity_y = playerRopeLimit((DeceptusI32)player->velocity_y + playerRopeGravity(engine));
          playerRopeMove(engine);
          return 1;
       }
@@ -170,10 +195,10 @@ DeceptusU8 deceptusPlayerRopeTick(DeceptusEngine* engine, const DeceptusInput* i
    if (!grabbed && (input->pressed & DECEPTUS_JUMP))
    {
       hold->attached = 0;
-      hold->regrab_ticks = 60;
-      hold->grace_ticks = 36;
+      hold->regrab_ticks = ROPE_REGRAB_TICKS;
+      hold->grace_ticks = ROPE_GRACE_TICKS;
       /* source jumpOff adds half the ordinary jump lift without horizontal push. */
-      player->velocity_y = playerRopeLimit((DeceptusI32)player->velocity_y - 44 + gravity);
+      player->velocity_y = playerRopeLimit((DeceptusI32)player->velocity_y - ROPE_JUMP_OFF_SPEED + playerRopeGravity(engine));
       deceptusEventPush(engine, DECEPTUS_EVENT_JUMP);
       playerRopeMove(engine);
       return 1;
@@ -189,18 +214,18 @@ DeceptusU8 deceptusPlayerRopeTick(DeceptusEngine* engine, const DeceptusInput* i
    dy = (DeceptusI32)player->y - DECEPTUS_FIXED(8) - DECEPTUS_FIXED(definition->bounds.y);
    square = dx * dx + dy * dy;
    acceleration_x = acceleration_y = 0;
-   if (square)
+   if (square && direction)
    {
-      /* source 14m/s^2 tangential control becomes 3 units of 12.4 per tick. */
-      acceleration_x = (DeceptusI32)direction * 3 * dy * dy / square;
-      acceleration_y = -(DeceptusI32)direction * 3 * dx * dy / square;
+      control = deceptusRateStep(&hold->control_fraction, ROPE_CONTROL_256);
+      acceleration_x = (DeceptusI32)direction * control * dy * dy / square;
+      acceleration_y = -(DeceptusI32)direction * control * dx * dy / square;
    }
    player->velocity_x = playerRopeLimit((DeceptusI32)player->velocity_x + acceleration_x);
-   player->velocity_y = playerRopeLimit((DeceptusI32)player->velocity_y + gravity + acceleration_y);
+   player->velocity_y = playerRopeLimit((DeceptusI32)player->velocity_y + playerRopeGravity(engine) + acceleration_y);
    playerRopeMove(engine);
    if (hold->link_length)
    {
-      pull = hold->link_length < 19 ? hold->link_length : 19;
+      pull = hold->link_length < ROPE_PULL_SPEED ? hold->link_length : ROPE_PULL_SPEED;
       hold->link_length -= pull;
       hold->radius -= pull;
    }
@@ -221,10 +246,10 @@ DeceptusU8 deceptusPlayerRopeTick(DeceptusEngine* engine, const DeceptusInput* i
    player->velocity_y = playerRopeLimit((DeceptusI32)player->y - previous_y);
    deceptusGrabRopePin(engine, hold->rope_index, hold->node_index, player->x, player->y - DECEPTUS_FIXED(DECEPTUS_PLAYER_ROPE_HAND_OFFSET));
    ++player->animation_ticks;
-   if (player->animation_ticks >= 11)
+   if (player->animation_ticks >= ROPE_CYCLE_TICKS)
    {
       player->animation_ticks = 0;
    }
-   player->frame = player->animation_ticks < 4 ? 0 : player->animation_ticks < 8 ? 1 : 2;
+   player->frame = player->animation_ticks < ROPE_SECOND_FRAME_TICKS ? 0 : player->animation_ticks < ROPE_THIRD_FRAME_TICKS ? 1 : 2;
    return 1;
 }

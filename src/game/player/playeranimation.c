@@ -1,4 +1,11 @@
 #include "deceptus/playeranimation.h"
+#include "deceptus/tickrate.h"
+
+/* rates in sub-pixels per second, durations in milliseconds: include/deceptus/tickrate.h. */
+#define SWORD_RISE_FALL_SPEED DECEPTUS_SPEED(960)
+/* the most ticks one drawn picture advances: a 15 fps picture (67 ms) rounded up to whole ticks.
+ * a longer gap means the pose was not drawn, so its clock starts over. */
+#define PICTURE_MAX_TICKS DECEPTUS_TICKS_MS(70)
 
 static DeceptusU8 selectSwordPose(const DeceptusAdventure* game)
 {
@@ -27,7 +34,7 @@ static DeceptusU8 selectSwordPose(const DeceptusAdventure* game)
    }
    else if (!player->grounded)
    {
-      pose = player->velocity_y < -16 ? 2 : (player->velocity_y > 16 ? 4 : 3);
+      pose = player->velocity_y < -SWORD_RISE_FALL_SPEED ? 2 : (player->velocity_y > SWORD_RISE_FALL_SPEED ? 4 : 3);
    }
    else
    {
@@ -73,10 +80,10 @@ DeceptusU8 deceptusPlayerSwordAppearance(
       duration += definition->durations[clip[0] + step];
    }
    delta = (DeceptusU16)(game->campaign.engine.ticks - animation->previous_tick);
-   animation->pose_ticks = pose != animation->previous_pose || delta > 4 ? 0 : animation->pose_ticks + delta;
+   animation->pose_ticks = pose != animation->previous_pose || delta > PICTURE_MAX_TICKS ? 0 : animation->pose_ticks + delta;
    animation->previous_pose = pose;
    animation->previous_tick = game->campaign.engine.ticks;
-   /* a rendered tick advances at most four source ticks; frame durations are nonzero. */
+   /* a drawn picture advances at most PICTURE_MAX_TICKS source ticks; frame durations are nonzero. */
    while (animation->pose_ticks >= duration)
    {
       animation->pose_ticks -= duration;

@@ -3,10 +3,11 @@
  * boxes and the box colliders, which stop boxes only. */
 #include "deceptus/moveablebox.h"
 #include "deceptus/physics.h"
+#include "deceptus/tickrate.h"
 
 /* the player's default gravity and fall speed limit (deceptus.c): the source body has gravity scale 1. */
-#define BOX_GRAVITY 4
-#define BOX_MAX_FALL 80
+#define BOX_GRAVITY_256 DECEPTUS_ACCEL_256(14400L)
+#define BOX_MAX_FALL DECEPTUS_SPEED(4800)
 /* a box moves at this fraction of the pushing body's speed. the source has no fixed ratio: its Box2D
  * contact depends on the box's density and friction, so this is the console engine's choice. */
 #define BOX_PUSH_DIVISOR 2
@@ -35,6 +36,7 @@ DeceptusU8 deceptusMoveableBoxesInit(DeceptusEngine* engine)
       box->x = DECEPTUS_FIXED(definition->bounds.x);
       box->y = DECEPTUS_FIXED(definition->bounds.y);
       box->velocity_y = 0;
+      box->gravity_fraction = 0;
       box->mechanism_index = index;
    }
    return 1;
@@ -124,7 +126,7 @@ void deceptusMoveableBoxesFall(DeceptusEngine* engine)
    for (index = 0; index < engine->mechanisms.box_count; ++index)
    {
       box = &engine->mechanisms.boxes[index];
-      box->velocity_y += BOX_GRAVITY;
+      box->velocity_y += deceptusRateStep(&box->gravity_fraction, BOX_GRAVITY_256);
       if (box->velocity_y > BOX_MAX_FALL)
       {
          box->velocity_y = BOX_MAX_FALL;

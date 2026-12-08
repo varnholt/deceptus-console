@@ -4,13 +4,17 @@
  * activation frames at 20 per second and loops the 14 ticking frames at 10 per second. reaching the
  * checkpoint itself stays in checkpoint.c; this module only follows its triggered state. */
 #include "deceptus/checkpointclock.h"
+#include "deceptus/tickrate.h"
 
-/* 60 ticks per second over the source's animation speeds of 20 and 10 frames per second. */
-#define ACTIVATION_TICKS_PER_FRAME 3
-#define ACTIVE_TICKS_PER_FRAME 6
-#define ACTIVE_LOOP_TICKS (CHECKPOINT_CLOCK_ACTIVE_FRAMES * ACTIVE_TICKS_PER_FRAME)
-/* the source switches to ticking once its activation index passes the start of the last activation frame. */
-#define ACTIVATION_END_TICKS ((CHECKPOINT_CLOCK_ACTIVATION_FRAMES - 1) * ACTIVATION_TICKS_PER_FRAME)
+/* the source's animation speeds in frames per second. */
+#define ACTIVATION_FRAMES_PER_SECOND 20
+#define ACTIVE_FRAMES_PER_SECOND 10
+/* the 14 ticking frames take 1.4 s. */
+#define ACTIVE_LOOP_TICKS DECEPTUS_TICKS_MS(1400)
+/* the source switches to ticking once its activation index passes the start of the last activation frame:
+ * the first tick that shows that frame. */
+#define ACTIVATION_END_TICKS \
+   (((CHECKPOINT_CLOCK_ACTIVATION_FRAMES - 1) * (long)DECEPTUS_TICK_HZ + ACTIVATION_FRAMES_PER_SECOND - 1) / ACTIVATION_FRAMES_PER_SECOND)
 
 #define PHASE_WAITING 0
 #define PHASE_ACTIVATING 1
@@ -19,7 +23,7 @@
 static void activationTick(DeceptusMechanismState* state)
 {
    ++state->timer;
-   state->frame = (DeceptusU8)(state->timer / ACTIVATION_TICKS_PER_FRAME);
+   state->frame = (DeceptusU8)DECEPTUS_CLOCK_FRAME(state->timer, ACTIVATION_FRAMES_PER_SECOND, 1);
    if (state->timer > ACTIVATION_END_TICKS)
    {
       state->phase = PHASE_TICKING;
@@ -34,7 +38,7 @@ static void tickingTick(DeceptusMechanismState* state)
    {
       state->timer = 0;
    }
-   state->frame = (DeceptusU8)(CHECKPOINT_CLOCK_ACTIVATION_FRAMES + state->timer / ACTIVE_TICKS_PER_FRAME);
+   state->frame = (DeceptusU8)(CHECKPOINT_CLOCK_ACTIVATION_FRAMES + DECEPTUS_CLOCK_FRAME(state->timer, ACTIVE_FRAMES_PER_SECOND, 1));
 }
 
 void checkpointClocksInit(DeceptusMechanismSet* set)

@@ -4,6 +4,7 @@
  * is kept, as a rectangle that kills on contact. the block is left out because bodies meet solids at
  * 8px collision cells, and a block moving pixel by pixel cannot carry a body standing on it. */
 #include "deceptus/crusher.h"
+#include "deceptus/tickrate.h"
 
 /* the source's tile size; the crusher's pieces are laid out in tiles. */
 #define CRUSHER_TILE 24
@@ -20,8 +21,8 @@
 #define CRUSHER_EXTRACTED 2
 #define CRUSHER_RETRACTING 3
 /* extraction_time_max_s is 1 s advanced at rate 1.0, retraction_time_max_s 1 s advanced at rate 0.4. */
-#define CRUSHER_EXTRACT_TICKS 60
-#define CRUSHER_RETRACT_TICKS 150
+#define CRUSHER_EXTRACT_TICKS DECEPTUS_TICKS_MS(1000)
+#define CRUSHER_RETRACT_TICKS DECEPTUS_TICKS_MS(2500)
 
 /* 1.0 of the easing curves below. */
 #define EASING_SHIFT 10

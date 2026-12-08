@@ -67,22 +67,26 @@ static void frogBlueFire(DeceptusEngine* engine, DeceptusU8 owner, const Deceptu
    engine->content_error = 6;
 }
 
+/* the fireball sprite loops every 1333 ms; a stomped frog takes 1900 ms to vanish. */
+#define FROG_BLUE_FIREBALL_CYCLE_TICKS DECEPTUS_TICKS_MS(1333)
+#define FROG_BLUE_DEATH_TICKS DECEPTUS_TICKS_MS(1900)
+
 static void frogBlueTick(DeceptusEngine* engine, DeceptusEntity* frog, const DeceptusEnemyDef* definition, DeceptusU8 owner)
 {
    DeceptusU8 column;
-   if (++frog->drop_ticks >= 80)
+   if (++frog->drop_ticks >= FROG_BLUE_FIREBALL_CYCLE_TICKS)
    {
       frog->drop_ticks = 0;
    }
    if (frog->state == 3)
    {
       frogBlueClearOrb(engine, owner);
-      if (++frog->pause_ticks >= 114)
+      if (++frog->pause_ticks >= FROG_BLUE_DEATH_TICKS)
       {
          frog->active = 0;
          return;
       }
-      frog->frame = 44 + (DeceptusU8)(frog->pause_ticks / 6);
+      frog->frame = 44 + (DeceptusU8)DECEPTUS_CLOCK_FRAME(frog->pause_ticks, 10, 1);
    }
    else
    {
@@ -93,9 +97,9 @@ static void frogBlueTick(DeceptusEngine* engine, DeceptusEntity* frog, const Dec
       if (frog->state == 1)
       {
          frog->animation_ticks += definition->animation_fps;
-         if (frog->animation_ticks >= 60)
+         if (frog->animation_ticks >= DECEPTUS_TICK_HZ)
          {
-            frog->animation_ticks -= 60;
+            frog->animation_ticks -= DECEPTUS_TICK_HZ;
             frog->arrived = (frog->arrived + 1) & 7;
          }
          if (frog->coyote_ticks > frog->arrived && frog->coyote_ticks >= 7)
@@ -120,7 +124,7 @@ static void frogBlueTick(DeceptusEngine* engine, DeceptusEntity* frog, const Dec
       else
       {
          ++frog->pause_ticks;
-         if (frog->pause_ticks >= 107)
+         if (frog->pause_ticks >= DECEPTUS_TICKS_MS(1783))
          {
             frog->state = 1;
             frog->arrived = 0;
@@ -129,27 +133,27 @@ static void frogBlueTick(DeceptusEngine* engine, DeceptusEntity* frog, const Dec
          }
          else
          {
-            if (frog->pause_ticks < 60)
+            if (frog->pause_ticks < DECEPTUS_TICKS_MS(1000))
             {
                column = 2;
             }
-            else if (frog->pause_ticks < 62)
+            else if (frog->pause_ticks < DECEPTUS_TICKS_MS(1033))
             {
                column = 3;
             }
-            else if (frog->pause_ticks < 63)
+            else if (frog->pause_ticks < DECEPTUS_TICKS_MS(1050))
             {
                column = 4;
             }
-            else if (frog->pause_ticks < 88)
+            else if (frog->pause_ticks < DECEPTUS_TICKS_MS(1467))
             {
                column = 5;
             }
-            else if (frog->pause_ticks < 94)
+            else if (frog->pause_ticks < DECEPTUS_TICKS_MS(1567))
             {
                column = 4;
             }
-            else if (frog->pause_ticks < 100)
+            else if (frog->pause_ticks < DECEPTUS_TICKS_MS(1667))
             {
                column = 3;
             }
@@ -158,7 +162,7 @@ static void frogBlueTick(DeceptusEngine* engine, DeceptusEntity* frog, const Dec
                column = 0;
             }
             frog->frame = definition->alignment * 22 + 16 + column;
-            if (frog->pause_ticks >= 60 && !frog->fired)
+            if (frog->pause_ticks >= DECEPTUS_TICKS_MS(1000) && !frog->fired)
             {
                frogBlueFire(engine, owner, definition);
                frog->fired = 1;
@@ -166,10 +170,10 @@ static void frogBlueTick(DeceptusEngine* engine, DeceptusEntity* frog, const Dec
          }
       }
    }
-   frog->velocity_y += 4;
-   if (frog->velocity_y > 80)
+   frog->velocity_y += deceptusRateStep(&frog->gravity_fraction, ENEMY_GRAVITY_256);
+   if (frog->velocity_y > ENEMY_MAX_FALL)
    {
-      frog->velocity_y = 80;
+      frog->velocity_y = ENEMY_MAX_FALL;
    }
    deceptusMoveVerticalDynamic(engine->room, frog, 19, 24, &engine->mechanisms);
 }
@@ -198,7 +202,7 @@ static DeceptusU16 frogBlueContact(DeceptusEngine* engine, DeceptusEntity* frog,
       frog->state = 3;
       frog->pause_ticks = 0;
       frog->frame = 44;
-      player->velocity_y = -50;
+      player->velocity_y = -ENEMY_STOMP_SPEED;
       return 0;
    }
    return definition->damage;

@@ -1,6 +1,9 @@
 /* original counterpart: data/scripts/enemies/cannon_2.lua.
  * private implementation compiled through ../enemies.c. */
 
+/* the source gun fires at most once per 1000 ms. */
+#define CANNON_2_FIRE_INTERVAL_TICKS DECEPTUS_TICKS_MS(1000)
+
 static void cannon2Fire(DeceptusEngine* engine, const DeceptusEntity* cannon, const DeceptusEnemyDef* definition)
 {
    DeceptusU16 index;
@@ -48,9 +51,9 @@ static void cannon2Tick(DeceptusEngine* engine, DeceptusEntity* cannon, const De
       cannon->arrived = 0;
    }
    cannon->animation_ticks += 16;
-   if (cannon->animation_ticks >= 60)
+   if (cannon->animation_ticks >= DECEPTUS_TICK_HZ)
    {
-      cannon->animation_ticks -= 60;
+      cannon->animation_ticks -= DECEPTUS_TICK_HZ;
       ++cannon->arrived;
    }
    if (cannon->state)
@@ -65,7 +68,8 @@ static void cannon2Tick(DeceptusEngine* engine, DeceptusEntity* cannon, const De
       if (column == 5 && row == 2 && !cannon->jump_buffer_ticks)
       {
          cannon2Fire(engine, cannon, definition);
-         cannon->jump_buffer_ticks = 61;
+         /* + 1: the lock counts down before the next fire check. */
+         cannon->jump_buffer_ticks = CANNON_2_FIRE_INTERVAL_TICKS + 1;
       }
       if (column == 3 && row == 4)
       {

@@ -1,5 +1,13 @@
 /* original counterpart: src/game/mechanisms/door.cpp, animated version 2. */
 /* private mechanism implementation; compiled through ../mechanisms.c. */
+#include "deceptus/tickrate.h"
+
+/* the door ignores a second switch for a second after the first. */
+#define DOOR_COOLDOWN_TICKS DECEPTUS_TICKS_MS(1000)
+/* the source has 57 authored frames of 20 ms each, played at 50 frames per second; the door shows
+ * its end frame after 1150 ms. */
+#define DOOR_FRAMES_PER_SECOND 50
+#define DOOR_ANIMATION_TICKS DECEPTUS_TICKS_MS(1150)
 
 static void doorConfigure(DeceptusMechanismState* state)
 {
@@ -15,7 +23,7 @@ static void doorEnable(DeceptusMechanismState* state, DeceptusU8 enabled)
    state->frame = enabled ? 0 : 57;
    state->fraction = 0;
    state->timer = 0;
-   state->cooldown = 60;
+   state->cooldown = DOOR_COOLDOWN_TICKS;
    state->visible = 1;
 }
 
@@ -30,8 +38,7 @@ static void doorTick(DeceptusMechanismState* state)
       return;
    }
    ++state->timer;
-   /* the source has 57 authored frames of 20ms each: 69 ticks at 60hz. */
-   if (state->timer >= 69)
+   if (state->timer >= DOOR_ANIMATION_TICKS)
    {
       state->phase = 0;
       state->active = !state->enabled;
@@ -39,10 +46,11 @@ static void doorTick(DeceptusMechanismState* state)
       state->frame = state->enabled ? 56 : 0;
       return;
    }
-   state->fraction += 5;
-   if (state->fraction >= 6)
+   /* fraction counts frames times the tick rate: one frame per DECEPTUS_TICK_HZ. */
+   state->fraction += DOOR_FRAMES_PER_SECOND;
+   if (state->fraction >= DECEPTUS_TICK_HZ)
    {
-      state->fraction -= 6;
+      state->fraction -= DECEPTUS_TICK_HZ;
       ++state->frame;
    }
 }

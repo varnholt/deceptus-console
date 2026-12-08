@@ -2,6 +2,7 @@
  * and toggle_spikes layers. spikes placed as tiles have no properties, so the source's defaults hold:
  * 2 s up and down (the room's timings), 250 ms trap delay, animation speed 35, damage 100. */
 #include "deceptus/floorspikes.h"
+#include "deceptus/tickrate.h"
 
 /* spikes.cpp frames: 0 unused, 1..5 extend, 6..14 retract; below frame 10 they hurt. */
 #define EXTRACT_START 1
@@ -10,16 +11,16 @@
 #define RETRACT_END FLOOR_SPIKES_RETRACTED
 #define DEADLY_BELOW (FLOOR_SPIKES_FRAMES - 5)
 #define SPIKE_DAMAGE 100
-/* trap_time_ms 250 at 60 ticks per second. */
-#define TRAP_DELAY_TICKS 15
+/* trap_time_ms 250. */
+#define TRAP_DELAY_TICKS DECEPTUS_TICKS_MS(250)
 /* TOLERANCE_PX: the hurting rectangle is this much smaller than the tile on every side. */
 #define TOLERANCE 5
 #define TILE 24
 
 /* the source advances _tu by speed * dt * (longest frame time / frame time): in 1/256 frames per tick
- * that is speed 35 * longest 120 * 256 / 60 ticks, divided by the frame's own time. */
+ * that is speed 35 * longest 120 * 256 / ticks per second, divided by the frame's own time. */
 #define FRACTION_ONE 256
-#define FRAME_STEP_NUMERATOR (35L * 120L * FRACTION_ONE / 60L)
+#define FRAME_STEP_NUMERATOR (35L * 120L * FRACTION_ONE / (long)DECEPTUS_TICK_HZ)
 /* each frame's step, divided here at compile time: a 32-bit division per spike and tick is a slow
  * library call on CPUs without a divide instruction for it. */
 #define FRAME_STEP(time) ((DeceptusU16)(FRAME_STEP_NUMERATOR / (time)))

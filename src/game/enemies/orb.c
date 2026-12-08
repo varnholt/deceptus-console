@@ -47,9 +47,9 @@ static void orbTick(DeceptusEngine* engine, DeceptusEntity* orb, const DeceptusE
       }
    }
    orb->animation_ticks += definition->animation_fps;
-   if (orb->animation_ticks >= 60)
+   if (orb->animation_ticks >= DECEPTUS_TICK_HZ)
    {
-      orb->animation_ticks -= 60;
+      orb->animation_ticks -= DECEPTUS_TICK_HZ;
       orb->frame = (orb->frame + 1) & 7;
    }
 }

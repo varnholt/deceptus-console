@@ -7,15 +7,17 @@
  * and 73 degrees right that turns every 122 ticks; this one swings between 77 and 69 every 124. */
 #include "deceptus/spikeball.h"
 #include "arith.h"
+#include "deceptus/tickrate.h"
 
 /* positions are kept in 1/256 px. */
 #define POSITION_SHIFT 8
 /* the chain length the fit gave; the Box2D ball keeps 125 to 153 px from the anchor. */
 #define CHAIN_LENGTH ((DeceptusI32)140 << POSITION_SHIFT)
-/* 8 m/s^2 at 48 px per metre: 384 px/s^2, 0.107 px per tick per tick. */
-#define GRAVITY 27
+/* accelerations in 1/256 px per second squared, stepped in 1/256 of that per tick per tick.
+ * 8 m/s^2 at 48 px per metre: 384 px/s^2, of which the fit keeps 27 * 3600 / 256 = 380. */
+#define GRAVITY_256 DECEPTUS_ACCEL_256(27L * 3600L)
 /* the source's impulse dt * push_factor 0.625 on the 0.64 kg ball, scaled by the fit. */
-#define PUSH 4
+#define PUSH_256 DECEPTUS_ACCEL_256(4L * 3600L)
 /* the anchor is the middle of the 24 px object. */
 #define ANCHOR_OFFSET 12
 /* the ball's 0.45 m radius. */
@@ -82,13 +84,15 @@ static DeceptusI32 scaleToChain(DeceptusI32 value, DeceptusI32 length)
 static void swing(SpikeBall* ball)
 {
    DeceptusI32 velocity_x, velocity_y, length;
+   DeceptusI16 push;
    velocity_x = ball->x - ball->previous_x;
-   velocity_y = (ball->y - ball->previous_y) + GRAVITY;
+   velocity_y = (ball->y - ball->previous_y) + deceptusRateStep(&ball->gravity_fraction, GRAVITY_256);
    if (velocity_x < 0)
    {
       /* the source pushes the ball left and down while it moves left. */
-      velocity_x -= PUSH;
-      velocity_y += PUSH;
+      push = deceptusRateStep(&ball->push_fraction, PUSH_256);
+      velocity_x -= push;
+      velocity_y += push;
    }
    ball->previous_x = ball->x;
    ball->previous_y = ball->y;
@@ -203,6 +207,8 @@ void spikeBallsInit(DeceptusMechanismSet* set)
       ball->y = 0;
       ball->previous_x = ball->x;
       ball->previous_y = ball->y;
+      ball->gravity_fraction = 0;
+      ball->push_fraction = 0;
    }
 }
 

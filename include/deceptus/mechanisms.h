@@ -114,7 +114,7 @@ typedef struct DeceptusMoveableBox
 {
    DeceptusRect bounds;
    DeceptusFixed x, y, velocity_y;
-   DeceptusU8 mechanism_index;
+   DeceptusU8 mechanism_index, gravity_fraction;
 } DeceptusMoveableBox;
 
 /* a swinging spike ball: where its ball is now and was a tick ago, relative to its anchor in 1/256 px. */
@@ -122,6 +122,8 @@ typedef struct SpikeBall
 {
    DeceptusI32 x, y, previous_x, previous_y;
    DeceptusU8 mechanism_index;
+   /* the 1/256 parts of the gravity and push steps carried to the next tick. */
+   DeceptusU8 gravity_fraction, push_fraction;
 } SpikeBall;
 
 typedef struct DeceptusMechanismEvent

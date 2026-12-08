@@ -1,5 +1,8 @@
 /* shared onoffblock/spikeblock animation, retaining their original frame rules. */
 /* private mechanism implementation; compiled through ../mechanisms.c. */
+#include "deceptus/tickrate.h"
+
+#define SWITCH_FRAMES_PER_SECOND 40
 
 static void animateSwitch(DeceptusMechanismSet* set, DeceptusU16 index)
 {
@@ -9,10 +12,11 @@ static void animateSwitch(DeceptusMechanismSet* set, DeceptusU16 index)
    end = set->definitions[index].kind == DECEPTUS_MECH_SPIKES ? 39 : 31;
    if (state->frame != state->target_frame)
    {
-      state->fraction += 2;
-      if (state->fraction >= 3)
+      /* 40 frames per second; fraction counts frames times the tick rate. */
+      state->fraction += SWITCH_FRAMES_PER_SECOND;
+      if (state->fraction >= DECEPTUS_TICK_HZ)
       {
-         state->fraction -= 3;
+         state->fraction -= DECEPTUS_TICK_HZ;
          ++state->frame;
          if (state->frame >= end)
          {

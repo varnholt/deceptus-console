@@ -1,6 +1,7 @@
 #include "deceptus/campaign.h"
 #include <string.h>
 #include "deceptus/game.h"
+#include "deceptus/tickrate.h"
 
 void deceptusCampaignInit(DeceptusCampaign* campaign, const DeceptusCampaignDef* definition, const DeceptusVideoCaps* video)
 {
@@ -87,7 +88,7 @@ DeceptusU8 deceptusCampaignTick(DeceptusCampaign* campaign, DeceptusU16 buttons)
    if (!campaign->engine.paused)
    {
       ++campaign->elapsed_ticks;
-      if (++campaign->subsecond >= 60)
+      if (++campaign->subsecond >= DECEPTUS_TICK_HZ)
       {
          campaign->subsecond = 0;
          ++campaign->seconds;

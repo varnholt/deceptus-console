@@ -1,5 +1,12 @@
 /* original counterpart: src/game/mechanisms/collapsingplatform.cpp. */
 /* private mechanism implementation; compiled through ../mechanisms.c. */
+#include "deceptus/tickrate.h"
+
+/* the collapse plays at 30 frames per second and holds its last frame; the tick that first shows it. */
+#define COLLAPSE_LAST_FRAME 38
+#define COLLAPSE_FRAMES_PER_SECOND 30
+#define COLLAPSE_LAST_FRAME_TICK \
+   ((COLLAPSE_LAST_FRAME * (long)DECEPTUS_TICK_HZ + COLLAPSE_FRAMES_PER_SECOND - 1) / COLLAPSE_FRAMES_PER_SECOND)
 
 static void collapseTick(DeceptusMechanismSet* set, DeceptusU16 index, const DeceptusRect* player)
 {
@@ -40,7 +47,8 @@ static void collapseTick(DeceptusMechanismSet* set, DeceptusU16 index, const Dec
       {
          ++state->timer;
       }
-      state->frame = state->timer < 76 ? (DeceptusU8)(state->timer / 2) : 38;
+      state->frame = state->timer < COLLAPSE_LAST_FRAME_TICK ? (DeceptusU8)DECEPTUS_CLOCK_FRAME(state->timer, COLLAPSE_FRAMES_PER_SECOND, 1)
+                                                             : COLLAPSE_LAST_FRAME;
       if (state->timer > timing->respawn_ticks && !overlaps(player, &definition->bounds))
       {
          state->phase = 2;

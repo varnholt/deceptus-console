@@ -1,5 +1,15 @@
 /* original counterpart: src/game/mechanisms/lever.cpp. */
 /* private mechanism implementation; compiled through ../mechanisms.c. */
+#include "deceptus/tickrate.h"
+
+/* the handle moves through LEVER_TRAVEL_FRAMES frames in 167 ms; progress counts its ticks. */
+#define LEVER_TRAVEL_FRAMES 10
+#define LEVER_TRAVEL_TICKS DECEPTUS_TICKS_MS(167)
+#define LEVER_TRAVEL_FRAME(progress) \
+   (LEVER_TRAVEL_TICKS == LEVER_TRAVEL_FRAMES ? (progress) : (DeceptusU8)((progress) * LEVER_TRAVEL_FRAMES / LEVER_TRAVEL_TICKS))
+/* the enabled lever loops 6 idle frames at 10 frames per second. */
+#define LEVER_IDLE_LOOP_TICKS DECEPTUS_TICKS_MS(600)
+#define LEVER_COOLDOWN_TICKS DECEPTUS_TICKS_MS(1000)
 
 static void animateLever(DeceptusMechanismState* state)
 {
@@ -7,22 +17,22 @@ static void animateLever(DeceptusMechanismState* state)
    {
       --state->cooldown;
    }
-   if (state->enabled && state->progress < 10)
+   if (state->enabled && state->progress < LEVER_TRAVEL_TICKS)
    {
       ++state->progress;
-      state->frame = state->progress;
+      state->frame = LEVER_TRAVEL_FRAME(state->progress);
       state->idle_ticks = 0;
    }
    else if (!state->enabled && state->progress)
    {
       --state->progress;
-      state->frame = 11 + 10 - state->progress;
+      state->frame = (DeceptusU8)(11 + LEVER_TRAVEL_FRAMES - LEVER_TRAVEL_FRAME(state->progress));
       state->idle_ticks = 0;
    }
    else if (state->enabled)
    {
-      state->frame = (DeceptusU8)(22 + state->idle_ticks / 6);
-      if (++state->idle_ticks >= 36)
+      state->frame = (DeceptusU8)(22 + DECEPTUS_CLOCK_FRAME(state->idle_ticks, 10, 1));
+      if (++state->idle_ticks >= LEVER_IDLE_LOOP_TICKS)
       {
          state->idle_ticks = 0;
       }
@@ -31,7 +41,7 @@ static void animateLever(DeceptusMechanismState* state)
 
 static void leverConfigure(DeceptusMechanismState* state)
 {
-   state->progress = state->enabled ? 10 : 0;
+   state->progress = state->enabled ? LEVER_TRAVEL_TICKS : 0;
    state->frame = state->enabled ? 22 : 0;
 }
 
@@ -69,7 +79,7 @@ static DeceptusU8 leverInteract(DeceptusMechanismSet* set, DeceptusU16 index, De
       deceptusMechanismEnable(set, definition->source_id, !state->enabled);
       if (set->timings && (set->timings[index].flags & DECEPTUS_TIMED_ANIMATION))
       {
-         state->cooldown = 60;
+         state->cooldown = LEVER_COOLDOWN_TICKS;
       }
       for (target = 0; target < definition->target_count; ++target)
       {

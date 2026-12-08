@@ -1,6 +1,12 @@
 #include "deceptus/adventure.h"
 #include <string.h>
 #include "deceptus/game.h"
+#include "deceptus/tickrate.h"
+
+/* durations in milliseconds: include/deceptus/tickrate.h. */
+#define ROOM_LABEL_TICKS DECEPTUS_TICKS_MS(2000)
+#define PORTAL_COOLDOWN_TICKS DECEPTUS_TICKS_MS(200)
+#define OWL_EYES_RELEASE_TICKS DECEPTUS_TICKS_MS(450)
 
 DeceptusU8 deceptusInventoryAdd(DeceptusInventory* inventory, DeceptusU8 item)
 {
@@ -119,7 +125,7 @@ void deceptusAdventureInitWithRoomProvider(
    game->definition = definition;
    game->room_provider = saved_provider;
    game->prompt = 255;
-   game->room_label_ticks = 120;
+   game->room_label_ticks = ROOM_LABEL_TICKS;
    if ((definition == 0) || (definition->campaign == 0) || (definition->rooms == 0) ||
        ((saved_provider.load == 0) && (definition->campaign->rooms == 0)) || (definition->campaign->room_count == 0) ||
        (definition->campaign->room_count > DECEPTUS_ADVENTURE_ROOMS) || (definition->item_count >= DECEPTUS_INVENTORY_ITEMS))
@@ -234,8 +240,8 @@ static DeceptusU8 loadRoom(DeceptusAdventure* game, DeceptusU8 room, DeceptusU16
    engine->previous_buttons = buttons;
    game->automatic_action = 0;
    game->automatic_ticks = 0;
-   game->portal_cooldown = 12;
-   game->room_label_ticks = 120;
+   game->portal_cooldown = PORTAL_COOLDOWN_TICKS;
+   game->room_label_ticks = ROOM_LABEL_TICKS;
    game->prompt = 255;
    return !engine->content_error;
 }
@@ -293,7 +299,7 @@ static DeceptusU8 interact(DeceptusAdventure* game, const DeceptusInteraction* a
    {
       game->pending_action = action;
       game->pending_room = game->campaign.room_index;
-      game->pending_ticks = 27;
+      game->pending_ticks = OWL_EYES_RELEASE_TICKS;
    }
    else if (action->effect == DECEPTUS_ACTION_SWORD)
    {
@@ -633,7 +639,7 @@ DeceptusU8 deceptusAdventureTick(DeceptusAdventure* game, DeceptusU16 buttons)
       }
    }
    ++campaign->elapsed_ticks;
-   if (++campaign->subsecond >= 60)
+   if (++campaign->subsecond >= DECEPTUS_TICK_HZ)
    {
       campaign->subsecond = 0;
       ++campaign->seconds;

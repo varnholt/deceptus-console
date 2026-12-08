@@ -17,7 +17,7 @@ static void blob2Tick(DeceptusEngine* engine, DeceptusEntity* blob, const Decept
    target_speed = 0;
    if (blob->state == 3)
    {
-      column = (DeceptusU8)(blob->timer / 3);
+      column = (DeceptusU8)DECEPTUS_CLOCK_FRAME(blob->timer, 20, 1);
       if (column >= 14)
       {
          blob->active = 0;
@@ -32,7 +32,7 @@ static void blob2Tick(DeceptusEngine* engine, DeceptusEntity* blob, const Decept
    {
       if (blob->inverse == 1 || blob->inverse == 2)
       {
-         column = (DeceptusU8)((blob->timer / 3) % 16);
+         column = (DeceptusU8)(DECEPTUS_CLOCK_FRAME(blob->timer, 20, 1) % 16);
          if (column)
          {
             if (column != blob->arrived)
@@ -48,7 +48,7 @@ static void blob2Tick(DeceptusEngine* engine, DeceptusEntity* blob, const Decept
       }
       else
       {
-         column = (DeceptusU8)((blob->timer / 3) % 15);
+         column = (DeceptusU8)(DECEPTUS_CLOCK_FRAME(blob->timer, 20, 1) % 15);
          if (column != blob->arrived)
          {
             blob2Sprite(blob, 0, column);
@@ -80,7 +80,7 @@ static void blob2Tick(DeceptusEngine* engine, DeceptusEntity* blob, const Decept
          {
             target_speed = -target_speed;
          }
-         column = (DeceptusU8)((blob->timer / 3) % 16);
+         column = (DeceptusU8)(DECEPTUS_CLOCK_FRAME(blob->timer, 20, 1) % 16);
          row = blob->facing_left ? 1 : 2;
          if (column != blob->arrived)
          {
@@ -89,10 +89,10 @@ static void blob2Tick(DeceptusEngine* engine, DeceptusEntity* blob, const Decept
       }
    }
    blob->velocity_x = approach(blob->velocity_x, target_speed, definition->acceleration);
-   blob->velocity_y += 4;
-   if (blob->velocity_y > 80)
+   blob->velocity_y += deceptusRateStep(&blob->gravity_fraction, ENEMY_GRAVITY_256);
+   if (blob->velocity_y > ENEMY_MAX_FALL)
    {
-      blob->velocity_y = 80;
+      blob->velocity_y = ENEMY_MAX_FALL;
    }
    deceptusMoveHorizontalDynamic(engine->room, blob, 14, 24, &engine->mechanisms);
    deceptusMoveVerticalDynamic(engine->room, blob, 14, 24, &engine->mechanisms);
@@ -122,7 +122,7 @@ static DeceptusU16 blob2Contact(DeceptusEngine* engine, DeceptusEntity* blob, co
       blob->state = 3;
       blob->timer = 0;
       blob->velocity_x = 0;
-      player->velocity_y = -50;
+      player->velocity_y = -ENEMY_STOMP_SPEED;
       return 0;
    }
    return definition->damage;
