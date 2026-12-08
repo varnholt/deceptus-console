@@ -30,6 +30,10 @@
 #define HURT_TICKS DECEPTUS_TICKS_MS(1000)
 /* bending down takes 283 ms through the 18 bend_frames entries. */
 #define BEND_TICKS DECEPTUS_TICKS_MS(283)
+/* a jump starts its gravity carry at one half, so gravity rounds to nearest from the take-off: every
+ * jump reaches the same height, whatever fraction the ticks on the ground left. with a whole gravity per
+ * tick, as at 60 Hz, the carry stays at the half and nothing changes. */
+#define GRAVITY_CARRY_HALF 128
 /* a pushed body moves less than one collision cell per tick (include/deceptus/physics.h). */
 #define FORCE_LIMIT (DECEPTUS_FIXED(DECEPTUS_CELL_SIZE) - 1)
 
@@ -234,6 +238,7 @@ static void updatePlayer(DeceptusEngine* engine, const DeceptusInput* input)
    if (player->jump_buffer_ticks && player->coyote_ticks)
    {
       player->velocity_y = -JUMP_SPEED;
+      player->gravity_fraction = GRAVITY_CARRY_HALF;
       player->jump_buffer_ticks = 0;
       player->coyote_ticks = 0;
       player->grounded = 0;
@@ -246,6 +251,7 @@ static void updatePlayer(DeceptusEngine* engine, const DeceptusInput* input)
       if (wall)
       {
          player->velocity_y = -JUMP_SPEED;
+         player->gravity_fraction = GRAVITY_CARRY_HALF;
          player->velocity_x = -wall * speed;
          player->jump_buffer_ticks = 0;
          deceptusEventPush(engine, DECEPTUS_EVENT_JUMP);
@@ -389,6 +395,7 @@ static void updateActors(DeceptusEngine* engine, const DeceptusInput* input)
             {
                entity->active = 0;
                player->velocity_y = -STOMP_SPEED;
+               player->gravity_fraction = GRAVITY_CARRY_HALF;
                deceptusEventPush(engine, DECEPTUS_EVENT_JUMP);
             }
             else
