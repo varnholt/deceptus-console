@@ -4,7 +4,7 @@ import sys
 import unittest
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from enemies import constants, crop_enemies
+from enemies import constants, crop_enemies, tick_values
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / 'assets/game/data'
 
@@ -18,7 +18,8 @@ class EnemyImportTests(unittest.TestCase):
         result = crop_enemies(DATA, json.loads((ROOT / 'assets/rooms/gba-cell.json').read_text()))
         definition = result['definitions'][0]
         self.assertEqual((definition['source_id'], definition['kind']), (111, 'DECEPTUS_RAT'))
-        self.assertEqual((definition['speed'], definition['acceleration']), (10, 1))
+        ticks = tick_values(definition, 60)
+        self.assertEqual((ticks['speed'], ticks['acceleration']), (10, 1))
         self.assertEqual(result['paths'], [[374, 302], [504, 288]])
 
     def test_arrow_timing_comes_from_source_initialization(self):
@@ -26,8 +27,9 @@ class EnemyImportTests(unittest.TestCase):
         result = crop_enemies(DATA, json.loads((ROOT / 'assets/rooms/gba-preview.json').read_text()))
         definition = next(item for item in result['definitions'] if item['source_id']==1059)
         self.assertEqual(definition['source_id'], 1059)
-        self.assertEqual(definition['delays'], [60, 75, 90])
-        self.assertEqual((definition['period'], definition['speed'], definition['damage']), (180, 96, 60))
+        ticks = tick_values(definition, 60)
+        self.assertEqual(ticks['delays'], [60, 75, 90])
+        self.assertEqual((ticks['period'], ticks['speed'], definition['damage']), (180, 96, 60))
         self.assertTrue(any(item['id'] == 1049 and 'leaves loaded room' in item['reason'] for item in result['unsupported']))
         self.assertTrue(any(item['kind'] == 'DECEPTUS_BLOB_2' for item in result['definitions']))
 
@@ -50,8 +52,9 @@ class EnemyImportTests(unittest.TestCase):
             result = crop_enemies(DATA, dict(map='unused', crop_pixels=[0,0,256,224]))
         self.assertFalse(result['unsupported'])
         cannon = result['definitions'][0]
-        self.assertEqual((cannon['kind'], cannon['speed'], cannon['damage']), ('DECEPTUS_CANNON_2', 102, 60))
-        self.assertEqual((cannon['alignment'], cannon['period'], cannon['time_offset'], cannon['animation_fps']),
+        ticks = tick_values(cannon, 60)
+        self.assertEqual((cannon['kind'], ticks['speed'], cannon['damage']), ('DECEPTUS_CANNON_2', 102, 60))
+        self.assertEqual((cannon['alignment'], ticks['period'], ticks['time_offset'], cannon['animation_fps']),
                          (1, 240, 30, 16))
         obj['properties']['alignment'] = 'down'
         with patch('enemies.map_objects', return_value=(None, [obj])):
@@ -65,8 +68,9 @@ class EnemyImportTests(unittest.TestCase):
                          [(1396, 'DECEPTUS_ORB'), (1721, 'DECEPTUS_FROG_BLUE')])
         self.assertEqual(result['paths'], [[372,516], [372,420], [228,420], [228,516]])
         orb, frog = result['definitions']
-        self.assertEqual((orb['speed'], orb['acceleration'], orb['animation_fps']), (20,123,20))
-        self.assertEqual((frog['period'], frog['speed'], frog['delays'], frog['cycles'][:2]),
+        orb_ticks, frog_ticks = tick_values(orb, 60), tick_values(frog, 60)
+        self.assertEqual((orb_ticks['speed'], orb_ticks['acceleration'], orb['animation_fps']), (20,123,20))
+        self.assertEqual((frog_ticks['period'], frog_ticks['speed'], frog_ticks['delays'], frog['cycles'][:2]),
                          (300,48,[240,1252,320],[10,1]))
         self.assertEqual([enemy['id'] for enemy in result['unsupported']], [1397,1638,1639])
         self.assertTrue(all('no original physics contour' in enemy['reason'] for enemy in result['unsupported']))

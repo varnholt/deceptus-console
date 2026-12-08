@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from lua_source import ast, BooleanCompiler, CompileError
-from content import map_objects, crop_mechanisms
+from content import map_objects, crop_mechanisms, mechanism_timing
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -98,7 +98,7 @@ class ContentTests(unittest.TestCase):
         with patch('content.map_objects', return_value=(None, [obj])):
             definitions, _, unsupported = crop_mechanisms(FIXTURES, {'map': 'unused', 'crop_pixels': [0, 0, 256, 224]})
         self.assertEqual(definitions[0]['kind'], 'DECEPTUS_MECH_COLLAPSING')
-        self.assertEqual(definitions[0]['timing'][2:6], [15, 180, 60, 4])
+        self.assertEqual(mechanism_timing(definitions[0], 60)[2:6], [15, 180, 60, 4])
         self.assertEqual(unsupported, [])
         obj['properties']['time_to_respawn_s'] = 2000
         with patch('content.map_objects', return_value=(None, [obj])):
@@ -111,8 +111,8 @@ class ContentTests(unittest.TestCase):
                    'time_off_ms': 1500, 'inverted': 'true'})
         with patch('content.map_objects', return_value=(None, [obj])):
             definitions, _, _ = crop_mechanisms(FIXTURES, {'map': 'unused', 'crop_pixels': [0, 0, 256, 224]})
-        self.assertEqual(definitions[0]['timing'][:2], [30, 90])
-        self.assertEqual(definitions[0]['timing'][5], 3)
+        self.assertEqual(mechanism_timing(definitions[0], 60)[:2], [30, 90])
+        self.assertEqual(mechanism_timing(definitions[0], 60)[5], 3)
         self.assertEqual(definitions[0]['flags'], 1)
         obj['properties']['mode'] = 'unsupported'
         with patch('content.map_objects', return_value=(None, [obj])):
