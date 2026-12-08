@@ -8,7 +8,9 @@ import re
 import struct
 
 from assets import ROOT
-from world_export import capped_rope, collision_data
+from content import mechanism_timing
+from enemies import tick_values
+from world_export import capped_rope, collision_data, room_tick_values, recipe_tick_hz
 
 
 # one mechanism record: '>H4h3H3B' and its timing (ROOM_MECHANISM_BYTES in roomcontent.c).
@@ -38,10 +40,7 @@ def encode_room(source, recipe):
     actors, paths = enemies['definitions'], enemies['paths']
     if not (0 < columns <= 255 and 0 < rows <= 255):
         raise ValueError(f'room exceeds fixed-point coordinates: {columns}x{rows}')
-    water = recipe.get('water_physics')
-    player = [recipe.get(name, 0) for name in (
-        'max_health', 'skills', 'player_gravity', 'player_gravity_fraction',
-        'player_speed', 'player_fall_gravity', 'player_fall_gravity_fraction')]
+    player, water = room_tick_values(recipe)
     payload = bytearray(struct.pack(
         '>4sHH6h4H8B', b'DRM2', columns, rows,
         *(recipe['spawn'] + recipe['patrol'] + recipe['door']),
@@ -56,9 +55,10 @@ def encode_room(source, recipe):
             '>H4h3H3B', mechanism['source_id'], *bounds, *values,
             constants[kind] if isinstance(kind, str) else kind,
             mechanism['enabled'], mechanism['flags']))
-        payload.extend(struct.pack(TIMING_FORMAT, *mechanism.get('timing', [0] * 7)))
+        payload.extend(struct.pack(TIMING_FORMAT, *mechanism_timing(mechanism, recipe_tick_hz(recipe))))
     payload.extend(struct.pack(f'>{len(targets)}H', *targets))
     for actor in actors:
+        actor = dict(actor, **tick_values(actor, recipe_tick_hz(recipe)))
         payload.extend(struct.pack(
             '>H2h3H2h5H9B',
             *(actor[name] for name in ('source_id', 'x', 'y', 'path_first',
@@ -69,8 +69,7 @@ def encode_room(source, recipe):
     for point in paths:
         payload.extend(struct.pack('>2h', *point))
     if water:
-        payload.extend(struct.pack('>26B', *water,
-                                   *recipe.get('water_splash_ticks', [0] * 20)))
+        payload.extend(struct.pack('>26B', *water))
     expected = (36 + len(collision) + len(definitions) * MECHANISM_BYTES + len(targets) * 2
                 + len(actors) * 35 + len(paths) * 4 + (26 if water else 0))
     if len(payload) != expected:

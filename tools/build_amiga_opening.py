@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import struct
 
-from amiga_opening_assets import (RESOURCE_CHIP_BYTES, RESOURCE_NORMAL_BYTES, amiga_recipes,
+from amiga_opening_assets import (AMIGA_TICK_HZ, RESOURCE_CHIP_BYTES, RESOURCE_NORMAL_BYTES, amiga_recipes,
                                   compile_opening, converter_identity, write_common)
 from amiga_native_assets import prepare_native_assets
 from amiga_room_tiles import COLOR_TILE_BYTES, MASK_TILE_BYTES, TILES_PER_BANK
@@ -190,5 +190,5 @@ def build_opening(sdk, data, output, reuse_assets=False):
                         full_game=False, pixel_scale=1, dithering=False,
                         resource_normal_bytes=RESOURCE_NORMAL_BYTES, resource_chip_bytes=RESOURCE_CHIP_BYTES,
                         graphics=report, native_budget=budget, message_boxes=message_boxes)
-    build_program(sdk, output, sources, build_report, generated)
+    build_program(sdk, output, sources, build_report, generated, (f'DECEPTUS_TICK_HZ={AMIGA_TICK_HZ}',))
     check_startup_memory(json.loads((output / 'build.json').read_text()))

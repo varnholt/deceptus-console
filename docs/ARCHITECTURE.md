@@ -223,8 +223,13 @@ need explicit treatment.
 
 ### Simulation timing
 
-The simulation is tuned for exactly 60 ticks per second, independent of how
-fast a backend draws. `deceptus/pacing.h` turns the display frames that passed
+The simulation states its rates in real time (milliseconds, sub-pixels per
+second, sub-pixels per second squared) and each platform builds it for one tick
+rate, `DECEPTUS_TICK_HZ` in `deceptus/tickrate.h`: 60 unless the build sets it,
+50 on the Amiga. The content tools convert the room data for the same rate
+(`docs/CONTENT_PIPELINE.md`); at 60 Hz every value is the one the simulation was
+tuned with. The game speed is independent of how fast a backend draws.
+`deceptus/pacing.h` turns the display frames that passed
 since the previous presentation into the number of ticks to run, also on 50 Hz
 PAL displays (1.2 ticks per frame on average). It is the console counterpart of
 the original engine's fixed time step (`FixedTimeStep` in `src/game/physics`).

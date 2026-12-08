@@ -18,6 +18,13 @@
 #define DECEPTUS_TICKS_MS(ms) \
    (((ms) * (long)DECEPTUS_TICK_HZ + 500L) / 1000L ? ((ms) * (long)DECEPTUS_TICK_HZ + 500L) / 1000L : ((ms) > 0 ? 1L : 0L))
 
+/* ticks for a duration in 1/60 s, rounded to nearest; unchanged at 60 Hz. */
+#if DECEPTUS_TICK_HZ == 60
+#define TICKS_FROM_SIXTIETHS(sixtieths) (sixtieths)
+#else
+#define TICKS_FROM_SIXTIETHS(sixtieths) (((sixtieths) * (long)DECEPTUS_TICK_HZ + 30L) / 60L)
+#endif
+
 /* sub-pixels per tick for a non-negative speed in sub-pixels per second, rounded to nearest. */
 #define DECEPTUS_SPEED(per_second) (((per_second) + DECEPTUS_TICK_HZ / 2L) / (long)DECEPTUS_TICK_HZ)
 

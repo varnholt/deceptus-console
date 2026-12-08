@@ -585,7 +585,7 @@ DeceptusU8 deceptusAdventureTick(DeceptusAdventure* game, DeceptusU16 buttons)
             if (!game->automatic_action)
             {
                game->automatic_action = action;
-               game->automatic_ticks = action->automatic;
+               game->automatic_ticks = (DeceptusU8)TICKS_FROM_SIXTIETHS(action->automatic);
             }
             break;
          }

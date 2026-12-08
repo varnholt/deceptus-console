@@ -12,6 +12,7 @@ from PIL import Image
 from assets import ROOT, SOURCE, import_deceptus, ACTOR_FRAME_COUNT
 import storm_sky
 from palettes import banked_background, palette_rgb555
+from tick_rate import DEFAULT_TICK_HZ, frame_durations
 from world_export import export_world
 import spike_ball_assets
 import water_tint
@@ -223,33 +224,34 @@ SWORD_CLIPS = ['player_idle_sword', 'player_run_sword', 'player_jump_up_sword',
                'player_bend_down_attack_sword_1', 'player_jump_attack_sword']
 
 
-def sword_frames(data, output):
+def sword_frames(data, output, tick_hz=DEFAULT_TICK_HZ, prefix='gba'):
+    """The sword frames, and their resource header for the platform `prefix` at its tick rate."""
     animations = json.loads((data / 'sprites/animations.json').read_text())
     frames, clips = [], []
     for side in ('r', 'l'):
         for name in SWORD_CLIPS:
             animation = animations[name + '_' + side]
-            first, elapsed, previous = len(frames), 0, 0
+            first = len(frames)
             x, y = animation['frame_offset']
             width, height = animation['frame_size']
-            for index, duration in enumerate(animation['frame_durations']):
-                elapsed += duration
-                tick = (elapsed * 60 + 999) // 1000
+            for index, duration in enumerate(frame_durations(animation['frame_durations'], tick_hz)):
                 frames.append(dict(source_rect=[x + index * width, y, width, height],
-                                   duration=tick - previous, animation=name + '_' + side))
-                previous = tick
+                                   duration=duration, animation=name + '_' + side))
             if len(frames) - first != animation['sprite_count']:
                 raise ValueError(f'{name}: sword animation frame count differs')
             clips.append([first, animation['sprite_count'], *map(int, animation['origin'])])
     if len(frames) > 255:
         raise ValueError('equipped sword frames exceed logical draw frame capacity')
-    lines = ['/* native source rectangles, origins and 60hz frame durations. */',
-             '#ifndef GBA_SWORD_RESOURCES_H', '#define GBA_SWORD_RESOURCES_H',
-             'static const DeceptusU8 gba_sword_clips[][4] = {']
+    if any(not 0 < frame['duration'] <= 255 for frame in frames):
+        raise ValueError(f'sword frame durations exceed a byte or round to nothing at {tick_hz} Hz')
+    upper = prefix.upper()
+    lines = [f'/* native source rectangles, origins and {tick_hz} Hz frame durations. */',
+             f'#ifndef {upper}_SWORD_RESOURCES_H', f'#define {upper}_SWORD_RESOURCES_H',
+             f'static const DeceptusU8 {prefix}_sword_clips[][4] = {{']
     lines.extend('    {' + ', '.join(map(str, clip)) + '},' for clip in clips)
-    lines.extend(['};', 'static const DeceptusU8 gba_sword_durations[] = {',
+    lines.extend(['};', f'static const DeceptusU8 {prefix}_sword_durations[] = {{',
                   '    ' + ', '.join(str(frame['duration']) for frame in frames), '};', '#endif'])
-    (output / 'gba_sword_resources.h').write_text('\n'.join(lines) + '\n')
+    (output / f'{prefix}_sword_resources.h').write_text('\n'.join(lines) + '\n')
     return frames
 
 

@@ -4,7 +4,7 @@ void deceptusPacingInit(DeceptusPacing* pacing, DeceptusU8 display_hz, DeceptusU
 {
    pacing->phase = 0;
    pacing->dropped_ticks = 0;
-   pacing->display_hz = display_hz ? display_hz : DECEPTUS_TICKS_PER_SECOND;
+   pacing->display_hz = display_hz ? display_hz : DECEPTUS_TICK_HZ;
    pacing->max_ticks = max_ticks ? max_ticks : 1;
 }
 
@@ -27,7 +27,7 @@ DeceptusU8 deceptusPacingTicks(DeceptusPacing* pacing, DeceptusU16 elapsed_frame
       elapsed_frames = 255;
    }
    /* repeated subtraction: no divide on the 65816, and a 68000 divu costs more for these counts. */
-   pacing->phase += elapsed_frames * DECEPTUS_TICKS_PER_SECOND;
+   pacing->phase += elapsed_frames * DECEPTUS_TICK_HZ;
    ticks = 0;
    while (pacing->phase >= pacing->display_hz)
    {

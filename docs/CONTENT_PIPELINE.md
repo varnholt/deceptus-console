@@ -63,6 +63,15 @@ stays uncommitted for review; the command fails when any check fails.
 3. `world_export.py`, `enemies.py` and mechanism/logic importers emit compact C
    definitions for supported behaviors. Unsupported content remains in reports
    or causes explicit export failures where required.
+   The imports keep every rate in real time: durations in seconds or
+   milliseconds, speeds per second, accelerations per second squared. The
+   exporters turn them into per-tick values for the platform's tick rate, which
+   a platform's recipes carry as `tick_hz` (60 unless set; the Amiga's is 50,
+   `AMIGA_TICK_HZ` in `amiga_opening_assets.py`). `tools/tick_rate.py` does the
+   conversion and every import is checked at each rate in `SUPPORTED_TICK_RATES`.
+   Background clip timing is stated in 1/60 s, the source's frame clock, and
+   converted when a platform's archive is written. At 60 Hz every converted value
+   is the one the port was tuned with.
 4. `gba_assets.py` fits target palette banks and packs tiles/objects. The SNES
    converter reads its own lossless import. No reduced SNES image feeds the GBA.
 5. `campaign_assets.py` assembles room tables; `tutorial_assets.py` selects the
@@ -171,7 +180,7 @@ work.
 The graveyard thunderstorm starts once the owl's eyes are taken, in the rooms the
 source weather object `thunderstorm` covers. Its flash follows
 `thunderstormoverlay.cpp` cycle for cycle (`tools/thunderstorm_curve.py` writes
-the 60 Hz levels to `src/game/thunderstormcurve.h`). The original draws the flash
+the levels for each supported tick rate to `src/game/thunderstormcurve.h`). The original draws the flash
 over the sky and far forest only, so the import keeps a mask of the pixels where
 those two layers still show (`storm-sky.png`), and each converter lists the
 palette entries used at least 90% by them (`tools/storm_sky.py`). At run time the

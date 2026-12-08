@@ -11,6 +11,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from content_error import ContentError
+from tick_rate import SUPPORTED_TICK_RATES
 from lua_source import analyse, BooleanCompiler, CompileError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -346,25 +347,24 @@ def crop_mechanisms(data, recipe):
         if interval and obj['group'] not in ('on_off_blocks', 'spike_blocks'):
             raise ContentError.at('interval mode is valid only for on_off_blocks and spike_blocks', recipe, obj,
                                   fix='set mode to lever or remove the mode property')
-        def ticks(value, scale=1):
-            result = round(float(value) * scale * 60)
-            if not 0 <= result <= 65534:
-                raise ContentError.at(f'timer exceeds the 16-bit tick budget of about 18 minutes (value {value})', recipe, obj,
-                                      fix='shorten the time_* or fade_in_duration_s property')
-            return result
-        timing = [max(1, ticks(props.get('time_on_ms', 4000), .001)),
-                  max(1, ticks(props.get('time_off_ms', 3000), .001)),
-                  ticks(props.get('time_to_collapse_s', 1)), ticks(props.get('time_to_respawn_s', 4)),
-                  ticks(props.get('fade_in_duration_s', 1)),
-                  int(animated) | (2 if interval else 0) | (4 if boolean(props.get('collapse_once_touched', False)) else 0), 0]
+        # timers as [value, scale to seconds, least ticks]; mechanism_timing turns them into ticks.
+        timers = [[props.get('time_on_ms', 4000), .001, 1], [props.get('time_off_ms', 3000), .001, 1],
+                  [props.get('time_to_collapse_s', 1), 1, 0], [props.get('time_to_respawn_s', 4), 1, 0],
+                  [props.get('fade_in_duration_s', 1), 1, 0], [0, 1, 0]]
+        timing_flags = int(animated) | (2 if interval else 0) | (4 if boolean(props.get('collapse_once_touched', False)) else 0)
         if obj['group'] == 'crushers':
             # crusher.cpp: travel_px, one idle time for both waits, and the time offset its first wait starts at.
             value = round(float(props.get('travel_px', 48)))
-            idle = max(1, ticks(props.get('idle_time_s', 3)))
-            timing = [idle, idle, 0, 0, 0, 0, ticks(props.get('time_offset_s', 0))]
+            idle = [props.get('idle_time_s', 3), 1, 1]
+            timers = [idle, idle, [0, 1, 0], [0, 1, 0], [0, 1, 0], [props.get('time_offset_s', 0), 1, 0]]
+            timing_flags = 0
+        for tick_hz in SUPPORTED_TICK_RATES:
+            if any(not 0 <= round(float(value) * scale * tick_hz) <= 65534 for value, scale, _ in timers):
+                raise ContentError.at('timer exceeds the 16-bit tick budget of about 18 minutes', recipe, obj,
+                                      fix='shorten the time_* or fade_in_duration_s property')
         flags |= depth_flag(props.get('z', DEFAULT_Z.get(obj['group'], PLAYER_Z)))
         definitions.append({"source_id": obj["id"], "name": obj["name"], "kind": supported[obj["group"]],
-                            "bounds": bounds, "timing": timing, "enabled": enabled, "flags": flags,
+                            "bounds": bounds, "timers": timers, "timing_flags": timing_flags, "enabled": enabled, "flags": flags,
                             "value": value, "target_first": first, "target_count": len(targets) - first,
                             "visual_status": "not implemented"})
         if obj['group'] == 'enemies':
@@ -392,6 +392,14 @@ def crop_mechanisms(data, recipe):
         raise ContentError.at(f'crop holds {len(definitions)} mechanisms with its spike tiles; the runtime budget is 32', recipe,
                               fix='remove spike tiles or mechanisms, or split the room')
     return definitions, targets, unsupported
+
+
+def mechanism_timing(definition, tick_hz):
+    """A mechanism's DeceptusMechanismTiming at tick_hz: five timers, the flags, then the time offset."""
+    if 'timers' not in definition:
+        return [0] * 7
+    ticks = [max(least, round(float(value) * scale * tick_hz)) for value, scale, least in definition['timers']]
+    return ticks[:5] + [definition['timing_flags']] + ticks[5:]
 
 
 def _header_define(header, name):
@@ -429,7 +437,7 @@ FLOOR_SPIKE_ROWS = _floor_spikes_define('FLOOR_SPIKES_ROWS')
 # the atlas holds the under-water frames beside the normal ones (FLOOR_SPIKES_ATLAS_COLUMNS).
 FLOOR_SPIKE_ATLAS_COLUMNS = 2 * FLOOR_SPIKE_FRAMES
 # spikes placed as tiles have no properties: spikes.cpp's default up and down times, 2000 ms.
-FLOOR_SPIKE_UP_DOWN_TICKS = 120
+FLOOR_SPIKE_UP_DOWN_S = 2
 
 
 def floor_spike_tiles(data, recipe, root):
@@ -466,7 +474,8 @@ def floor_spike_tiles(data, recipe, root):
                 raise ContentError.at('spike tile ids exceed the 16-bit identity range', recipe, fix='renumber the map objects')
             definitions.append({'source_id': source_id, 'name': f'{layer.get("name")}@{position}', 'kind': 'MECHANISM_FLOOR_SPIKES',
                                 'bounds': [round(x), round(y), tiled.tile_width, tiled.tile_height],
-                                'timing': [FLOOR_SPIKE_UP_DOWN_TICKS, FLOOR_SPIKE_UP_DOWN_TICKS, 0, 0, 0, 0, 0],
+                                'timers': [[FLOOR_SPIKE_UP_DOWN_S, 1, 0], [FLOOR_SPIKE_UP_DOWN_S, 1, 0]] + [[0, 1, 0]] * 4,
+                                'timing_flags': 0,
                                 'enabled': 1, 'flags': flags, 'value': tile, 'target_first': 0, 'target_count': 0,
                                 'visual_status': 'source spikes.png frames of the orientation row of the tile',
                                 'simulation_note': 'spikes.cpp interval, trap and toggled modes with the source defaults'})

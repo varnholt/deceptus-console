@@ -50,6 +50,7 @@ typedef struct DeceptusInteraction
    DeceptusRect bounds;
    const char* const* pages;
    DeceptusU16 required_flags, forbidden_flags, set_flags, mechanism_id;
+   /* automatic: 0 waits for the player, 1 runs on contact, more runs after that many 1/60 s. */
    DeceptusU8 page_count, cost_item, grant_item, effect, automatic;
    /* nonzero: the player's controls stay locked while this automatic action counts down. */
    DeceptusU8 locks_controls;
