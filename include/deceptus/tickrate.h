@@ -1,6 +1,7 @@
 #ifndef DECEPTUS_TICKRATE_H
 #define DECEPTUS_TICKRATE_H
 
+#include "arith.h"
 #include "deceptus/types.h"
 
 /* the simulation states its rates in real time - durations in milliseconds, speeds in sub-pixels
@@ -34,12 +35,12 @@
    (((per_second_squared) * 256L + (long)DECEPTUS_TICK_HZ * DECEPTUS_TICK_HZ / 2L) / ((long)DECEPTUS_TICK_HZ * DECEPTUS_TICK_HZ))
 
 /* the frame an animation of `frames` frames per `seconds` seconds has reached after `ticks` ticks:
- * ticks * frames / (seconds * rate). when a frame lasts a whole number of ticks this is a division by
- * a constant, otherwise a 32-bit one. */
+ * ticks * frames / (seconds * rate), for a 16-bit tick count. when a frame lasts a whole number of
+ * ticks this is a division by a constant, otherwise a 16x16 product divided by a 16-bit value. */
 #define DECEPTUS_CLOCK_FRAME(ticks, frames, seconds) \
    (((seconds) * (long)DECEPTUS_TICK_HZ) % (frames) == 0 \
        ? (DeceptusU16)((ticks) / (DeceptusU16)(((seconds) * (long)DECEPTUS_TICK_HZ) / (frames))) \
-       : (DeceptusU16)(((DeceptusU32)(ticks) * (frames)) / ((seconds) * (DeceptusU32)DECEPTUS_TICK_HZ)))
+       : (DeceptusU16)arithDivU32U16(arithMulU16((ticks), (frames)), (DeceptusU16)((seconds) * DECEPTUS_TICK_HZ)))
 
 /* whole sub-pixels a per-tick rate in 1/256 sub-pixel adds this tick; the fraction carries to the
  * next tick in *fraction. */

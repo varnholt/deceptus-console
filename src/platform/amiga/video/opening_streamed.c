@@ -8,6 +8,7 @@
 #include "../system/lz4.h"
 #include "../system/perfcount.h"
 #include "../system/system.h"
+#include "arith.h"
 #include "amiga_message_box.h"
 #include "amiga_native_assets.h"
 #include "amiga_opening_assets.h"
@@ -1710,8 +1711,8 @@ static void drawBob(const AmigaNativeBob* bob)
    else
    {
       /* vertical clips skip whole interleaved lines of pixels and mask: still one blit. */
-      plane_words = (DeceptusU32)bob->graphic.row_bytes * bob->graphic.height * PLANES / 2;
-      skip = (DeceptusU32)(bounds.y - bob->y) * PLANES * (bob->graphic.row_bytes / 2);
+      plane_words = arithMulU16(bob->graphic.row_bytes, (DeceptusU16)(bob->graphic.height * PLANES)) / 2;
+      skip = arithMulU16((DeceptusU16)((bounds.y - bob->y) * PLANES), (DeceptusU16)(bob->graphic.row_bytes / 2));
       blitPixels(
          amigaScrollSurfaceOffset(&surface, tileFloor(bob->x), bounds.y, 0),
          sprite + skip,
@@ -2234,11 +2235,11 @@ static void hideSpriteBehindBobs(DeceptusI16 x, DeceptusI16 y, DeceptusU16 lines
       /* bobPixels may wait for the blitter, but the sprite lines need it finished in any case. */
       waitBlitter();
       words = (DeceptusI16)(bob->graphic.row_bytes / 2);
-      plane_words = (DeceptusU32)words * bob->graphic.height * PLANES;
+      plane_words = arithMulU16((DeceptusU16)words, (DeceptusU16)(bob->graphic.height * PLANES));
       for (line = first; line < last; ++line)
       {
          /* the mask follows the colour planes, one row per plane: its first plane row serves. */
-         row = pixels + plane_words + (DeceptusU32)(world_y + line - bob->y) * PLANES * words;
+         row = pixels + plane_words + arithMulU16((DeceptusU16)((world_y + line - bob->y) * PLANES), (DeceptusU16)words);
          for (pair = 0; pair < pairs; ++pair)
          {
             mask = bobMaskBits(row, words, (DeceptusI16)(world_x + pair * 16 - bob->x));
@@ -2363,7 +2364,7 @@ static void blitPlayerLines(const AmigaNativeBob* bob, const DeceptusU16* frame,
       if (count)
       {
          spriteBlit(
-            frame + (DeceptusU32)(channel - layout->lead * 2) * 2 * bob->graphic.height +
+            frame + arithMulU16((DeceptusU16)((channel - layout->lead * 2) * 2), bob->graphic.height) +
                (layout->first > offset ? layout->first - offset : 0) * 2,
             data + (offset > layout->first ? offset - layout->first : 0) * 2,
             count

@@ -3,6 +3,7 @@
 #include "amiga_opening_assets.h"
 
 #include "../system/perfcount.h"
+#include "arith.h"
 
 typedef struct AmigaUiCanvas
 {
@@ -29,11 +30,18 @@ void amigaOpeningUiSetDialogueOverlay(DeceptusU8 enabled)
 
 static DeceptusU8* canvasAddress(const AmigaUiCanvas* canvas, DeceptusI16 column, DeceptusI16 y, DeceptusU8 plane)
 {
+   DeceptusU8* address;
    if (canvas->surface)
    {
       return canvas->pixels + amigaScrollSurfaceOffset(canvas->surface, column / 2, y, plane) * 2 + (column & 1);
    }
-   return canvas->pixels + (DeceptusU32)plane * canvas->plane_stride + (DeceptusI32)(y - canvas->top) * canvas->stride + column;
+   /* a plane is one of five: adding its stride is cheaper than the 32-bit library multiply. */
+   address = canvas->pixels + arithMulS16((DeceptusI16)(y - canvas->top), (DeceptusI16)canvas->stride) + column;
+   for (; plane; --plane)
+   {
+      address += canvas->plane_stride;
+   }
+   return address;
 }
 
 /* whether three bytes in each plane row from here stay clear of the ring end. */
