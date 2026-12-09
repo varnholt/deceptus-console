@@ -217,28 +217,30 @@ so exposed-strip streaming remains the next runtime step.
 
 ### Full-opening native tile assets
 
-Every room/body variant now additionally exports an `AT02` `.atg` archive through
+Every room/body variant exports an `AT05` `.atg` archive through
 `tools/amiga_room_tiles.py`. Static background and foreground are flattened
 offline; foreground coverage remains in a separate deduplicated mask dictionary.
 The unchanged animation archives stay separate.
 
-The 32-byte big-endian header is `4s6H4I`: magic, original pixel width/height,
-map columns/rows, color/mask tile counts, then byte offsets of the color map,
-mask map, color-bank offset table and mask-bank offset table. Both maps use
-16-bit ids. Each dictionary is partitioned into independent LZ4 banks of up to
-16 tiles; each offset table contains bank-count + 1 big-endian 32-bit offsets.
-Offsets in both tables are relative to the shared compressed payload immediately
-after the mask table. The color stream starts at zero; the mask stream starts
-at the end of the color stream. A partial final bank contains only its remaining
-tiles, without padding.
+The 44-byte big-endian header is `4s8H6I`: magic, original pixel width/height,
+map columns/rows, colour/mask tile counts, colour/mask quad counts, then byte
+offsets of the colour map, mask map, colour quad table, mask quad table,
+colour-bank offset table and mask-bank offset table. Each map holds one 16-bit
+quad id per 16x16 cell; a quad table entry lists the four 8x8 tile ids of a
+cell, top-left first. Mask quad 0 is the empty quad. The colour quad ids number
+the room's distinct background cells, so the renderer caches composed cells by
+that id with two table reads and no hashing.
 
-Decoded color tiles contain 16 interleaved five-plane scanlines (160 bytes);
-mask tiles contain 16 one-plane scanlines (32 bytes). Bottom/right image padding
-is transparent. `src/platform/amiga/video/tilearchive.c` validates dimensions, layout,
-map ids and every compressed-bank boundary before exposing the archive. Its
-caller-owned staging requirement is bounded at 2,560 bytes for color banks and
-512 bytes for mask banks. The decoded bytes are ready for a 68000 blitter source;
-there is no layer composition or pixel conversion in the decoder.
+Each dictionary is partitioned into independent banks of up to 32 tiles,
+stored as LZ4 or raw; each offset table contains bank-count + 1 big-endian
+32-bit offsets, relative to the shared payload after the mask table. The
+colour stream starts at zero; the mask stream starts at the end of the colour
+stream. A partial final bank contains only its remaining tiles.
+
+Colour tiles hold 8 scanlines with one byte per plane (four planes); mask tiles
+hold 8 one-plane scanlines. `src/platform/amiga/video/tilearchive.c` validates
+dimensions, layout, every map and quad id and every bank boundary before
+exposing the archive.
 
 A local host check ran the actual C decoder over all 4,533 banks in all 52
 variants, reconstructed every static pixel and mask bit, checked output guards

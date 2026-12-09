@@ -20,7 +20,7 @@ PLANES = 4
 COLOR_TILE_BYTES = 8 * PLANES
 MASK_TILE_BYTES = 8
 BLOCK_CELLS = 4
-HEADER = '>4s6H4I'
+HEADER = '>4s8H6I'
 
 
 # banks stored raw are read in place: no decode time and no cache memory at runtime. the banks LZ4
@@ -116,23 +116,27 @@ def _room_tiles(base, width, height, world=None, overlays=None, raw_growth=RAW_G
     if world is not None:
         bits = np.unpackbits(planes[5], axis=1)
         catalogue = animation_tiles(world, overlays, bits, colors, masks)
-    # most cells have no foreground and the rest repeat few mask quads: cells index an interned
-    # quad table whose entry 0 is the empty quad.
+    # each cell names one interned quad per layer: the renderer caches composed cells by quad id,
+    # with no hashing or key compares. mask quad 0 is the empty quad.
+    cell_quads = Dictionary()
+    cells = [cell_quads.intern(tuple(cell)) for cell in color_cells]
     quads = Dictionary((0, 0, 0, 0))
     quad_cells = [quads.intern(tuple(cell)) for cell in mask_cells]
     header_size = struct.calcsize(HEADER)
     color_map = header_size
-    mask_map = color_map + len(color_cells) * 8
-    quad_table = mask_map + len(quad_cells) * 2
+    mask_map = color_map + len(cells) * 2
+    cell_table = mask_map + len(quad_cells) * 2
+    quad_table = cell_table + len(cell_quads.tiles) * 8
     color_data, color_offsets = tile_banks(colors.tiles, raw_growth)
     mask_data, mask_offsets = tile_banks(masks.tiles)
     color_table = quad_table + len(quads.tiles) * 8
     mask_table = color_table + len(color_offsets) * 4
-    header = struct.pack(HEADER, b'AT04', width, height, columns, rows,
-                         len(colors.tiles), len(masks.tiles), color_map, mask_map,
-                         color_table, mask_table)
-    maps = (b''.join(struct.pack('>4H', *cell) for cell in color_cells)
+    header = struct.pack(HEADER, b'AT05', width, height, columns, rows,
+                         len(colors.tiles), len(masks.tiles), len(cell_quads.tiles), len(quads.tiles),
+                         color_map, mask_map, cell_table, quad_table, color_table, mask_table)
+    maps = (struct.pack(f'>{len(cells)}H', *cells)
             + struct.pack(f'>{len(quad_cells)}H', *quad_cells)
+            + b''.join(struct.pack('>4H', *quad) for quad in cell_quads.tiles)
             + b''.join(struct.pack('>4H', *quad) for quad in quads.tiles))
     offsets = color_offsets + [offset + len(color_data) for offset in mask_offsets]
     tables = struct.pack(f'>{len(offsets)}I', *offsets)
