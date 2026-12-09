@@ -1442,8 +1442,10 @@ static DeceptusU8 requestBob(void* context, const DeceptusSpriteAppearance* appe
             hardware_used = 1;
             front_bob_count = bob_count;
          }
-         return 1;
       }
+      /* hardware frames are stored in sprite channel order, which the blitter cannot draw as a bob:
+         a second object of these families stays hidden. */
+      return 1;
    }
    bob->x = appearance->x + (appearance->flip_x ? bob->graphic.flip_trim_x : bob->graphic.trim_x);
    bob->y = appearance->y + bob->graphic.trim_y;
@@ -1726,12 +1728,14 @@ static void drawBob(const AmigaNativeBob* bob)
    markRectangle(&bounds, 1, 2);
 }
 
-/* hardware sprite frames are decoded once into channel words (per channel: two words per line) in a
-   small ring cache; showing a cached frame is a copy of its visible lines plus position words. the
-   player composed with a worn item is cached the same way, so the item is drawn into his lines only
-   when that pair of frames first appears at that distance. */
-#define SPRITE_COMPACT_BYTES ((SPRITE_PAIRS * 2) * SPRITE_LINES * (PLANES + 1))
-#define SPRITE_CACHE_WORDS (16UL * 1024)
+/* hardware sprite frames arrive in channel words (per channel: two words per line) in Chip RAM, so a
+   right-facing frame is shown from there; a left-facing one is mirrored once into a small ring
+   cache. showing a frame is a copy of its visible lines plus position words. the player composed
+   with a worn item is cached the same way, so the item is drawn into his lines only when that pair
+   of frames first appears at that distance. the room's frames and the cache share SPRITE_FRAME_WORDS
+   (tools/build_amiga_opening.py budgets the same). */
+#define SPRITE_FRAME_WORDS (16UL * 1024)
+#define MIN_SPRITE_CACHE_WORDS (4UL * 1024)
 #define SPRITE_CACHE_ENTRIES 64
 #define NO_OVERLAY 0xffffffffUL
 typedef struct AmigaSpriteFrame
@@ -1744,9 +1748,7 @@ typedef struct AmigaSpriteFrame
 } AmigaSpriteFrame;
 static DeceptusU16* sprite_cache;
 static AmigaSpriteFrame sprite_frames[SPRITE_CACHE_ENTRIES];
-static DeceptusU16 sprite_frame_count, sprite_cache_used;
-/* words: the channel copies read its rows a word at a time. */
-static DeceptusU16 sprite_compact[SPRITE_COMPACT_BYTES / 2];
+static DeceptusU16 sprite_frame_count, sprite_cache_used, sprite_cache_words;
 /* the two entries found last, newest first (see spriteFrame). */
 static DeceptusU16 recent_frames[2];
 
@@ -1784,28 +1786,20 @@ static DeceptusI16 mirrorPadding(const AmigaGraphicsSprite* graphic)
    return graphic->flip ? (DeceptusI16)((graphic->row_bytes - 2) * 8 - graphic->width) : 0;
 }
 
-/* a left-facing frame's channel words, height lines each, channels one after another: each word is
-   two mirrored bytes counted back from its plane row's end (see mirrorPadding). */
-static void mirrorSpriteChannels(const DeceptusU8* rows, DeceptusU16* output, DeceptusU16 height, DeceptusU16 pairs)
+/* a left-facing frame's channel words from the right-facing ones: columns in reverse order, each
+   word's 16 pixels reversed (the padding then lies at the left, see mirrorPadding). */
+static void mirrorSpriteChannels(const DeceptusU16* frame, DeceptusU16* output, DeceptusU16 height, DeceptusU16 pairs)
 {
-   const DeceptusU8* end;
-   DeceptusU16* word;
-   DeceptusU16 channel, line, row_step;
-   DeceptusU8 stored, plane, index;
-   stored = (DeceptusU8)(pairs * 2);
-   row_step = (DeceptusU16)(stored * PLANES);
+   const DeceptusU16* source;
+   DeceptusU16 channel, count, word;
    for (channel = 0; channel < pairs * 2; ++channel)
    {
-      for (index = 0; index < 2; ++index)
+      /* attached pairs keep their order: the even channel shows planes 0-1, the odd one planes 2-3. */
+      source = frame + (DeceptusU32)((pairs - 1 - (channel >> 1)) * 2 + (channel & 1)) * height * 2;
+      for (count = (DeceptusU16)(height * 2); count; --count)
       {
-         /* attached pairs: the even channel shows planes 0-1, the odd one planes 2-3. */
-         plane = (DeceptusU8)((channel & 1) * 2 + index);
-         end = rows + (plane + 1) * stored - (channel >> 1) * 2;
-         word = output + (DeceptusU32)channel * height * 2 + index;
-         for (line = 0; line < height; ++line, end += row_step, word += 2)
-         {
-            *word = (DeceptusU16)(((DeceptusU16)sprite_mirror[end[-1]] << 8) | sprite_mirror[end[-2]]);
-         }
+         word = *source++;
+         *output++ = (DeceptusU16)(((DeceptusU16)sprite_mirror[word & 255] << 8) | sprite_mirror[word >> 8]);
       }
    }
 }
@@ -1846,7 +1840,7 @@ static DeceptusU16* findCachedSprite(const AmigaSpriteFrame* key)
 __attribute__((optimize("Os"))) static DeceptusU16 reserveCachedSprite(DeceptusU16 words)
 {
    DeceptusU16 index, start;
-   start = sprite_cache_used + words > SPRITE_CACHE_WORDS ? 0 : sprite_cache_used;
+   start = sprite_cache_used + words > sprite_cache_words ? 0 : sprite_cache_used;
    for (index = 0; index < sprite_frame_count;)
    {
       if ((sprite_frames[index].start < start + words) && (start < sprite_frames[index].start + sprite_frames[index].words))
@@ -1886,15 +1880,18 @@ static void playerSpriteKey(AmigaSpriteFrame* key, const AmigaGraphicsSprite* gr
    key->overlay_x = key->overlay_y = 0;
 }
 
-/* the cached channel words of a frame whose rows are exactly pairs words wide, decoding it into the
-   ring on a miss. built with -O2: -O3 unrolled it to 5 KB, and every byte of code comes out of the
-   memory the room data needs. */
-__attribute__((optimize("O2"))) static const DeceptusU16* spriteFrame(const AmigaGraphicsSprite* graphic, DeceptusU16 pairs)
+/* the channel words of a frame whose rows are exactly pairs words wide: in place when it faces
+   right, else mirrored into the ring on a miss. */
+static const DeceptusU16* spriteFrame(const AmigaGraphicsSprite* graphic, DeceptusU16 pairs)
 {
    AmigaSpriteFrame key;
-   const DeceptusU8* line_bytes;
-   DeceptusU16 *cached, *output;
-   DeceptusU16 words, line, channel, start;
+   const DeceptusU16* frame;
+   DeceptusU16 *cached, words, start;
+   frame = graphic->row_bytes - 2 == pairs * 2 ? amigaGraphicsHardwareFrame(graphics, graphic) : 0;
+   if (!frame || !graphic->flip)
+   {
+      return frame;
+   }
    playerSpriteKey(&key, graphic);
    cached = findCachedSprite(&key);
    if (cached)
@@ -1902,42 +1899,13 @@ __attribute__((optimize("O2"))) static const DeceptusU16* spriteFrame(const Amig
       return cached;
    }
    words = (DeceptusU16)(pairs * 4 * graphic->height);
-   if (words > SPRITE_CACHE_WORDS)
+   if (words > sprite_cache_words)
    {
       return 0;
    }
    start = reserveCachedSprite(words);
-   AMIGA_PERF(++amiga_debug[27];) /* hardware frame decodes share the bob decode counter */
-   if ((graphic->row_bytes - 2 != pairs * 2) ||
-       !amigaGraphicsSpriteCompact(graphics, graphic, (DeceptusU8*)sprite_compact, sizeof(sprite_compact)))
-   {
-      return 0;
-   }
-   /* attached pairs: the even channel shows planes 0-1, the odd one planes 2-3 of each 16 pixels. */
-   if (graphic->flip)
-   {
-      mirrorSpriteChannels((const DeceptusU8*)sprite_compact, sprite_cache + start, graphic->height, pairs);
-   }
-   else
-   {
-      /* each channel word is the plane row's word as stored. */
-      DeceptusU16 stride, *channel_output;
-      stride = (DeceptusU16)(graphic->height * 2);
-      line_bytes = (const DeceptusU8*)sprite_compact;
-      for (line = 0; line < graphic->height; ++line, line_bytes += pairs * 2 * PLANES)
-      {
-         const DeceptusU16* words = (const DeceptusU16*)line_bytes;
-         output = sprite_cache + start + line * 2;
-         for (channel = 0; channel < pairs; ++channel, ++words)
-         {
-            channel_output = output + (DeceptusU32)channel * 2 * stride;
-            channel_output[0] = words[0];
-            channel_output[1] = words[pairs];
-            channel_output[stride] = words[pairs * 2];
-            channel_output[stride + 1] = words[pairs * 3];
-         }
-      }
-   }
+   AMIGA_PERF(++amiga_debug[27];) /* hardware frame mirrors share the bob decode counter */
+   mirrorSpriteChannels(frame, sprite_cache + start, graphic->height, pairs);
    return recordCachedSprite(&key, start, words);
 }
 
@@ -2776,7 +2744,7 @@ ROOM_CODE void amigaOpeningVideoReset(void)
 {
    DeceptusU8* memory;
    const DeceptusU8 *data, *record;
-   DeceptusU32 size, start, end, index, cells, fixed, saved, mask_bytes, spare, extra, cache_size, minimum;
+   DeceptusU32 size, start, end, index, cells, fixed, saved, mask_bytes, spare, extra, cache_size, minimum, resident_words;
    DeceptusU8* cache_memory;
    DeceptusU16 clip;
    amigaOpeningVideoSuspend();
@@ -2798,7 +2766,11 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    mask_bytes = AMIGA_NATIVE_TILES_PER_BANK * AMIGA_NATIVE_MASK_BYTES;
    /* dictionary banks are cpu-read and prefer non-chip scratch; one cell can name four banks of each. */
    minimum = 4 * (AMIGA_NATIVE_BANK_BYTES + mask_bytes);
-   fixed = NATIVE_SPRITE_BYTES + UI_MASK_BYTES + SPRITE_CACHE_WORDS * 2 + CELL_SETS_MIN * (PLAIN_SET_BYTES + MASKED_SET_BYTES) +
+   /* the room's hardware frames already hold part of the sprite frame memory. */
+   resident_words = ((graphics->hardware_size + 3) & ~3UL) / 2;
+   sprite_cache_words =
+      (DeceptusU16)(resident_words + MIN_SPRITE_CACHE_WORDS < SPRITE_FRAME_WORDS ? SPRITE_FRAME_WORDS - resident_words : MIN_SPRITE_CACHE_WORDS);
+   fixed = NATIVE_SPRITE_BYTES + UI_MASK_BYTES + (DeceptusU32)sprite_cache_words * 2 + CELL_SETS_MIN * (PLAIN_SET_BYTES + MASKED_SET_BYTES) +
            (cache_size < minimum ? minimum : 0);
    if (size < fixed + 8192)
    {
@@ -2832,9 +2804,9 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    /* blitter sources: ui text mask, decoded sprite frames and saved backgrounds stay in Chip RAM. */
    ui_mask = (DeceptusU16*)memory;
    memory += UI_MASK_BYTES;
-   /* decoded hardware sprite frames: cpu-read, but slow RAM is already the room data's. */
+   /* mirrored and composed hardware sprite frames: blitter sources. */
    sprite_cache = (DeceptusU16*)memory;
-   memory += SPRITE_CACHE_WORDS * 2;
+   memory += (DeceptusU32)sprite_cache_words * 2;
    ui_mask_valid = 0;
    sprite_pixels = (DeceptusU16*)memory;
    memory += sprite_arena_bytes;

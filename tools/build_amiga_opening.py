@@ -77,11 +77,18 @@ def validate_assets(data, generated):
 MIN_SAVED_BYTES = 8 * 1024
 # two cached gameplay ui text bands of 24 rows x 20 words (UI_MASK_BYTES in opening_streamed.c).
 UI_MASK_BYTES = 2 * 24 * 20 * 2
-# hardware sprite frame cache (SPRITE_CACHE_WORDS) and the minimum composed-cell sets.
-SPRITE_CACHE_BYTES = 32 * 1024
+# Chip RAM for hardware sprite frames: the room's resident frames plus the cache of mirrored and
+# composed frames, which keeps at least its minimum (SPRITE_FRAME_BYTES, MIN_SPRITE_CACHE_WORDS).
+SPRITE_FRAME_BYTES = 32 * 1024
+MIN_SPRITE_CACHE_BYTES = 8 * 1024
 # 16 sets each of plain and masked cells: pixels, keys and recent bytes (PLAIN/MASKED_SET_BYTES).
 CELL_MINIMUM_BYTES = 16 * ((64 * 4 + 16 + 2 + 4) + (64 * 8 + 32 + 2))
-FIXED_CHIP_BYTES = UI_MASK_BYTES + SPRITE_CACHE_BYTES + CELL_MINIMUM_BYTES
+FIXED_CHIP_BYTES = UI_MASK_BYTES + CELL_MINIMUM_BYTES
+
+
+def sprite_cache_bytes(hardware_bytes):
+    """The mirrored and composed frame cache beside the room's resident hardware frames."""
+    return max(SPRITE_FRAME_BYTES - _align(hardware_bytes), MIN_SPRITE_CACHE_BYTES)
 
 
 def _align(value):
@@ -89,11 +96,13 @@ def _align(value):
 
 
 def native_chip_scratch(folder, basename):
-    """Chip and non-chip scratch left after loadTileGraphics places this room variant."""
+    """Chip and non-chip scratch left after loadTileGraphics places this room variant and the
+    renderer takes its sprite frame cache."""
     atlas = (folder / (basename + '.atg')).stat().st_size
     metadata = (folder / (basename + '.ans')).read_bytes()
     sprites = (folder / (basename + '.asb')).stat().st_size
     animations = (folder / (basename + '.ant')).stat().st_size
+    hardware = (folder / (basename + '.ahs')).stat().st_size
     sprites_at = _align(_align(_align(len(metadata)) + atlas) + animations)
     if sprites_at > RESOURCE_NORMAL_BYTES:
         return None, None
@@ -106,7 +115,9 @@ def native_chip_scratch(folder, basename):
             offset, size = struct.unpack_from('>2I', metadata, table + index * 28 + 12)
             if split < offset + size <= available:
                 split = offset + size
-    return RESOURCE_CHIP_BYTES - _align(sprites - split), RESOURCE_NORMAL_BYTES - _align(sprites_at + split)
+    # the hardware frames lie first in Chip RAM, the spilled sprite tail after them.
+    chip_scratch = RESOURCE_CHIP_BYTES - _align(hardware) - _align(sprites - split) - sprite_cache_bytes(hardware)
+    return chip_scratch, RESOURCE_NORMAL_BYTES - _align(sprites_at + split)
 
 
 def check_native_budget(generated, report, box_bytes=None):

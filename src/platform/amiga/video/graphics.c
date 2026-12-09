@@ -32,31 +32,25 @@ static DeceptusU8 worldRange(const AmigaGraphics* graphics, DeceptusU32 offset, 
    return offset <= graphics->world_size && size <= graphics->world_size - offset;
 }
 
-DeceptusU8 amigaGraphicsInit(
-   AmigaGraphics* graphics,
-   const DeceptusU8* world,
-   DeceptusU32 world_size,
-   const DeceptusU8* sprites,
-   DeceptusU32 sprite_size,
-   DeceptusU32 first_size,
-   const DeceptusU8* tail
-)
+DeceptusU8 amigaGraphicsInit(AmigaGraphics* graphics, const DeceptusU8* world, DeceptusU32 world_size, const AmigaGraphicsFrames* frames)
 {
    DeceptusU16 index, resource;
    AmigaGraphicsSprite sprite;
    memset(graphics, 0, sizeof(*graphics));
-   if (!world || !sprites || (world_size < 48) || (world[0] != 'A') || (world[1] != 'N') || (world[2] != '0') ||
-       (world[3] != '3') || (first_size > sprite_size) || ((first_size < sprite_size) && !tail) ||
-       (readLong(world + 44) != sprite_size))
+   if (!world || !frames->sprites || (world_size < 48) || (world[0] != 'A') || (world[1] != 'N') || (world[2] != '0') ||
+       (world[3] != '3') || (frames->first_size > frames->sprite_size) || ((frames->first_size < frames->sprite_size) && !frames->tail) ||
+       (frames->hardware_size && !frames->hardware) || (readLong(world + 44) != frames->sprite_size))
    {
       return 0;
    }
    graphics->world = world;
-   graphics->sprites = sprites;
+   graphics->sprites = frames->sprites;
    graphics->world_size = world_size;
-   graphics->sprite_size = sprite_size;
-   graphics->sprite_first_size = first_size;
-   graphics->sprite_tail = tail;
+   graphics->sprite_size = frames->sprite_size;
+   graphics->sprite_first_size = frames->first_size;
+   graphics->sprite_tail = frames->tail;
+   graphics->hardware_frames = frames->hardware;
+   graphics->hardware_size = frames->hardware_size;
    graphics->sprite_count = readWord(world + 10);
    graphics->clip_count = readWord(world + 12);
    graphics->palette = readLong(world + 16);
@@ -150,6 +144,7 @@ static void decodeSpriteRecord(const DeceptusU16* record, DeceptusU8 flip, Amiga
 DeceptusU8 amigaGraphicsSpriteInfo(const AmigaGraphics* graphics, DeceptusU16 resource, DeceptusU8 flip, AmigaGraphicsSprite* sprite)
 {
    const DeceptusU16* record;
+   DeceptusU32 size;
    DeceptusU16 index;
    if (resource >= AMIGA_GRAPHICS_RESOURCES)
    {
@@ -169,8 +164,10 @@ DeceptusU8 amigaGraphicsSpriteInfo(const AmigaGraphics* graphics, DeceptusU16 re
       return 0;
    }
    decodeSpriteRecord(record, flip, sprite);
-   return sprite->bytes && sprite->width && sprite->height && sprite->width <= 256 && sprite->height <= 256 &&
-          sprite->offset <= graphics->sprite_size && sprite->bytes <= graphics->sprite_size - sprite->offset;
+   /* hardware frames lie in their own payload. */
+   size = sprite->hardware ? graphics->hardware_size : graphics->sprite_size;
+   return sprite->bytes && sprite->width && sprite->height && (sprite->width <= 256) && (sprite->height <= 256) &&
+          (sprite->offset <= size) && (sprite->bytes <= size - sprite->offset);
 }
 
 /* a frame record amigaGraphicsInit accepted, without repeating its checks: the per-picture path. */
@@ -198,6 +195,19 @@ static const DeceptusU8* spriteSource(const AmigaGraphics* graphics, const Amiga
       return sprite->bytes <= graphics->sprite_first_size - sprite->offset ? graphics->sprites + sprite->offset : 0;
    }
    return graphics->sprite_tail ? graphics->sprite_tail + (sprite->offset - graphics->sprite_first_size) : 0;
+}
+
+const DeceptusU16* amigaGraphicsHardwareFrame(const AmigaGraphics* graphics, const AmigaGraphicsSprite* sprite)
+{
+   DeceptusU32 bytes;
+   /* two words per line in each of two channels per 16-pixel column. */
+   bytes = (DeceptusU32)(sprite->row_bytes - 2) * 4 * sprite->height;
+   if (!sprite->hardware || (sprite->bytes != bytes) || (sprite->offset & 1) || (sprite->offset > graphics->hardware_size) ||
+       (bytes > graphics->hardware_size - sprite->offset))
+   {
+      return 0;
+   }
+   return graphics->hardware_frames + sprite->offset / 2;
 }
 
 DeceptusU8 amigaGraphicsSpriteDecode(

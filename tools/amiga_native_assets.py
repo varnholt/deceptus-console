@@ -328,8 +328,25 @@ def colour_statistics(base, height, metadata, sprites, select=None):
     return weights, edges
 
 
+def hardware_channels(pixels):
+    """A hardware sprite frame as sprite DMA shows it: per 16-pixel column an attached pair of
+    channels (planes 0-1, then planes 2-3), each `height` lines of two words, one channel after
+    another. The renderer copies these words without converting them."""
+    columns = (pixels.shape[2] - 2) // 2
+    channels = bytearray()
+    for column in range(columns):
+        for first_plane in (0, 2):
+            for line in range(pixels.shape[1]):
+                for plane in (first_plane, first_plane + 1):
+                    channels.extend(pixels[plane, line, column * 2:column * 2 + 2].tobytes())
+    return bytes(channels)
+
+
 def native_sprites(metadata, sprites, mapping=None, sprite_mapping=None, hardware=frozenset(), dithered=frozenset()):
-    """Emit interleaved pixels and one mask plane without the blitter's zero shift word.
+    """Emit blitter frames as interleaved pixels and one mask plane without the blitter's zero shift
+    word, lz4-compressed, and hardware sprite frames apart, uncompressed in channel order
+    (hardware_channels): lz4 gains nothing on them, and the renderer shows them from Chip RAM as
+    they are. Returns the metadata, the blitter payload and the hardware payload.
 
     The renderer restores the shift word and repeats the mask per plane when it caches a frame.
     """
@@ -339,6 +356,8 @@ def native_sprites(metadata, sprites, mapping=None, sprite_mapping=None, hardwar
              for index in range(count)]
     native = bytearray()
     native_spans = []
+    channels = bytearray()
+    channel_spans = []
     flags = []
     encoded = {}
     for index, (offset, size) in enumerate(spans):
@@ -358,22 +377,30 @@ def native_sprites(metadata, sprites, mapping=None, sprite_mapping=None, hardwar
                 # sprite colour 0 is the hardware's transparency: clear everything outside the mask.
                 pixels = np.array(pixels)
                 pixels[:5] &= pixels[5]
-            colors = pixels[:PLANES, :, :-2].transpose(1, 0, 2).tobytes()
-            masks = pixels[5, :, :-2].tobytes()
-            encoded[key] = encode_block(colors + masks)
+                encoded[key] = hardware_channels(pixels)
+            else:
+                colors = pixels[:PLANES, :, :-2].transpose(1, 0, 2).tobytes()
+                masks = pixels[5, :, :-2].tobytes()
+                encoded[key] = encode_block(colors + masks)
         block = encoded[key]
-        native_spans.append((len(native), len(block)))
-        native.extend(block)
+        if sprite:
+            channel_spans.append((len(channels), len(block)))
+            channels.extend(block)
+        else:
+            native_spans.append((len(native), len(block)))
+            native.extend(block)
         flags.append(HARDWARE_SPRITE_FLAG if sprite else 0)
-    payload, relocated = pack_resources(native, native_spans)
+    payload, relocated = pack_resources(native, native_spans) if native_spans else (b'', [])
+    hardware_payload, hardware_relocated = pack_resources(channels, channel_spans) if channel_spans else (b'', [])
     result = bytearray(metadata)
     result[:4] = b'AN03'
-    for index, (offset, size) in enumerate(relocated):
-        # the third word marks frames drawn by sprite DMA, in sprite colours.
-        struct.pack_into('>4I', result, table + index * 28 + 12,
-                         offset, size, flags[index], 0)
+    relocated, hardware_relocated = iter(relocated), iter(hardware_relocated)
+    for index, flag in enumerate(flags):
+        # the third word marks frames drawn by sprite DMA; their offset is into the hardware payload.
+        offset, size = next(hardware_relocated if flag else relocated)
+        struct.pack_into('>4I', result, table + index * 28 + 12, offset, size, flag, 0)
     struct.pack_into('>I', result, 44, len(payload))
-    return bytes(result), payload
+    return bytes(result), payload, hardware_payload
 
 
 def _aligned(value):
@@ -402,7 +429,7 @@ def prepare_native_assets(generated, report):
             key = f"area{room['room']}/{basename}"
             old = previous.get('records', {}).get(key, {})
             paths = [folder / (basename + extension)
-                     for extension in ('.atg', '.ans', '.asb', '.ant')]
+                     for extension in ('.atg', '.ans', '.asb', '.ant', '.ahs')]
             valid = (previous.get('converter') == identity and old.get('source') == variant['sha256']
                      and all(path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == digest
                              for path, digest in zip(paths, old.get('hashes', []))) and len(old.get('hashes', [])) == len(paths))
@@ -434,7 +461,7 @@ def prepare_native_assets(generated, report):
                     metadata = (metadata[:48] + struct.pack('>32H', *entries) + metadata[48 + 64:48 + 66] +
                                 bytes(int(mapping[entry]) for entry in storm) + metadata[48 + 66 + storm_count:])
                     base, overlays = native_layers(source_world, mapping, plans)
-                sprite_metadata, sprites = native_sprites(metadata, raw_sprites, mapping, sprite_mapping, hardware, dithered)
+                sprite_metadata, sprites, hardware_frames = native_sprites(metadata, raw_sprites, mapping, sprite_mapping, hardware, dithered)
                 atlas, animations = opening_tiles(base, width, height, world, overlays) if base else (b'', b'')
                 # raw tile banks trade memory for speed: a room whose tables would not fit the
                 # guaranteed non-chip bank gives up exactly its overflow of raw storage.
@@ -446,7 +473,7 @@ def prepare_native_assets(generated, report):
                     used = max(0, len(atlas) - len(smallest))
                     atlas, animations = opening_tiles(base, width, height, world, overlays,
                                                       max(0, used - overflow - 1024))
-                payloads = (atlas, sprite_metadata, sprites, animations) if base else (b'',) * len(paths)
+                payloads = (atlas, sprite_metadata, sprites, animations, hardware_frames) if base else (b'',) * len(paths)
                 for path, payload in zip(paths, payloads):
                     path.write_bytes(payload)
             hashes = [hashlib.sha256(path.read_bytes()).hexdigest() for path in paths]
@@ -458,7 +485,7 @@ def prepare_native_assets(generated, report):
     (generated / 'amiga_native_assets.h').write_text(
         '#include "amiga_opening_assets.h"\n'
         f'#define AMIGA_NATIVE_PLANES {PLANES}\n'
-        'extern const DeceptusU32 amiga_streamed_sizes[AMIGA_OPENING_ROOMS][2][4];\n'
+        'extern const DeceptusU32 amiga_streamed_sizes[AMIGA_OPENING_ROOMS][2][5];\n'
         'extern const DeceptusU16 amiga_native_font[95][18];\n')
     streamed_rows = ['   {{' + ','.join(map(str, normal)) + '},{' + ','.join(map(str, sword)) + '}},'
                      for normal, sword in streamed_sizes]
@@ -469,5 +496,5 @@ def prepare_native_assets(generated, report):
     font = font.group().replace('amiga_font[95][18] =', 'amiga_native_font[95][18] __attribute__((section(".MEMF_CHIP"))) =')
     (generated / 'amiga_native_assets.c').write_text(
         '#include "amiga_native_assets.h"\n'
-        + 'const DeceptusU32 amiga_streamed_sizes[AMIGA_OPENING_ROOMS][2][4] = {\n'
+        + 'const DeceptusU32 amiga_streamed_sizes[AMIGA_OPENING_ROOMS][2][5] = {\n'
         + '\n'.join(streamed_rows) + '\n};\n' + font + '\n')

@@ -117,8 +117,12 @@ and measurements are in the repository history.
 
 `tools/amiga_opening_assets.py` emits `AG03` world archives (`.agp`) and
 compressed sprite blocks (`.asp`). They are build inputs only: `tools/amiga_native_assets.py`
-turns them into the `AN03` frame tables (`.ans`) and frames (`.asb`) the game reads, and
-the game reads no other archive version. Rebuild assets after a format/converter
+turns them into the `AN03` frame tables (`.ans`), blitter frames (`.asb`) and hardware
+sprite frames (`.ahs`) the game reads, and the game reads no other archive version. The
+player's hardware sprite frames (player, swim, rope, headtorch) are stored uncompressed in
+the order sprite DMA shows them, loaded into Chip RAM with the room and shown in place when
+facing right; left-facing frames are mirrored once into a small cache. lz4 gained nothing on
+them, so the stored size is unchanged. Rebuild assets after a format/converter
 change; `--reuse-assets` rejects stale converter identities and altered files.
 
 The 48-byte big-endian header retains room dimensions/counts and the palette,
