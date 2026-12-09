@@ -41,6 +41,11 @@ static DeceptusU8 validateBanks(const AmigaTileArchive* archive, DeceptusU32 tab
    return 1;
 }
 
+DeceptusU8 amigaTileArchiveValidNumber(const AmigaTileArchive* archive, DeceptusU16 number)
+{
+   return (number & AMIGA_TILE_OPAQUE) ? ((number & ~AMIGA_TILE_OPAQUE) < archive->cells) : (number < archive->masked);
+}
+
 /* once per room: small rather than fast, its code comes out of the room data memory. */
 __attribute__((optimize("Os"))) DeceptusU8 amigaTileArchiveInit(AmigaTileArchive* archive, const DeceptusU8* bytes, DeceptusU32 size)
 {
@@ -98,7 +103,7 @@ __attribute__((optimize("Os"))) DeceptusU8 amigaTileArchiveInit(AmigaTileArchive
    for (index = 0; index < cells; ++index)
    {
       if (readWord(bytes + candidate.color_map + index * 2) >= candidate.cells ||
-          readWord(bytes + candidate.foreground_map + index * 2) >= candidate.masked)
+          !amigaTileArchiveValidNumber(&candidate, readWord(bytes + candidate.foreground_map + index * 2)))
       {
          return 0;
       }

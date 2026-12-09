@@ -895,12 +895,16 @@ static void blitCell(DeceptusI16 column, DeceptusI16 row, const DeceptusU16* slo
    }
 }
 
-/* masked cell 0 draws nothing. */
-static void maskedTile(DeceptusI16 column, DeceptusI16 row, DeceptusU16 masked)
+/* a foreground or animation cell: opaque ones are plain cells (one blit source), masked cell 0 draws nothing. */
+static void numberedTile(DeceptusI16 column, DeceptusI16 row, DeceptusU16 number)
 {
-   if (masked)
+   if (number & AMIGA_TILE_OPAQUE)
    {
-      blitCell(column, row, maskedCell(masked), 1);
+      blitCell(column, row, plainCell((DeceptusU16)(number & ~AMIGA_TILE_OPAQUE)), 0);
+   }
+   else if (number)
+   {
+      blitCell(column, row, maskedCell(number), 1);
    }
 }
 
@@ -924,7 +928,7 @@ static const DeceptusU8* clipCell(const AmigaTileClip* clip, DeceptusI16 x, Dece
 
 static void clipTile(DeceptusI16 x, DeceptusI16 y, const DeceptusU8* cell)
 {
-   maskedTile(x, y, readWord(cell));
+   numberedTile(x, y, readWord(cell));
 }
 
 static DeceptusU8 sameClipCell(const DeceptusU8* before, const DeceptusU8* after)
@@ -942,64 +946,85 @@ static DeceptusU8 clipCovered(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y)
    return x >= cover_left[plane] && x < cover_right[plane] && y >= cover_top[plane] && y < cover_bottom[plane];
 }
 
-static DeceptusU8 paintClips(DeceptusI16 x, DeceptusI16 y);
-
-static DeceptusU8 paintTile(void* context, DeceptusI16 x, DeceptusI16 y)
+/* a foreground clip may cover the painted cell: mark it so the foreground pass repaints the clip
+   (the painted tile holds the static foreground already). */
+static DeceptusU8 markForegroundClip(DeceptusI16 x, DeceptusI16 y)
 {
-   (void)context;
-   AMIGA_PERF(++amiga_debug[23];)
-   if ((x < 0) || (y < 0) || (x >= (DeceptusI16)tiles->columns) || (y >= (DeceptusI16)tiles->rows))
+   if (clipCovered(1, x, y))
    {
-      blitCell(x, y, plain_cells.pixels, 0);
-   }
-   else
-   {
-      blitCell(x, y, plainCell(amigaTileArchiveCellId(tiles, (DeceptusU16)x, (DeceptusU16)y)), 0);
-   }
-   return paintClips(x, y);
-}
-
-/* the animated layers over a freshly painted cell: background clip tiles now, and a foreground
-   mark when a foreground clip may cover it. */
-static DeceptusU8 paintClips(DeceptusI16 x, DeceptusI16 y)
-{
-   DeceptusU16 index;
-   const DeceptusU8* cell;
-   for (index = 0; clipCovered(0, x, y) && index < graphics->clip_count; ++index)
-   {
-      if (clips[index].enabled && !clips[index].clip.plane)
+      x -= camera_column - 1;
+      y -= camera_row;
+      if ((x >= 0) && (x < SURFACE_COLUMNS) && (y >= 0) && (y < TILE_ROWS))
       {
-         cell = clipCell(&clips[index], x, y, clips[index].frame);
-         if (cell)
-         {
-            clipTile(x, y, cell);
-         }
+         markForeground((DeceptusU16)(y * SURFACE_COLUMNS + x), 1);
       }
-   }
-   /* the painted tile holds the static foreground already; only foreground animations repaint. */
-   if (!clipCovered(1, x, y))
-   {
-      return !error;
-   }
-   x -= camera_column - 1;
-   y -= camera_row;
-   if (x >= 0 && x < SURFACE_COLUMNS && y >= 0 && y < TILE_ROWS)
-   {
-      markForeground((DeceptusU16)(y * SURFACE_COLUMNS + x), 1);
    }
    return !error;
 }
 
+/* the background clip cells over map cell x, y in clip order, from the last opaque one on: an opaque
+   clip cell hides the static cell (hidden is set) and every clip cell before it. returns how many. */
+static DeceptusU16 backgroundClipCells(DeceptusI16 x, DeceptusI16 y, const DeceptusU8** cells, DeceptusU8* hidden)
+{
+   const DeceptusU8* cell;
+   DeceptusU16 index, count;
+   count = 0;
+   *hidden = 0;
+   for (index = 0; clipCovered(0, x, y) && (index < graphics->clip_count); ++index)
+   {
+      if (clips[index].enabled && !clips[index].clip.plane)
+      {
+         cell = clipCell(&clips[index], x, y, clips[index].frame);
+         if (cell && (readWord(cell) & AMIGA_TILE_OPAQUE))
+         {
+            count = 0;
+            *hidden = 1;
+         }
+         if (cell)
+         {
+            cells[count++] = cell;
+         }
+      }
+   }
+   return count;
+}
+
+/* the static cell at x, y with the background clip cells over it. */
+static DeceptusU8 paintTile(void* context, DeceptusI16 x, DeceptusI16 y)
+{
+   const DeceptusU8* cells[AMIGA_OPENING_CLIPS];
+   DeceptusU16 index, count;
+   DeceptusU8 hidden;
+   (void)context;
+   AMIGA_PERF(++amiga_debug[23];)
+   count = backgroundClipCells(x, y, cells, &hidden);
+   if ((x < 0) || (y < 0) || (x >= (DeceptusI16)tiles->columns) || (y >= (DeceptusI16)tiles->rows))
+   {
+      blitCell(x, y, plain_cells.pixels, 0);
+   }
+   else if (!hidden)
+   {
+      blitCell(x, y, plainCell(amigaTileArchiveCellId(tiles, (DeceptusU16)x, (DeceptusU16)y)), 0);
+   }
+   for (index = 0; index < count; ++index)
+   {
+      clipTile(x, y, cells[index]);
+   }
+   return markForegroundClip(x, y);
+}
+
 /* cells left up to right (exclusive) of map row y. each is one blit whose constant registers stay
-   set for the whole run, with the ring offset stepped instead of recomputed, and clip work only
-   inside a clip area; cells outside the map or across the ring's end go through paintTile. */
+   set for the whole run, with the ring offset stepped instead of recomputed. runs a clip may cover,
+   and cells outside the map or across the ring's end, go through paintTile. */
 static DeceptusU8 paintRun(void* context, DeceptusI16 left, DeceptusI16 right, DeceptusI16 y)
 {
    DeceptusU16 offset, slot, *page;
    const DeceptusU16 *ids, *slot_of, *pixels;
    DeceptusI16 x;
    DeceptusU8 covered;
-   if ((left < 0) || (y < 0) || (right > (DeceptusI16)tiles->columns) || (y >= (DeceptusI16)tiles->rows))
+   covered = ((y >= cover_top[0]) && (y < cover_bottom[0]) && (left < cover_right[0]) && (right > cover_left[0])) ||
+             ((y >= cover_top[1]) && (y < cover_bottom[1]) && (left < cover_right[1]) && (right > cover_left[1]));
+   if ((left < 0) || (y < 0) || (right > (DeceptusI16)tiles->columns) || (y >= (DeceptusI16)tiles->rows) || covered)
    {
       for (x = left; x < right; ++x)
       {
@@ -1010,8 +1035,6 @@ static DeceptusU8 paintRun(void* context, DeceptusI16 left, DeceptusI16 right, D
       }
       return 1;
    }
-   covered = ((y >= cover_top[0]) && (y < cover_bottom[0]) && (left < cover_right[0]) && (right > cover_left[0])) ||
-             ((y >= cover_top[1]) && (y < cover_bottom[1]) && (left < cover_right[1]) && (right > cover_left[1]));
    AMIGA_PERF(amiga_debug[23] += (DeceptusU16)(right - left);)
    offset = amigaScrollSurfaceOffset(&surface, left, y * 16, 0);
    ids = (const DeceptusU16*)(tiles->bytes + tiles->color_map) + (DeceptusU32)(DeceptusU16)y * tiles->columns + (DeceptusU16)left;
@@ -1045,10 +1068,6 @@ static DeceptusU8 paintRun(void* context, DeceptusI16 left, DeceptusI16 right, D
          hardware->bltdpt = page + offset;
          hardware->bltsize = (CELL_WORDS << 6) | 1;
          cell_blit_source = pixels;
-         if (covered && (clipCovered(0, x, y) || clipCovered(1, x, y)) && !paintClips(x, y))
-         {
-            return 0;
-         }
       }
       if (++offset == SURFACE_WORDS)
       {
@@ -2005,6 +2024,14 @@ static DeceptusU8 foregroundCellMask(DeceptusI16 column, DeceptusI16 row, Decept
    {
       return 0;
    }
+   if (masked & AMIGA_TILE_OPAQUE)
+   {
+      for (scanline = 0; scanline < 16; ++scanline)
+      {
+         scanlines[scanline] = 65535U;
+      }
+      return 1;
+   }
    amigaTileArchiveMaskedQuarters(tiles, masked, color_ids, mask_ids);
    if (!quarterMasks(mask_ids, masks))
    {
@@ -2898,7 +2925,7 @@ ROOM_CODE void amigaOpeningVideoReset(void)
       for (index = 0; index < cells * clips[clip].clip.frames; ++index)
       {
          record = clips[clip].cells + index * CLIP_CELL_BYTES;
-         if (readWord(record) >= tiles->masked)
+         if (!amigaTileArchiveValidNumber(tiles, readWord(record)))
          {
             error = 1;
             amiga_debug[30] = 11; /* failure site */
@@ -3367,7 +3394,7 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
       y += windows[draw_buffer].row;
       if ((*mark == 2) && (x >= 0) && (y >= 0) && (x < (DeceptusI16)tiles->columns) && (y < (DeceptusI16)tiles->rows))
       {
-         maskedTile(x, y, amigaTileArchiveForegroundId(tiles, (DeceptusU16)x, (DeceptusU16)y));
+         numberedTile(x, y, amigaTileArchiveForegroundId(tiles, (DeceptusU16)x, (DeceptusU16)y));
       }
       for (clip = 0; clipCovered(1, x, y) && clip < graphics->clip_count; ++clip)
       {

@@ -231,8 +231,11 @@ top-left first; mask quad 0 is the empty quad. A masked cell is a (colour quad,
 mask quad) pair; masked cell 0 means nothing to draw. The colour map holds one
 colour quad number per map cell, the foreground map one masked cell number (the
 cell's static foreground), and each `AA03` animation frame one masked cell
-number per cell. The renderer caches composed cells by these numbers, with one
-table read per lookup and no hashing.
+number per cell. A foreground or animation number with bit 15 set names a
+colour quad whose mask covers the whole cell: the renderer draws it as a plain
+cell (one blit source instead of three) and paints nothing under it. The
+renderer caches composed cells by these numbers, with one table read per lookup
+and no hashing.
 
 Each dictionary is partitioned into independent banks of up to 32 tiles,
 stored as LZ4 or raw; each offset table contains bank-count + 1 big-endian

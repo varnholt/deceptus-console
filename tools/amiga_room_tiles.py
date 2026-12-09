@@ -20,6 +20,8 @@ PLANES = 4
 COLOR_TILE_BYTES = 8 * PLANES
 MASK_TILE_BYTES = 8
 BLOCK_CELLS = 4
+# a cell number with this bit names a colour quad whose mask covers the whole cell.
+OPAQUE = 0x8000
 HEADER = '>4s9H7I'
 
 
@@ -81,7 +83,9 @@ class CellNumbers:
     """Numbers a room's 16x16 cells by colour quad and by masked cell (colour quad + mask quad).
 
     The renderer caches composed cells by these numbers: a lookup is a table read, with no hashing
-    or key compares. Mask quad 0 is the empty quad, and masked cell 0 means nothing to draw."""
+    or key compares. Mask quad 0 is the empty quad, and masked cell 0 means nothing to draw. A cell
+    whose mask covers it whole is named by its colour quad with OPAQUE set: the renderer draws it as
+    a plain cell, with one blit source instead of three and nothing painted under it."""
 
     def __init__(self):
         self.colors = Dictionary()
@@ -91,9 +95,20 @@ class CellNumbers:
     def color_id(self, color_ids):
         return self.colors.intern(tuple(color_ids))
 
-    def masked_id(self, color_ids, mask_ids):
+    def masked_id(self, color_ids, mask_ids, opaque=False):
+        if opaque:
+            return self.color_id(color_ids) | OPAQUE
         mask = self.masks.intern(tuple(mask_ids))
         return self.cells.intern((self.color_id(color_ids), mask)) if mask else 0
+
+    def check(self):
+        if len(self.colors.tiles) > OPAQUE or len(self.cells.tiles) > OPAQUE:
+            raise ValueError(f'a room exceeds {OPAQUE} distinct cells')
+
+
+def _opaque(mask_plane, cell_x, cell_y):
+    """Whether the one-plane mask covers the whole 16x16 cell."""
+    return bool((mask_plane[cell_y * 16:cell_y * 16 + 16, cell_x * 2:cell_x * 2 + 2] == 255).all())
 
 
 def _cell_tiles(colors, masks, image_planes, mask_plane, cell_x, cell_y):
@@ -133,11 +148,13 @@ def _room_tiles(base, width, height, world=None, overlays=None, raw_growth=RAW_G
             colors, masks, padded[:PLANES], padded[5], x, y)
     numbers = CellNumbers()
     cells = [numbers.color_id(cell) for cell in color_cells]
-    foreground = [numbers.masked_id(color, mask) for color, mask in zip(color_cells, mask_cells)]
+    foreground = [numbers.masked_id(color_cells[index], mask_cells[index], _opaque(padded[5], index % columns, index // columns))
+                  for index in range(columns * rows)]
     catalogue = b''
     if world is not None:
         bits = np.unpackbits(planes[5], axis=1)
         catalogue = animation_tiles(world, overlays, bits, colors, masks, numbers)
+    numbers.check()
     header_size = struct.calcsize(HEADER)
     color_map = header_size
     foreground_map = color_map + len(cells) * 2
@@ -201,7 +218,7 @@ def animation_tiles(world, overlays, foreground, colors, masks, numbers):
             for cell_y in range(rows):
                 for cell_x in range(columns):
                     color_ids, mask_ids = _cell_tiles(colors, masks, image_planes, mask_plane, cell_x, cell_y)
-                    records.extend(struct.pack('>H', numbers.masked_id(color_ids, mask_ids)))
+                    records.extend(struct.pack('>H', numbers.masked_id(color_ids, mask_ids, _opaque(mask_plane, cell_x, cell_y))))
         offsets.append(len(records))
     return (struct.pack('>4s2H', b'AA03', count, 0)
             + struct.pack(f'>{len(offsets)}I', *offsets) + records)
