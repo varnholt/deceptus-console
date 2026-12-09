@@ -13,9 +13,10 @@
 typedef struct AmigaTileArchive
 {
    const DeceptusU8* bytes;
-   DeceptusU32 size, color_map, mask_map, cell_table, quad_table, color_table, mask_table, payload;
-   /* cells: distinct colour quads; every map cell names one, so they number the room's composed cells. */
-   DeceptusU16 width, height, columns, rows, colors, masks, cells, quads;
+   DeceptusU32 size, color_map, foreground_map, cell_table, quad_table, masked_table, color_table, mask_table, payload;
+   /* cells: distinct colour quads, quads: distinct mask quads, masked: distinct (colour quad, mask quad)
+      pairs. the renderer caches composed cells by these numbers. */
+   DeceptusU16 width, height, columns, rows, colors, masks, cells, quads, masked;
 } AmigaTileArchive;
 
 /* bytes remain caller-owned for the lifetime of the archive. */
@@ -24,14 +25,11 @@ DeceptusU8 amigaTileArchiveInit(AmigaTileArchive* archive, const DeceptusU8* byt
 DeceptusU16 amigaTileArchiveCellId(const AmigaTileArchive* archive, DeceptusU16 column, DeceptusU16 row);
 /* the four colour quarters of a colour quad, top-left first. */
 void amigaTileArchiveQuadColors(const AmigaTileArchive* archive, DeceptusU16 cell, DeceptusU16* colors);
-/* the four quarters of a 16x16 cell, top-left first; mask id 0 is the empty mask. */
-DeceptusU8 amigaTileArchiveCell(
-   const AmigaTileArchive* archive,
-   DeceptusU16 column,
-   DeceptusU16 row,
-   DeceptusU16* colors,
-   DeceptusU16* masks
-);
+/* the masked cell holding the static foreground of a 16x16 cell, below archive->masked; 0 when the
+   cell has no foreground. the caller checks the bounds. */
+DeceptusU16 amigaTileArchiveForegroundId(const AmigaTileArchive* archive, DeceptusU16 column, DeceptusU16 row);
+/* the four colour and four mask quarters of masked cell masked (1 and up), top-left first. */
+void amigaTileArchiveMaskedQuarters(const AmigaTileArchive* archive, DeceptusU16 masked, DeceptusU16* colors, DeceptusU16* masks);
 /* mask_bank selects the one-plane mask dictionary instead of the five-plane colors. */
 const DeceptusU8* amigaTileArchiveRawBank(const AmigaTileArchive* archive, DeceptusU8 mask_bank, DeceptusU16 bank);
 DeceptusU8 amigaTileArchiveDecode(

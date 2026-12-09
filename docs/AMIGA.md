@@ -217,19 +217,22 @@ so exposed-strip streaming remains the next runtime step.
 
 ### Full-opening native tile assets
 
-Every room/body variant exports an `AT05` `.atg` archive through
+Every room/body variant exports an `AT06` `.atg` archive through
 `tools/amiga_room_tiles.py`. Static background and foreground are flattened
 offline; foreground coverage remains in a separate deduplicated mask dictionary.
-The unchanged animation archives stay separate.
+Animation frames go into a separate `AA03` catalogue.
 
-The 44-byte big-endian header is `4s8H6I`: magic, original pixel width/height,
-map columns/rows, colour/mask tile counts, colour/mask quad counts, then byte
-offsets of the colour map, mask map, colour quad table, mask quad table,
-colour-bank offset table and mask-bank offset table. Each map holds one 16-bit
-quad id per 16x16 cell; a quad table entry lists the four 8x8 tile ids of a
-cell, top-left first. Mask quad 0 is the empty quad. The colour quad ids number
-the room's distinct background cells, so the renderer caches composed cells by
-that id with two table reads and no hashing.
+The 50-byte big-endian header is `4s9H7I`: magic, original pixel width/height,
+map columns/rows, colour/mask tile counts, colour quad, mask quad and masked
+cell counts, then byte offsets of the colour map, foreground map, colour quad
+table, mask quad table, masked cell table, colour-bank offset table and
+mask-bank offset table. A quad lists the four 8x8 tile ids of a 16x16 cell,
+top-left first; mask quad 0 is the empty quad. A masked cell is a (colour quad,
+mask quad) pair; masked cell 0 means nothing to draw. The colour map holds one
+colour quad number per map cell, the foreground map one masked cell number (the
+cell's static foreground), and each `AA03` animation frame one masked cell
+number per cell. The renderer caches composed cells by these numbers, with one
+table read per lookup and no hashing.
 
 Each dictionary is partitioned into independent banks of up to 32 tiles,
 stored as LZ4 or raw; each offset table contains bank-count + 1 big-endian

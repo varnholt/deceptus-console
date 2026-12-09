@@ -681,69 +681,81 @@ static DeceptusU8 quarterMasks(const DeceptusU16* ids, const DeceptusU8** quarte
 }
 
 /* composed 16x16 cells, interleaved (16 scanlines x PLANES planes, one word each), cached in Chip RAM so
-   a repaint is one blit; the cpu only composes a cell the first time it is needed. */
+   a repaint is one blit; the cpu only composes a cell the first time it is needed. masked cells keep a
+   mask repeated per plane ahead of the colours for a cookie-cut blit. both kinds are cached by the
+   number the converter gives each distinct cell: a lookup is one table read, with no hashing and no
+   key compares. slots are replaced in turn, oldest first; slot 0 always holds the blank plain cell
+   painted outside the map, and is never used for masked cells (masked cell 0 draws nothing). */
 #define CELL_WORDS (16 * PLANES)
-/* plain cells are cached by the room's colour quad id, which the converter gives every map cell: a
-   lookup is two table reads, with no hashing and no key compares. slots are replaced in turn, oldest
-   first; slot 0 always holds the blank cell painted outside the map. */
 #define PLAIN_SLOTS_MAX 2048U
 #define PLAIN_SLOTS_MIN 32U
 #define PLAIN_CELL_BYTES (CELL_WORDS * 2)
+#define MASKED_SLOTS_MAX 1024U
+#define MASKED_SLOTS_MIN 32U
+#define MASKED_CELL_BYTES (CELL_WORDS * 4)
 #define NO_CELL 65535U
-/* masked cells (animation frames, foreground restores) hash their eight quarter ids into two-way sets.
-   chip bytes per set: two cells with their masks, two keys and the set's recent-way byte (two,
-   keeping words aligned). */
-#define MASKED_SETS_MAX 512U
-#define MASKED_SET_BYTES (CELL_WORDS * 8 + 2 * 8 * 2 + 2)
-#define CELL_SETS_MIN 16U
-#define MASKED_KEY_WORDS 8
-
-typedef struct AmigaPlainCells
-{
-   DeceptusU16* pixels;
-   /* per colour quad id, the slot holding its cell (0: not cached). */
-   DeceptusU16* slot_of;
-   /* per slot, the colour quad id it holds (NO_CELL: none). */
-   DeceptusU16* owner;
-   DeceptusU16 slots, next;
-} AmigaPlainCells;
 
 typedef struct AmigaCellCache
 {
    DeceptusU16* pixels;
-   DeceptusU16* keys;
-   DeceptusU8* recent;
-   DeceptusU16 sets;
+   /* per cell number, the slot holding its cell (0: not cached). */
+   DeceptusU16* slot_of;
+   /* per slot, the cell number it holds (NO_CELL: none). */
+   DeceptusU16* owner;
+   DeceptusU16 slots, next, slot_words;
 } AmigaCellCache;
 
 /* pixels are carved from the room's Chip scratch at reset: slow RAM holds the room data, and
    animated rooms need far more masked cells than static ones. */
-static AmigaPlainCells plain_cells;
-static AmigaCellCache masked_cells;
-/* the cell the last started plain blit reads: the only blit that may still be running. */
-static const DeceptusU16* plain_blit_source;
+static AmigaCellCache plain_cells = {0, 0, 0, 0, 0, CELL_WORDS};
+static AmigaCellCache masked_cells = {0, 0, 0, 0, 0, CELL_WORDS * 2};
+/* the cell the last started cell blit reads: the only blit that may still be running. */
+static const DeceptusU16* cell_blit_source;
+
+static ROOM_CODE void resetCache(AmigaCellCache* cache, DeceptusU16 numbers)
+{
+   DeceptusU16 slot;
+   memset(cache->slot_of, 0, (DeceptusU32)numbers * 2);
+   for (slot = 0; slot < cache->slots; ++slot)
+   {
+      cache->owner[slot] = NO_CELL;
+   }
+   cache->next = 1;
+}
 
 static ROOM_CODE void resetCells(void)
 {
-   DeceptusU16 slot;
-   for (slot = 0; slot < masked_cells.sets * 2; ++slot)
-   {
-      masked_cells.keys[(DeceptusU32)slot * MASKED_KEY_WORDS] = 65535U;
-   }
-   memset(masked_cells.recent, 0, masked_cells.sets);
-   memset(plain_cells.slot_of, 0, (DeceptusU32)tiles->cells * 2);
-   for (slot = 0; slot < plain_cells.slots; ++slot)
-   {
-      plain_cells.owner[slot] = NO_CELL;
-   }
+   resetCache(&plain_cells, tiles->cells);
+   resetCache(&masked_cells, tiles->masked);
    memset(plain_cells.pixels, 0, PLAIN_CELL_BYTES);
-   plain_cells.next = 1;
-   plain_blit_source = 0;
+   cell_blit_source = 0;
+}
+
+/* gives the oldest slot of cache to cell number, which it does not hold yet; returns the slot's pixels. */
+static DeceptusU16* claimSlot(AmigaCellCache* cache, DeceptusU16 number)
+{
+   DeceptusU16 slot, *pixels;
+   slot = cache->next;
+   cache->next = (DeceptusU16)((slot + 1 == cache->slots) ? 1 : (slot + 1));
+   if (cache->owner[slot] != NO_CELL)
+   {
+      cache->slot_of[cache->owner[slot]] = 0;
+   }
+   cache->owner[slot] = number;
+   cache->slot_of[number] = slot;
+   pixels = cache->pixels + (DeceptusU32)slot * cache->slot_words;
+   AMIGA_PERF(++amiga_debug[25];) /* cell compositions */
+   if (pixels == cell_blit_source)
+   {
+      waitBlitter();
+   }
+   return pixels;
 }
 
 static void composeColors(DeceptusU16* slot, const DeceptusU8** colors);
+static void composeMask(DeceptusU16* slot, const DeceptusU8** masks);
 
-/* the composed cell of colour quad id cell; a miss composes it into the oldest slot. */
+/* the composed cell of colour quad number cell. */
 static const DeceptusU16* plainCell(DeceptusU16 cell)
 {
    DeceptusU16 slot, colors[4], *pixels;
@@ -753,66 +765,33 @@ static const DeceptusU16* plainCell(DeceptusU16 cell)
    {
       return plain_cells.pixels + (DeceptusU32)slot * CELL_WORDS;
    }
-   slot = plain_cells.next;
-   plain_cells.next = (DeceptusU16)((slot + 1 == plain_cells.slots) ? 1 : (slot + 1));
-   if (plain_cells.owner[slot] != NO_CELL)
-   {
-      plain_cells.slot_of[plain_cells.owner[slot]] = 0;
-   }
-   plain_cells.owner[slot] = cell;
-   plain_cells.slot_of[cell] = slot;
-   pixels = plain_cells.pixels + (DeceptusU32)slot * CELL_WORDS;
-   AMIGA_PERF(++amiga_debug[25];) /* cell compositions */
-   if (pixels == plain_blit_source)
-   {
-      waitBlitter();
-   }
+   pixels = claimSlot(&plain_cells, cell);
    amigaTileArchiveQuadColors(tiles, cell, colors);
    quarterColors(colors, quarters);
    composeColors(pixels, quarters);
    return pixels;
 }
 
-/* returns the masked cell's slot and whether it already holds the cell; a miss claims the older way. */
-static DeceptusU16* cellSlot(const DeceptusU16* ids, DeceptusU8* hit)
+/* the composed mask and colours of masked cell number masked (1 and up). */
+static const DeceptusU16* maskedCell(DeceptusU16 masked)
 {
-   DeceptusU16 hash, set, slot, *key;
-   DeceptusU8 index, way;
-   hash = (DeceptusU16)(ids[0] ^ (ids[1] << 3) ^ (ids[2] << 6) ^ (ids[3] << 9) ^ (ids[1] >> 13) ^ (ids[2] >> 10) ^ (ids[3] >> 7));
-   hash ^= (DeceptusU16)(ids[4] ^ (ids[5] << 2) ^ (ids[6] << 4) ^ (ids[7] << 11) ^ 0x2c1b);
-   hash ^= (DeceptusU16)(hash << 7);
-   hash ^= (DeceptusU16)(hash >> 9);
-   hash ^= (DeceptusU16)(hash << 8);
-   set = (DeceptusU16)(((DeceptusU32)hash * masked_cells.sets) >> 16);
-   for (way = 0; way < 2; ++way)
+   DeceptusU16 slot, colors[4], masks[4], *pixels;
+   const DeceptusU8 *color_quarters[4], *mask_quarters[4];
+   slot = masked_cells.slot_of[masked];
+   if (slot)
    {
-      slot = set * 2 + way;
-      key = masked_cells.keys + (DeceptusU32)slot * MASKED_KEY_WORDS;
-      if ((((const DeceptusU32*)key)[0] == ((const DeceptusU32*)ids)[0]) &&
-          (((const DeceptusU32*)key)[1] == ((const DeceptusU32*)ids)[1]) &&
-          (((const DeceptusU32*)key)[2] == ((const DeceptusU32*)ids)[2]) && (((const DeceptusU32*)key)[3] == ((const DeceptusU32*)ids)[3]))
-      {
-         masked_cells.recent[set] = way;
-         *hit = 1;
-         return masked_cells.pixels + (DeceptusU32)slot * CELL_WORDS * 2;
-      }
+      return masked_cells.pixels + (DeceptusU32)slot * (CELL_WORDS * 2);
    }
-   way = (DeceptusU8)(masked_cells.recent[set] ^ 1);
-   masked_cells.recent[set] = way;
-   slot = set * 2 + way;
-   key = masked_cells.keys + (DeceptusU32)slot * MASKED_KEY_WORDS;
-   for (index = 0; index < MASKED_KEY_WORDS; ++index)
-   {
-      key[index] = ids[index];
-   }
-   *hit = 0;
-   AMIGA_PERF(++amiga_debug[25];) /* cell compositions */
-   /* an earlier blit may still read the slot being replaced. */
-   waitBlitter();
-   return masked_cells.pixels + (DeceptusU32)slot * CELL_WORDS * 2;
+   pixels = claimSlot(&masked_cells, masked);
+   amigaTileArchiveMaskedQuarters(tiles, masked, colors, masks);
+   quarterMasks(masks, mask_quarters);
+   quarterColors(colors, color_quarters);
+   composeMask(pixels, mask_quarters);
+   composeColors(pixels + CELL_WORDS, color_quarters);
+   return pixels;
 }
 
-/* dictionary rows are already scanline-major with five plane bytes each, the slot's own word order. */
+/* dictionary rows are already scanline-major with one byte per plane, the slot's own word order. */
 static void composeColors(DeceptusU16* slot, const DeceptusU8** colors)
 {
    const DeceptusU8 *left, *right;
@@ -882,19 +861,13 @@ static void blitCell(DeceptusI16 column, DeceptusI16 row, const DeceptusU16* slo
    offset = amigaScrollSurfaceOffset(&surface, column, row * 16, 0);
    if ((DeceptusU32)offset + (CELL_WORDS - 1) * SURFACE_COLUMNS >= SURFACE_WORDS)
    {
-      if (!masked)
-      {
-         plain_blit_source = slot;
-      }
+      cell_blit_source = slot;
       blitPixels(offset, masked ? slot + CELL_WORDS : slot, masked ? slot : 0, 1, CELL_WORDS, 0, 0);
       return;
    }
    destination = pages[draw_buffer] + offset;
    waitBlitter();
-   if (!masked)
-   {
-      plain_blit_source = slot;
-   }
+   cell_blit_source = slot;
    if (blit_setup != masked + 1)
    {
       hardware->bltcon0 = masked ? SRCA | SRCB | SRCC | DEST | 0xca : SRCA | DEST | A_TO_D;
@@ -922,33 +895,17 @@ static void blitCell(DeceptusI16 column, DeceptusI16 row, const DeceptusU16* slo
    }
 }
 
-static void maskedTile(DeceptusI16 column, DeceptusI16 row, const DeceptusU16* color_ids, const DeceptusU16* mask_ids)
+/* masked cell 0 draws nothing. */
+static void maskedTile(DeceptusI16 column, DeceptusI16 row, DeceptusU16 masked)
 {
-   const DeceptusU8 *colors[4], *masks[4];
-   DeceptusU16 ids[8], *slot;
-   DeceptusU8 quarter, hit;
-   if (!(mask_ids[0] | mask_ids[1] | mask_ids[2] | mask_ids[3]))
+   if (masked)
    {
-      return;
+      blitCell(column, row, maskedCell(masked), 1);
    }
-   for (quarter = 0; quarter < 4; ++quarter)
-   {
-      ids[quarter] = color_ids[quarter];
-      ids[quarter + 4] = mask_ids[quarter];
-   }
-   slot = cellSlot(ids, &hit);
-   if (!hit)
-   {
-      quarterMasks(mask_ids, masks);
-      quarterColors(color_ids, colors);
-      composeMask(slot, masks);
-      composeColors(slot + CELL_WORDS, colors);
-   }
-   blitCell(column, row, slot, 1);
 }
 
-/* animation records hold four colour ids, then four mask ids, per cell and frame. */
-#define CLIP_CELL_BYTES 16
+/* animation records hold one masked cell number per cell and frame. */
+#define CLIP_CELL_BYTES 2
 
 static const DeceptusU8* clipCell(const AmigaTileClip* clip, DeceptusI16 x, DeceptusI16 y, DeceptusU16 frame)
 {
@@ -967,22 +924,12 @@ static const DeceptusU8* clipCell(const AmigaTileClip* clip, DeceptusI16 x, Dece
 
 static void clipTile(DeceptusI16 x, DeceptusI16 y, const DeceptusU8* cell)
 {
-   DeceptusU16 colors[4], masks[4];
-   DeceptusU8 quarter;
-   for (quarter = 0; quarter < 4; ++quarter)
-   {
-      colors[quarter] = readWord(cell + quarter * 2);
-      masks[quarter] = readWord(cell + 8 + quarter * 2);
-   }
-   maskedTile(x, y, colors, masks);
+   maskedTile(x, y, readWord(cell));
 }
 
 static DeceptusU8 sameClipCell(const DeceptusU8* before, const DeceptusU8* after)
 {
-   const DeceptusU32 *first, *second;
-   first = (const DeceptusU32*)before;
-   second = (const DeceptusU32*)after;
-   return first[0] == second[0] && first[1] == second[1] && first[2] == second[2] && first[3] == second[3];
+   return *(const DeceptusU16*)before == *(const DeceptusU16*)after;
 }
 
 /* per clip plane (0 background, 1 foreground), the map cell rectangle all its clips can touch,
@@ -1097,7 +1044,7 @@ static DeceptusU8 paintRun(void* context, DeceptusI16 left, DeceptusI16 right, D
          hardware->bltapt = (APTR)pixels;
          hardware->bltdpt = page + offset;
          hardware->bltsize = (CELL_WORDS << 6) | 1;
-         plain_blit_source = pixels;
+         cell_blit_source = pixels;
          if (covered && (clipCovered(0, x, y) || clipCovered(1, x, y)) && !paintClips(x, y))
          {
             return 0;
@@ -2046,11 +1993,20 @@ static void spriteOverlay(
    cover what is behind them); returns 0 when the cell has no foreground. */
 static DeceptusU8 foregroundCellMask(DeceptusI16 column, DeceptusI16 row, DeceptusU16* scanlines)
 {
-   DeceptusU16 color_ids[4], mask_ids[4];
+   DeceptusU16 color_ids[4], mask_ids[4], masked;
    const DeceptusU8* masks[4];
    DeceptusU8 half, scanline;
-   if ((column < 0) || (row < 0) || !amigaTileArchiveCell(tiles, (DeceptusU16)column, (DeceptusU16)row, color_ids, mask_ids) ||
-       !quarterMasks(mask_ids, masks))
+   if ((column < 0) || (row < 0) || (column >= (DeceptusI16)tiles->columns) || (row >= (DeceptusI16)tiles->rows))
+   {
+      return 0;
+   }
+   masked = amigaTileArchiveForegroundId(tiles, (DeceptusU16)column, (DeceptusU16)row);
+   if (!masked)
+   {
+      return 0;
+   }
+   amigaTileArchiveMaskedQuarters(tiles, masked, color_ids, mask_ids);
+   if (!quarterMasks(mask_ids, masks))
    {
       return 0;
    }
@@ -2774,7 +2730,7 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    sprite_cache_words =
       (DeceptusU16)(resident_words + MIN_SPRITE_CACHE_WORDS < SPRITE_FRAME_WORDS ? SPRITE_FRAME_WORDS - resident_words : MIN_SPRITE_CACHE_WORDS);
    fixed = NATIVE_SPRITE_BYTES + UI_MASK_BYTES + (DeceptusU32)sprite_cache_words * 2 + PLAIN_SLOTS_MIN * PLAIN_CELL_BYTES +
-           CELL_SETS_MIN * MASKED_SET_BYTES +
+           MASKED_SLOTS_MIN * MASKED_CELL_BYTES +
            (cache_size < minimum ? minimum : 0);
    if (size < fixed + 8192)
    {
@@ -2819,25 +2775,22 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    saved_pixels[1] = saved_pixels[0] + saved_capacity;
    memory += (DeceptusU32)saved_capacity * 4;
    /* composed cells turn repaints into blits and take most of the remaining Chip RAM; the dictionary
-      banks only feed cell misses. one plain cell costs 128 bytes, one masked set 640. */
+      banks only feed cell misses. one plain cell costs 128 bytes, one masked cell 256. */
    /* three fifths of the spare Chip RAM: two thirds plain cells, one third masked cells. */
    index = spare / 5 * 3 / 3 * 2 / PLAIN_CELL_BYTES;
    plain_cells.slots =
       (DeceptusU16)(PLAIN_SLOTS_MIN + (index < PLAIN_SLOTS_MAX - PLAIN_SLOTS_MIN ? index : PLAIN_SLOTS_MAX - PLAIN_SLOTS_MIN));
-   index = spare / 5 * 3 / 3 / MASKED_SET_BYTES;
-   masked_cells.sets = (DeceptusU16)(CELL_SETS_MIN + (index < MASKED_SETS_MAX - CELL_SETS_MIN ? index : MASKED_SETS_MAX - CELL_SETS_MIN));
+   index = spare / 5 * 3 / 3 / MASKED_CELL_BYTES;
+   masked_cells.slots =
+      (DeceptusU16)(MASKED_SLOTS_MIN + (index < MASKED_SLOTS_MAX - MASKED_SLOTS_MIN ? index : MASKED_SLOTS_MAX - MASKED_SLOTS_MIN));
    spare -= ((DeceptusU32)plain_cells.slots - PLAIN_SLOTS_MIN) * PLAIN_CELL_BYTES +
-            ((DeceptusU32)masked_cells.sets - CELL_SETS_MIN) * MASKED_SET_BYTES;
+            ((DeceptusU32)masked_cells.slots - MASKED_SLOTS_MIN) * MASKED_CELL_BYTES;
    plain_cells.pixels = (DeceptusU16*)memory;
    memory += (DeceptusU32)plain_cells.slots * PLAIN_CELL_BYTES;
    masked_cells.pixels = (DeceptusU16*)memory;
-   memory += (DeceptusU32)masked_cells.sets * CELL_WORDS * 8;
-   masked_cells.keys = (DeceptusU16*)memory;
-   memory += (DeceptusU32)masked_cells.sets * 2 * MASKED_KEY_WORDS * 2;
-   masked_cells.recent = memory;
-   memory += (DeceptusU32)masked_cells.sets * 2;
-   /* the plain cell tables are cpu-only: non-chip scratch when it has room beside the minimum banks. */
-   tables = ((DeceptusU32)tiles->cells + plain_cells.slots) * 2;
+   memory += (DeceptusU32)masked_cells.slots * MASKED_CELL_BYTES;
+   /* the cell tables are cpu-only: non-chip scratch when it has room beside the minimum banks. */
+   tables = ((DeceptusU32)tiles->cells + plain_cells.slots + tiles->masked + masked_cells.slots) * 2;
    if (cache_size >= minimum + tables)
    {
       plain_cells.slot_of = (DeceptusU16*)cache_memory;
@@ -2858,6 +2811,8 @@ ROOM_CODE void amigaOpeningVideoReset(void)
       return;
    }
    plain_cells.owner = plain_cells.slot_of + tiles->cells;
+   masked_cells.slot_of = plain_cells.owner + plain_cells.slots;
+   masked_cells.owner = masked_cells.slot_of + tiles->masked;
    resetCells();
    /* the decoded-bank cache takes whichever scratch is larger; a minimal non-chip remainder must not
       strand the Chip RAM left over after the blitter buffers. */
@@ -2897,7 +2852,7 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    }
    memset(color_cache.slot_of, 0, sizeof(color_cache.slot_of));
    memset(mask_cache.slot_of, 0, sizeof(mask_cache.slot_of));
-   amiga_debug[31] = ((DeceptusU32)plain_cells.slots << 16) | masked_cells.sets; /* plain cells, masked sets */
+   amiga_debug[31] = ((DeceptusU32)plain_cells.slots << 16) | masked_cells.slots; /* plain and masked cells */
    amiga_debug[29] = ((DeceptusU32)color_cache.count << 16) | ((DeceptusU32)mask_cache.count << 8) | (sprite_arena_bytes >> 10);
    memset(windows, 0, sizeof(windows));
    copper_built[0] = copper_built[1] = 0;
@@ -2908,7 +2863,7 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    memset(previous_frames, 0, sizeof(previous_frames));
    data = amigaRoomTileAnimations(&size);
    start = 8 + ((DeceptusU32)graphics->clip_count + 1) * 4;
-   if (!data || size < start || data[0] != 'A' || data[1] != 'A' || data[2] != '0' || data[3] != '2' ||
+   if (!data || size < start || data[0] != 'A' || data[1] != 'A' || data[2] != '0' || data[3] != '3' ||
        readWord(data + 4) != graphics->clip_count || graphics->clip_count > AMIGA_OPENING_CLIPS || readLong(data + 8))
    {
       error = 1;
@@ -2943,9 +2898,7 @@ ROOM_CODE void amigaOpeningVideoReset(void)
       for (index = 0; index < cells * clips[clip].clip.frames; ++index)
       {
          record = clips[clip].cells + index * CLIP_CELL_BYTES;
-         if (readWord(record) >= tiles->colors || readWord(record + 2) >= tiles->colors || readWord(record + 4) >= tiles->colors ||
-             readWord(record + 6) >= tiles->colors || readWord(record + 8) >= tiles->masks || readWord(record + 10) >= tiles->masks ||
-             readWord(record + 12) >= tiles->masks || readWord(record + 14) >= tiles->masks)
+         if (readWord(record) >= tiles->masked)
          {
             error = 1;
             amiga_debug[30] = 11; /* failure site */
@@ -3275,7 +3228,7 @@ static DeceptusU16 uiSignature(const DeceptusAdventure* game)
 
 DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFrame* frame)
 {
-   DeceptusU16 index, count, clip, signature, run_end, run_cell, color_ids[4], mask_ids[4];
+   DeceptusU16 index, count, clip, signature, run_end, run_cell;
    DeceptusU8* mark;
 #ifdef AMIGA_PERFCOUNT
    DeceptusU32 draw_started;
@@ -3412,9 +3365,9 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
       x = (DeceptusI16)(index - y * SURFACE_COLUMNS);
       x += windows[draw_buffer].column;
       y += windows[draw_buffer].row;
-      if (*mark == 2 && x >= 0 && y >= 0 && amigaTileArchiveCell(tiles, (DeceptusU16)x, (DeceptusU16)y, color_ids, mask_ids))
+      if ((*mark == 2) && (x >= 0) && (y >= 0) && (x < (DeceptusI16)tiles->columns) && (y < (DeceptusI16)tiles->rows))
       {
-         maskedTile(x, y, color_ids, mask_ids);
+         maskedTile(x, y, amigaTileArchiveForegroundId(tiles, (DeceptusU16)x, (DeceptusU16)y));
       }
       for (clip = 0; clipCovered(1, x, y) && clip < graphics->clip_count; ++clip)
       {
