@@ -2072,16 +2072,62 @@ static DeceptusU8 foregroundCellMask(DeceptusI16 column, DeceptusI16 row, Decept
    return 1;
 }
 
+/* the player spans at most SPRITE_PAIRS + 1 cell columns and moves a few pixels per picture, so the
+   foreground masks of the cells around him are kept between pictures, one slot per column and row
+   modulo the cache size. */
+#define FOREGROUND_CACHE_SIDE 4
+#define FOREGROUND_CACHE_SLOTS (FOREGROUND_CACHE_SIDE * FOREGROUND_CACHE_SIDE)
+typedef char foreground_cache_spans_sprite[(SPRITE_PAIRS + 1 <= FOREGROUND_CACHE_SIDE) ? 1 : -1];
+/* no map cell lies at row -1, so a slot holding it is empty. */
+#define FOREGROUND_CACHE_EMPTY (-1)
+
+typedef struct AmigaForegroundCell
+{
+   DeceptusI16 column, row;
+   DeceptusU16 present;
+   DeceptusU16 scanlines[16];
+} AmigaForegroundCell;
+
+/* lives in room scratch beside the cell tables: static memory is short at startup. */
+static AmigaForegroundCell* foreground_cells;
+
+static void forgetForegroundCells(void)
+{
+   DeceptusU8 slot;
+   for (slot = 0; slot < FOREGROUND_CACHE_SLOTS; ++slot)
+   {
+      foreground_cells[slot].row = FOREGROUND_CACHE_EMPTY;
+   }
+}
+
+/* the cached foreground of the cell at column, row; its present field is 0 when it has none. */
+static const AmigaForegroundCell* foregroundCell(DeceptusI16 column, DeceptusI16 row)
+{
+   AmigaForegroundCell* cell;
+   cell = &foreground_cells[((row & (FOREGROUND_CACHE_SIDE - 1)) * FOREGROUND_CACHE_SIDE) + (column & (FOREGROUND_CACHE_SIDE - 1))];
+   if ((cell->column != column) || (cell->row != row))
+   {
+      cell->column = column;
+      cell->row = row;
+      cell->present = foregroundCellMask(column, row, cell->scanlines);
+   }
+   return cell;
+}
+
+/* clears the pixels under mask in one line of both channels of a sprite pair. */
+static void clearSpriteLine(DeceptusU16* low, DeceptusU16* high, DeceptusU16 mask)
+{
+   mask = (DeceptusU16)~mask;
+   low[0] &= mask;
+   low[1] &= mask;
+   high[0] &= mask;
+   high[1] &= mask;
+}
+
 /* clears the pixels under mask in one line of a pair of the player's sprite channels. */
 static void clearSpritePixels(DeceptusU16 line, DeceptusU16 pair, DeceptusU16 mask)
 {
-   DeceptusU16 *low, *high;
-   low = sprite_dma[draw_buffer][pair * 2] + 2 + line * 2;
-   high = sprite_dma[draw_buffer][pair * 2 + 1] + 2 + line * 2;
-   low[0] &= (DeceptusU16)~mask;
-   low[1] &= (DeceptusU16)~mask;
-   high[0] &= (DeceptusU16)~mask;
-   high[1] &= (DeceptusU16)~mask;
+   clearSpriteLine(sprite_dma[draw_buffer][pair * 2] + 2 + line * 2, sprite_dma[draw_buffer][pair * 2 + 1] + 2 + line * 2, mask);
 }
 
 /* the player's hardware sprite is drawn in front of the whole playfield, so foreground tiles cannot
@@ -2089,8 +2135,7 @@ static void clearSpritePixels(DeceptusU16 line, DeceptusU16 pair, DeceptusU16 ma
    the sprite start at screen row y; its pairs of channels cover 16 columns each from screen column x. */
 static void hideSpriteBehindForeground(DeceptusI16 x, DeceptusI16 y, DeceptusU16 lines, DeceptusU16 pairs)
 {
-   DeceptusU16 cells[SPRITE_PAIRS + 1][16];
-   DeceptusU8 present[SPRITE_PAIRS + 1];
+   const AmigaForegroundCell* cells[SPRITE_PAIRS + 1];
    const DeceptusU16 *left, *right;
    DeceptusU16 *low, *high;
    DeceptusU16 line, band, step, pair, mask, shift, back;
@@ -2118,8 +2163,8 @@ static void hideSpriteBehindForeground(DeceptusI16 x, DeceptusI16 y, DeceptusU16
       covered = 0;
       for (pair = 0; pair <= pairs; ++pair)
       {
-         present[pair] = foregroundCellMask((DeceptusI16)(column + pair), row, cells[pair]);
-         covered |= present[pair];
+         cells[pair] = foregroundCell((DeceptusI16)(column + pair), row);
+         covered |= (DeceptusU8)cells[pair]->present;
       }
       if (!covered)
       {
@@ -2135,28 +2180,42 @@ static void hideSpriteBehindForeground(DeceptusI16 x, DeceptusI16 y, DeceptusU16
          over two cells without foreground are skipped whole. */
       for (pair = 0; pair < pairs; ++pair)
       {
-         left = present[pair] ? cells[pair] + scan : 0;
-         right = (shift && present[pair + 1]) ? cells[pair + 1] + scan : 0;
-         if (!left && !right)
-         {
-            continue;
-         }
+         left = cells[pair]->present ? cells[pair]->scanlines + scan : 0;
+         right = (shift && cells[pair + 1]->present) ? cells[pair + 1]->scanlines + scan : 0;
          low = sprite_dma[draw_buffer][pair * 2] + 2 + line * 2;
          high = sprite_dma[draw_buffer][pair * 2 + 1] + 2 + line * 2;
-         for (step = 0; step < band; ++step, low += 2, high += 2)
+         /* one loop per case keeps the tests out of the per-line work. */
+         if (left && right)
          {
-            mask = left ? (DeceptusU16)(left[step] << shift) : 0;
-            if (right)
+            for (step = 0; step < band; ++step, low += 2, high += 2)
             {
-               mask |= (DeceptusU16)(right[step] >> back);
+               mask = (DeceptusU16)((DeceptusU16)(left[step] << shift) | (right[step] >> back));
+               if (mask)
+               {
+                  clearSpriteLine(low, high, mask);
+               }
             }
-            if (mask)
+         }
+         else if (left)
+         {
+            for (step = 0; step < band; ++step, low += 2, high += 2)
             {
-               mask = (DeceptusU16)~mask;
-               low[0] &= mask;
-               low[1] &= mask;
-               high[0] &= mask;
-               high[1] &= mask;
+               mask = (DeceptusU16)(left[step] << shift);
+               if (mask)
+               {
+                  clearSpriteLine(low, high, mask);
+               }
+            }
+         }
+         else if (right)
+         {
+            for (step = 0; step < band; ++step, low += 2, high += 2)
+            {
+               mask = (DeceptusU16)(right[step] >> back);
+               if (mask)
+               {
+                  clearSpriteLine(low, high, mask);
+               }
             }
          }
       }
@@ -2841,17 +2900,19 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    memory += (DeceptusU32)plain_cells.slots * PLAIN_CELL_BYTES;
    masked_cells.pixels = (DeceptusU16*)memory;
    memory += (DeceptusU32)masked_cells.slots * MASKED_CELL_BYTES;
-   /* the cell tables are cpu-only: non-chip scratch when it has room beside the minimum banks. */
-   tables = ((DeceptusU32)tiles->cells + plain_cells.slots + tiles->masked + masked_cells.slots) * 2;
+   /* the cell tables and the foreground cells around the player are cpu-only: non-chip scratch when
+      it has room beside the minimum banks. */
+   tables = sizeof(AmigaForegroundCell) * FOREGROUND_CACHE_SLOTS +
+            ((DeceptusU32)tiles->cells + plain_cells.slots + tiles->masked + masked_cells.slots) * 2;
    if (cache_size >= minimum + tables)
    {
-      plain_cells.slot_of = (DeceptusU16*)cache_memory;
+      foreground_cells = (AmigaForegroundCell*)cache_memory;
       cache_memory += tables;
       cache_size -= tables;
    }
    else if (spare >= tables)
    {
-      plain_cells.slot_of = (DeceptusU16*)memory;
+      foreground_cells = (AmigaForegroundCell*)memory;
       memory += tables;
       spare -= tables;
    }
@@ -2862,10 +2923,12 @@ ROOM_CODE void amigaOpeningVideoReset(void)
       amiga_debug[30] = 14; /* failure site */
       return;
    }
+   plain_cells.slot_of = (DeceptusU16*)(foreground_cells + FOREGROUND_CACHE_SLOTS);
    plain_cells.owner = plain_cells.slot_of + tiles->cells;
    masked_cells.slot_of = plain_cells.owner + plain_cells.slots;
    masked_cells.owner = masked_cells.slot_of + tiles->masked;
    resetCells();
+   forgetForegroundCells();
    /* the decoded-bank cache takes whichever scratch is larger; a minimal non-chip remainder must not
       strand the Chip RAM left over after the blitter buffers. */
    if (cache_size < minimum)
