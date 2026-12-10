@@ -58,12 +58,28 @@ typedef struct AmigaNativeBob
 {
    AmigaGraphicsSprite graphic;
    DeceptusI16 x, y;
+   DeceptusU16 resource;
+   /* left in place on the page: one more than the index of its entry in the page's drawn list, 0 when drawn. */
+   DeceptusU8 kept;
 } AmigaNativeBob;
+
+/* flags of a page's drawn-list entry. SAVED_WHOLE: the bob lay wholly inside the page's window.
+   SAVED_IN_PLACE: the bob was left in place, so no background is saved and removing it repaints its cells.
+   SAVED_MATCHED: while the page is drawn, a bob of this picture stays on the page in this entry's place. */
+#define SAVED_FLIP 1
+#define SAVED_WHOLE 2
+#define SAVED_IN_PLACE 4
+#define SAVED_MATCHED 8
+/* while the page is drawn: the entry lies wholly inside this picture's window too. */
+#define SAVED_RESIDENT 16
 
 typedef struct AmigaSavedBob
 {
    DeceptusU16 offset, width, rows, pixels;
    DeceptusRect bounds;
+   DeceptusU16 resource;
+   /* bob: for an entry left in place, the index of its bob in this picture's list. */
+   DeceptusU8 flags, bob;
 } AmigaSavedBob;
 
 static volatile struct Custom* const hardware = (struct Custom*)0xdff000;
@@ -114,6 +130,8 @@ static const DeceptusU16* box_palette;
 /* box code runs once per page turn, not per frame: kept out of line and small, because every byte
    of code comes out of the memory the room data needs. */
 #define BOX_CODE __attribute__((noinline, optimize("Os")))
+/* the per-picture bookkeeping of bobs left in place: a few hundred cycles, so size wins over speed. */
+#define KEPT_BOB_CODE __attribute__((noinline, optimize("Os")))
 static DeceptusU16 box_page = BOX_NO_PAGE;
 static DeceptusU8 box_visible;
 /* per list: its constant moves are in place for the current room (cleared at reset). */
@@ -1386,6 +1404,8 @@ static DeceptusU8 requestBob(void* context, const DeceptusSpriteAppearance* appe
       return 1;
    }
    bob = &bobs[bob_count];
+   bob->resource = resource;
+   bob->kept = 0;
    if (!amigaGraphicsAcceptedSpriteInfo(graphics, resource, appearance->flip_x, &bob->graphic))
    {
       return 0;
@@ -1623,6 +1643,7 @@ static void drawBob(const AmigaNativeBob* bob)
    DeceptusU16 rows, words;
    DeceptusU32 needed, plane_words, skip;
    const DeceptusU16* sprite;
+   DeceptusU8 whole;
    bounds.x = bob->x;
    bounds.y = bob->y;
    right = bob->x + bob->graphic.width;
@@ -1665,6 +1686,10 @@ static void drawBob(const AmigaNativeBob* bob)
    saved->width = words;
    saved->rows = rows;
    saved->pixels = saved_used[draw_buffer];
+   saved->resource = bob->resource;
+   whole = (bounds.x == bob->x) && (bounds.y == bob->y) && (bounds.width == (DeceptusI16)bob->graphic.width) &&
+           (bounds.height == (DeceptusI16)bob->graphic.height);
+   saved->flags = (DeceptusU8)((bob->graphic.flip ? SAVED_FLIP : 0) | (whole ? SAVED_WHOLE : 0));
    copyRows(saved->offset, saved_pixels[draw_buffer] + saved->pixels, words, rows, 0);
    saved_used[draw_buffer] += (DeceptusU16)needed;
    sprite = bobPixels(&bob->graphic);
@@ -3253,6 +3278,243 @@ static DeceptusU16 uiSignature(const DeceptusAdventure* game)
    return signature;
 }
 
+/* bobs left in place: a bob drawn on this page last time with the same frame at the same spot, wholly
+   inside the page's window then and now, is still on the page, with the static foreground over it. it
+   stays unless something else changes under or over it: a bob that is removed, moved or drawn anew
+   overlapping it (they would be drawn out of order), or a repainted cell under it. that saves its
+   background save, blit, foreground repair and restore - most room mechanisms stand still. */
+static void bobBounds(const AmigaNativeBob* bob, DeceptusRect* bounds)
+{
+   bounds->x = bob->x;
+   bounds->y = bob->y;
+   bounds->width = (DeceptusI16)bob->graphic.width;
+   bounds->height = (DeceptusI16)bob->graphic.height;
+}
+
+/* in whole 16-pixel columns: a bob's background is saved and restored a word wide. */
+static DeceptusU8 rectanglesOverlap(const DeceptusRect* first, const DeceptusRect* second)
+{
+   return (first->y < second->y + second->height) && (second->y < first->y + first->height) &&
+          (tileFloor(first->x) <= tileFloor(second->x + second->width - 1)) &&
+          (tileFloor(second->x) <= tileFloor(first->x + first->width - 1));
+}
+
+/* inside the window this picture paints: the one markRectangle uses. */
+static DeceptusU8 isWhollyResident(const DeceptusRect* bounds)
+{
+   DeceptusI16 left, top;
+   left = (DeceptusI16)((tileFloor(camera_x) - 1) * 16);
+   top = (DeceptusI16)(tileFloor(camera_y) * 16);
+   return (bounds->x >= left) && (bounds->y >= top) && (bounds->x + bounds->width <= left + SURFACE_COLUMNS * 16) &&
+          (bounds->y + bounds->height <= top + TILE_ROWS * 16);
+}
+
+static DeceptusU8 isSameBob(const AmigaSavedBob* saved, const AmigaNativeBob* bob)
+{
+   return (saved->resource == bob->resource) && (saved->bounds.x == bob->x) && (saved->bounds.y == bob->y) &&
+          (((saved->flags & SAVED_FLIP) != 0) == (bob->graphic.flip != 0));
+}
+
+static void keepBob(DeceptusU8 page, DeceptusU16 entry, DeceptusU16 index)
+{
+   saved_bobs[page][entry].flags |= SAVED_MATCHED;
+   bobs[index].kept = (DeceptusU8)(entry + 1);
+}
+
+static void releaseBob(DeceptusU8 page, AmigaNativeBob* bob)
+{
+   saved_bobs[page][bob->kept - 1].flags &= (DeceptusU8)~SAVED_MATCHED;
+   bob->kept = 0;
+}
+
+/* a kept bob must not overlap anything drawn or removed this picture: releasing one can expose another. */
+static KEPT_BOB_CODE DeceptusU8 overlapsChange(DeceptusU8 page, const DeceptusRect* bounds, DeceptusU16 count)
+{
+   const AmigaSavedBob* saved;
+   DeceptusRect other;
+   DeceptusU16 index;
+   for (index = 0; index < count; ++index)
+   {
+      saved = &saved_bobs[page][index];
+      if (!(saved->flags & SAVED_MATCHED) && rectanglesOverlap(bounds, &saved->bounds))
+      {
+         return 1;
+      }
+   }
+   for (index = 0; index < bob_count; ++index)
+   {
+      if (bobs[index].kept)
+      {
+         continue;
+      }
+      bobBounds(&bobs[index], &other);
+      if (rectanglesOverlap(bounds, &other))
+      {
+         return 1;
+      }
+   }
+   if (!item_bob_used)
+   {
+      return 0;
+   }
+   bobBounds(&item_bob, &other);
+   return rectanglesOverlap(bounds, &other);
+}
+
+/* a page's list holds the bobs left in place, then the drawn ones, each run in the order of this picture's
+   list from its end: a scene that changed little lists them alike, so each bob is looked for just past the
+   last match in each run. a bob found nowhere near is drawn, which is always right. */
+#define MATCH_REACH 4
+
+static KEPT_BOB_CODE DeceptusU8 matchInRun(DeceptusU8 page, DeceptusU16* cursor, DeceptusU16 end, DeceptusU16 index)
+{
+   const AmigaSavedBob* saved;
+   DeceptusU16 entry, last;
+   last = (DeceptusU16)(*cursor + MATCH_REACH < end ? *cursor + MATCH_REACH : end);
+   for (entry = *cursor; entry < last; ++entry)
+   {
+      saved = &saved_bobs[page][entry];
+      if ((saved->flags & SAVED_RESIDENT) && isSameBob(saved, &bobs[index]))
+      {
+         keepBob(page, entry, index);
+         *cursor = (DeceptusU16)(entry + 1);
+         return 1;
+      }
+   }
+   return 0;
+}
+
+/* for page, the page drawn next. */
+static KEPT_BOB_CODE void findKeptBobs(DeceptusU8 page)
+{
+   AmigaSavedBob* saved;
+   DeceptusRect bounds;
+   DeceptusU16 entry, index, count, in_place, in_place_cursor, drawn_cursor;
+   DeceptusU8 released;
+   count = saved_counts[page];
+   in_place = 0;
+   for (entry = 0; entry < count; ++entry)
+   {
+      saved = &saved_bobs[page][entry];
+      saved->flags &= (DeceptusU8)~(SAVED_MATCHED | SAVED_RESIDENT);
+      if (saved->flags & SAVED_IN_PLACE)
+      {
+         in_place = (DeceptusU16)(entry + 1);
+      }
+      if (windows[page].valid && (saved->flags & SAVED_WHOLE) && isWhollyResident(&saved->bounds))
+      {
+         saved->flags |= SAVED_RESIDENT;
+      }
+   }
+   in_place_cursor = 0;
+   drawn_cursor = in_place;
+   for (index = bob_count; index; --index)
+   {
+      if (!matchInRun(page, &in_place_cursor, in_place, (DeceptusU16)(index - 1)))
+      {
+         (void)matchInRun(page, &drawn_cursor, count, (DeceptusU16)(index - 1));
+      }
+   }
+   do
+   {
+      released = 0;
+      for (index = 0; index < bob_count; ++index)
+      {
+         if (!bobs[index].kept)
+         {
+            continue;
+         }
+         bobBounds(&bobs[index], &bounds);
+         if (overlapsChange(page, &bounds, count))
+         {
+            releaseBob(page, &bobs[index]);
+            released = 1;
+         }
+      }
+   } while (released);
+}
+
+static DeceptusU8 isRectangleDirty(const DeceptusRect* rectangle)
+{
+   DeceptusI16 x, y, left, top, right, bottom, column, row;
+   column = (DeceptusI16)(tileFloor(camera_x) - 1);
+   row = tileFloor(camera_y);
+   left = (DeceptusI16)(tileFloor(rectangle->x) - column);
+   top = (DeceptusI16)(tileFloor(rectangle->y) - row);
+   right = (DeceptusI16)(tileFloor(rectangle->x + rectangle->width - 1) - column);
+   bottom = (DeceptusI16)(tileFloor(rectangle->y + rectangle->height - 1) - row);
+   for (y = top; y <= bottom; ++y)
+   {
+      for (x = left; x <= right; ++x)
+      {
+         if (dirty[y * SURFACE_COLUMNS + x])
+         {
+            return 1;
+         }
+      }
+   }
+   return 0;
+}
+
+/* the page's drawn list after the restore: the kept bobs first, with no saved background. */
+static KEPT_BOB_CODE void listKeptBobs(void)
+{
+   AmigaSavedBob* saved;
+   DeceptusU16 index;
+   for (index = bob_count; index--;)
+   {
+      if (!bobs[index].kept)
+      {
+         continue;
+      }
+      saved = &saved_bobs[draw_buffer][saved_counts[draw_buffer]];
+      bobBounds(&bobs[index], &saved->bounds);
+      saved->resource = bobs[index].resource;
+      saved->flags = (DeceptusU8)(SAVED_WHOLE | SAVED_IN_PLACE | (bobs[index].graphic.flip ? SAVED_FLIP : 0));
+      saved->bob = (DeceptusU8)index;
+      bobs[index].kept = (DeceptusU8)(++saved_counts[draw_buffer]);
+   }
+}
+
+/* once every cell to repaint is marked: a kept bob over one is drawn after all, its whole area repainted
+   first; drawing it can in turn overlap another kept bob. */
+static KEPT_BOB_CODE void releaseDirtyKeptBobs(void)
+{
+   AmigaSavedBob *saved, *other;
+   DeceptusU16 entry, test;
+   DeceptusU8 released;
+   do
+   {
+      released = 0;
+      for (entry = 0; entry < saved_counts[draw_buffer]; ++entry)
+      {
+         saved = &saved_bobs[draw_buffer][entry];
+         if (!isRectangleDirty(&saved->bounds))
+         {
+            continue;
+         }
+         markRectangle(&saved->bounds, 0, 1);
+         bobs[saved->bob].kept = 0;
+         for (test = 0; test < saved_counts[draw_buffer]; ++test)
+         {
+            other = &saved_bobs[draw_buffer][test];
+            if ((test != entry) && rectanglesOverlap(&saved->bounds, &other->bounds))
+            {
+               markRectangle(&other->bounds, 0, 1);
+            }
+         }
+         /* the last entry takes its place. */
+         *saved = saved_bobs[draw_buffer][--saved_counts[draw_buffer]];
+         if (entry < saved_counts[draw_buffer])
+         {
+            bobs[saved->bob].kept = (DeceptusU8)(entry + 1);
+         }
+         released = 1;
+         break;
+      }
+   } while (released);
+}
+
 DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFrame* frame)
 {
    DeceptusU16 index, count, clip, signature, run_end, run_cell;
@@ -3300,6 +3562,8 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
       return 0;
    }
    AMIGA_PERF(amigaPerfPhase(11);)
+   /* touches no page: while the previous page still waits to be shown. */
+   findKeptBobs((DeceptusU8)(draw_buffer ^ 1));
    if (pending_buffer >= 0)
    {
       AmigaScrollWindow ahead;
@@ -3323,10 +3587,20 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    while (saved_counts[draw_buffer])
    {
       saved = &saved_bobs[draw_buffer][--saved_counts[draw_buffer]];
+      if (saved->flags & SAVED_MATCHED)
+      {
+         continue;
+      }
+      if (saved->flags & SAVED_IN_PLACE)
+      {
+         markRectangle(&saved->bounds, 0, 1);
+         continue;
+      }
       /* saved pixels already contain the foreground. */
       copyRows(saved->offset, saved_pixels[draw_buffer] + saved->pixels, saved->width, saved->rows, 1);
    }
    saved_used[draw_buffer] = 0;
+   listKeptBobs();
    AMIGA_PERF(amigaPerfPhase(13);) /* bob restore */
    if (!amigaScrollSurfaceVisitRuns(&surface, &windows[draw_buffer], camera_x, camera_y, paintRun, 0))
    {
@@ -3350,6 +3624,7 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
       }
    }
    markAnimatedCells();
+   releaseDirtyKeptBobs();
    for (count = 0; count < dirty_count; count = run_end)
    {
       /* marks come from rectangles: neighbours later in the list paint as one run. */
@@ -3378,7 +3653,10 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    AMIGA_PERF(amigaPerfPhase(11);)
    for (index = bob_count; index; --index)
    {
-      drawBob(&bobs[index - 1]);
+      if (!bobs[index - 1].kept)
+      {
+         drawBob(&bobs[index - 1]);
+      }
    }
    AMIGA_PERF(amigaPerfPhase(12);)
    /* the cpu restores foreground over cells the last bob blit may still be writing. */
