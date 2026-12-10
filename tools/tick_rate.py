@@ -9,7 +9,7 @@ import math
 
 DEFAULT_TICK_HZ = 60
 # the tick rates platforms build for: content is checked against each one when it is imported.
-SUPPORTED_TICK_RATES = (60, 50)
+SUPPORTED_TICK_RATES = (60, 50, 25)
 
 
 def acceleration(per_second_squared, tick_hz):
@@ -43,3 +43,16 @@ def clip_timing(clip, tick_hz):
         result.append(max(1, ticks_end - previous))
         previous = ticks_end
     return frame_ticks, result
+
+
+def resample_steps(steps, tick_hz):
+    """Route input steps recorded as (ticks at 60 Hz, buttons) for tick_hz: each step ends at the tick
+    nearest its end in real time, and a step that had ticks keeps at least one, so no press is lost."""
+    result, end, previous = [], 0, 0
+    for ticks, buttons in steps:
+        end += ticks
+        length = round(end * tick_hz / 60) - previous
+        length = max(1, length) if ticks else 0
+        result.append([length, buttons])
+        previous += length
+    return result

@@ -2,6 +2,9 @@
 #include "deceptus/physics.h"
 #include "deceptus/tickrate.h"
 
+/* the longest move one piece of a body's movement makes: less than one collision cell. */
+#define PIECE_MAX (DECEPTUS_FIXED(DECEPTUS_CELL_SIZE) - 1)
+
 DeceptusI16 deceptusFloor(DeceptusFixed value)
 {
    if (value >= 0)
@@ -158,7 +161,7 @@ DeceptusU8 deceptusBodyClear(
    return 1;
 }
 
-void deceptusMoveHorizontalDynamic(
+static void moveHorizontalPiece(
    const DeceptusRoom* room,
    DeceptusEntity* entity,
    DeceptusU8 half_width,
@@ -196,7 +199,7 @@ void deceptusMoveHorizontalDynamic(
    entity->x = stopAtBoxes(entity, mechanisms, velocity_x, next_x, half_width, height);
 }
 
-void deceptusMoveVerticalDynamic(
+static void moveVerticalPiece(
    const DeceptusRoom* room,
    DeceptusEntity* entity,
    DeceptusU8 half_width,
@@ -237,6 +240,70 @@ void deceptusMoveVerticalDynamic(
       }
    }
    entity->y = next_y;
+}
+
+/* a piece checks only the cells where it ends, so a move of a cell or more, as at a low tick rate, goes in
+   pieces of less than a cell and never passes through a wall, floor or platform one cell thick. a slower
+   move is one piece, unchanged. */
+static DeceptusFixed nextPiece(DeceptusFixed remaining)
+{
+   if (remaining > PIECE_MAX)
+   {
+      return PIECE_MAX;
+   }
+   if (remaining < -PIECE_MAX)
+   {
+      return -PIECE_MAX;
+   }
+   return remaining;
+}
+
+void deceptusMoveHorizontalDynamic(
+   const DeceptusRoom* room,
+   DeceptusEntity* entity,
+   DeceptusU8 half_width,
+   DeceptusU8 height,
+   const DeceptusMechanismSet* mechanisms
+)
+{
+   DeceptusFixed velocity_x, remaining;
+   velocity_x = entity->velocity_x;
+   remaining = velocity_x;
+   do
+   {
+      entity->velocity_x = nextPiece(remaining);
+      remaining -= entity->velocity_x;
+      moveHorizontalPiece(room, entity, half_width, height, mechanisms);
+      if (entity->velocity_x == 0)
+      {
+         return;
+      }
+   } while (remaining != 0);
+   entity->velocity_x = velocity_x;
+}
+
+void deceptusMoveVerticalDynamic(
+   const DeceptusRoom* room,
+   DeceptusEntity* entity,
+   DeceptusU8 half_width,
+   DeceptusU8 height,
+   const DeceptusMechanismSet* mechanisms
+)
+{
+   DeceptusFixed velocity_y, remaining;
+   velocity_y = entity->velocity_y;
+   remaining = velocity_y;
+   do
+   {
+      entity->velocity_y = nextPiece(remaining);
+      remaining -= entity->velocity_y;
+      moveVerticalPiece(room, entity, half_width, height, mechanisms);
+      if ((entity->velocity_y == 0) && (velocity_y != 0))
+      {
+         return;
+      }
+   } while (remaining != 0);
+   entity->velocity_y = velocity_y;
 }
 
 void deceptusMoveHorizontal(const DeceptusRoom* room, DeceptusEntity* entity, DeceptusU8 half_width, DeceptusU8 height)

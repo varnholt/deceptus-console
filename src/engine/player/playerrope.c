@@ -15,8 +15,9 @@
 #define ROPE_CYCLE_TICKS DECEPTUS_TICKS_MS(183)
 #define ROPE_SECOND_FRAME_TICKS DECEPTUS_TICKS_MS(67)
 #define ROPE_THIRD_FRAME_TICKS DECEPTUS_TICKS_MS(133)
-/* a held body moves less than one collision cell per tick (include/deceptus/physics.h). */
-#define ROPE_VELOCITY_LIMIT (DECEPTUS_FIXED(DECEPTUS_CELL_SIZE) - 1)
+/* a held body moves at most 7620 sub-pixels per second, just under a cell per tick at 60 Hz. at a lower tick
+   rate a tick may move further: the move is made in pieces (include/deceptus/physics.h). */
+#define ROPE_VELOCITY_LIMIT DECEPTUS_SPEED(7620)
 
 void deceptusPlayerRopeReset(DeceptusEngine* engine)
 {

@@ -10,7 +10,7 @@ import struct
 from assets import ROOT
 from content import mechanism_timing
 from enemies import tick_values
-from world_export import capped_rope, collision_data, room_tick_values, recipe_tick_hz
+from world_export import collision_data, platform_mechanism, room_tick_values, recipe_tick_hz
 
 
 # one mechanism record: '>H4h3H3B' and its timing (ROOM_MECHANISM_BYTES in roomcontent.c).
@@ -50,7 +50,7 @@ def encode_room(source, recipe):
     for mechanism in definitions:
         kind = mechanism['kind']
         values = [mechanism[name] for name in ('target_first', 'target_count', 'value')]
-        bounds, values[2] = capped_rope(mechanism, recipe)
+        bounds, values[2] = platform_mechanism(mechanism, recipe)
         payload.extend(struct.pack(
             '>H4h3H3B', mechanism['source_id'], *bounds, *values,
             constants[kind] if isinstance(kind, str) else kind,

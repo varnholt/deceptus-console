@@ -6,7 +6,7 @@ so the consoles play one precomputed cycle: silence first, then lightning, as le
 to LEVELS. A strike starts lightning at full strength. The header holds one curve per tick rate and
 picks the platform's with DECEPTUS_TICK_HZ (include/deceptus/tickrate.h).
 
-    python tools/thunderstorm_curve.py            # rewrites src/game/thunderstormcurve.h for 60 and 50 Hz
+    python tools/thunderstorm_curve.py            # rewrites src/game/thunderstormcurve.h for 60, 50 and 25 Hz
     python tools/thunderstorm_curve.py 60 50 30   # ... for the given tick rates
 """
 import math
@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / 'src/game/thunderstormcurve.h'
-TICK_RATES = (60, 50)
+TICK_RATES = (60, 50, 25)
 LIGHTNING_S, SILENCE_S, FADE_PER_S = 3.0, 5.0, 5.0
 LEVELS = 16
 

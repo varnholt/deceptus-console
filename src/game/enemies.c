@@ -24,6 +24,11 @@ static DeceptusFixed approach(DeceptusFixed current, DeceptusFixed target, Decep
 /* arrows fall 745 sub-pixels per second squared, 53/256 sub-pixel per tick per tick at 60 Hz. */
 #define ARROW_GRAVITY_256 DECEPTUS_ACCEL_256(745L)
 #define ARROW_LIFETIME_TICKS DECEPTUS_TICKS_MS(3000)
+/* a shot sweeps its path in eight steps of less than two pixels (projectileMove), and a walker moves in
+ * pieces of less than a cell (src/engine/world.c): a step may reach two cells. */
+#define STEP_LIMIT DECEPTUS_FIXED(2 * DECEPTUS_CELL_SIZE)
+/* a falling arrow stops speeding up at 7620 sub-pixels per second, just under a cell per tick at 60 Hz. */
+#define ARROW_FALL_LIMIT (DECEPTUS_SPEED(7620) < STEP_LIMIT ? DECEPTUS_SPEED(7620) : STEP_LIMIT - 1)
 /* a trap shoots 200 ms after its muzzle starts opening. */
 #define ARROW_TRAP_SHOT_TICKS DECEPTUS_TICKS_MS(200)
 
@@ -54,7 +59,7 @@ void deceptusEnemiesInit(DeceptusEngine* engine)
           ((definition->kind == DECEPTUS_ORB || definition->kind == DECEPTUS_FROG_BLUE)
               ? (!definition->animation_fps || definition->animation_fps > DECEPTUS_TICK_HZ)
               : definition->animation_fps != (definition->kind == DECEPTUS_CANNON_2 ? 16 : 20)) ||
-          definition->speed <= 0 || definition->speed >= DECEPTUS_FIXED(8))
+          definition->speed <= 0 || definition->speed >= STEP_LIMIT)
       {
          engine->content_error = 6;
          return;
@@ -359,7 +364,7 @@ static DeceptusU8 projectileMove(DeceptusEngine* engine, DeceptusProjectile* arr
       arrow->y = next_y;
       return 1;
    }
-   /* each step is less than a pixel under the shared <8px/tick limit. this
+   /* each step is less than two pixels under the <16px/tick limit (STEP_LIMIT). this
     * also catches thin dynamic floors without adding a projectile body pool. */
    for (step = 1; step <= 8; ++step)
    {
@@ -507,18 +512,13 @@ DeceptusU16 deceptusEnemiesTick(DeceptusEngine* engine)
       {
          arrow->gravity = 0;
       }
-      else if (arrow->gravity >= 256 - ARROW_GRAVITY_256)
-      {
-         arrow->gravity -= 256 - ARROW_GRAVITY_256;
-         ++arrow->velocity_y;
-      }
       else
       {
-         arrow->gravity += ARROW_GRAVITY_256;
+         arrow->velocity_y += deceptusRateStep(&arrow->gravity, ARROW_GRAVITY_256);
       }
-      if (arrow->velocity_y >= DECEPTUS_FIXED(8))
+      if (arrow->velocity_y > ARROW_FALL_LIMIT)
       {
-         arrow->velocity_y = DECEPTUS_FIXED(8) - 1;
+         arrow->velocity_y = ARROW_FALL_LIMIT;
       }
       if (!projectileMove(engine, arrow))
       {

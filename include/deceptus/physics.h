@@ -13,8 +13,9 @@ DeceptusU8 deceptusBodyClear(
    DeceptusU8 half_width,
    DeceptusU8 height
 );
-/* axis-separated swept body movement. velocities must be less than one cell
- * per tick; the caller supplies its body size and applies acceleration. */
+/* axis-separated swept body movement. a move of a cell or more per tick, as at a
+ * low tick rate, is made in pieces of less than a cell; the caller supplies its
+ * body size and applies acceleration. */
 void deceptusMoveHorizontal(const DeceptusRoom* room, DeceptusEntity* entity, DeceptusU8 half_width, DeceptusU8 height);
 void deceptusMoveVertical(const DeceptusRoom* room, DeceptusEntity* entity, DeceptusU8 half_width, DeceptusU8 height);
 void deceptusMoveHorizontalDynamic(

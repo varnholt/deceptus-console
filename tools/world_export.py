@@ -67,6 +67,28 @@ def capped_rope(mechanism, recipe):
     return bounds, capped
 
 
+def signed_byte(value):
+    return value - 256 if value > 127 else value
+
+
+def wind_force(mechanism, value, tick_hz):
+    """A wind's force at tick_hz. The import states it per 60 Hz tick, added to the velocity every tick: an
+    acceleration, so a lower tick rate adds more per tick to push as hard in real time."""
+    if mechanism['kind'] not in ('DECEPTUS_MECH_WIND', 9):
+        return value
+    force_x, force_y = (acceleration(signed_byte(part) * DEFAULT_TICK_HZ * DEFAULT_TICK_HZ, tick_hz)
+                        for part in (value & 255, value >> 8))
+    if not (-127 <= force_x <= 127 and -127 <= force_y <= 127):
+        raise ValueError(f'wind {mechanism["source_id"]}: force exceeds its byte at {tick_hz} Hz')
+    return (force_x & 255) | ((force_y & 255) << 8)
+
+
+def platform_mechanism(mechanism, recipe):
+    """A mechanism's bounds and value for the recipe's platform: grab ropes capped, wind at its tick rate."""
+    bounds, value = capped_rope(mechanism, recipe)
+    return bounds, wind_force(mechanism, value, recipe_tick_hz(recipe))
+
+
 def export_world(source, output, recipe):
     source, output = Path(source), Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -81,7 +103,7 @@ def export_world(source, output, recipe):
     if definitions:
         lines += ['static const DeceptusMechanismDef room_mechanisms[] = {']
         for definition in definitions:
-            bounds, value = capped_rope(definition, recipe)
+            bounds, value = platform_mechanism(definition, recipe)
             bounds = ', '.join(map(str, bounds))
             lines.append(f"    {{{definition['source_id']}, {{{bounds}}}, {definition['target_first']}, "
                          f"{definition['target_count']}, {value}, {definition['kind']}, "

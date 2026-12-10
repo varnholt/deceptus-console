@@ -4,14 +4,32 @@
 #include "deceptus/physics.h"
 #include "deceptus/tickrate.h"
 
-/* the rope's gravity in rooms that set no player gravity, in sub-pixels per second squared
-   (include/deceptus/tickrate.h), and the same per tick rounded to whole sub-pixels. */
-#define ROPE_GRAVITY_256 DECEPTUS_ACCEL_256(14400L)
-#define ROPE_GRAVITY_TICK ((ROPE_GRAVITY_256 + 128) >> 8)
+/* a rope node gets the gravity per tick a 60 Hz tick gives, at any tick rate: each tick stretches the links
+   by the gravity of a tick and the solve takes back only part of it, so the rope hangs longer the more
+   gravity a tick carries. 60 Hz gravity per tick keeps the rope's length and shape; a free rope then swings
+   slower in real time at lower rates, a player on it does not (src/engine/player/playerrope.c). */
+#define ROPE_SHAPE_HZ 60L
+/* the gravity in rooms that set no player gravity: 14400 sub-pixels per second squared, 4 per 60 Hz tick. */
+#define ROPE_GRAVITY_TICK ((14400L + ROPE_SHAPE_HZ * ROPE_SHAPE_HZ / 2) / (ROPE_SHAPE_HZ * ROPE_SHAPE_HZ))
 /* the rope loses a tenth of its speed once a second. */
 #define ROPE_DAMPING_TICKS DECEPTUS_TICKS_MS(1000)
 /* a node moves less than one collision cell per tick (include/deceptus/physics.h). */
 #define ROPE_NODE_LIMIT (DECEPTUS_FIXED(DECEPTUS_CELL_SIZE) - 1)
+
+/* the room's player gravity per tick, at 60 Hz ticks (ROPE_SHAPE_HZ). */
+static DeceptusI16 ropeGravity(const DeceptusEngine* engine)
+{
+   if (engine->room->player_gravity == 0)
+   {
+      return ROPE_GRAVITY_TICK;
+   }
+   if (DECEPTUS_TICK_HZ == ROPE_SHAPE_HZ)
+   {
+      return engine->room->player_gravity;
+   }
+   return (DeceptusI16)(((long)engine->room->player_gravity * DECEPTUS_TICK_HZ * DECEPTUS_TICK_HZ + ROPE_SHAPE_HZ * ROPE_SHAPE_HZ / 2) /
+                        (ROPE_SHAPE_HZ * ROPE_SHAPE_HZ));
+}
 
 /* exact 16x16 products where both factors fit; 16-bit cpus otherwise pay a 32-bit multiply call. */
 static DeceptusU32 square(DeceptusI32 value)
@@ -358,7 +376,7 @@ DeceptusU8 deceptusGrabRopesInit(DeceptusEngine* engine)
       rope->dynamic_solids = ropeDynamicSolids(engine, definition);
       /* the rope starts hanging at rest: each link is stretched by half the gravity per node below
          it, the shape the tick settles into after many seconds of bouncing from unstretched links. */
-      gravity = engine->room->player_gravity ? engine->room->player_gravity : ROPE_GRAVITY_TICK;
+      gravity = (DeceptusU8)ropeGravity(engine);
       rest = (DeceptusFixed)(definition->bounds.height * 16 / rope->node_count);
       rope->x[0] = rope->previous_x[0] = DECEPTUS_FIXED(definition->bounds.x);
       rope->y[0] = rope->previous_y[0] = DECEPTUS_FIXED(definition->bounds.y) + 8;
@@ -407,8 +425,7 @@ void deceptusGrabRopesTick(DeceptusEngine* engine)
          before[2][node] = rope->previous_x[node];
          before[3][node] = rope->previous_y[node];
       }
-      gravity = engine->room->player_gravity ? engine->room->player_gravity
-                                             : deceptusRateStep(&rope->gravity_fraction, ROPE_GRAVITY_256);
+      gravity = ropeGravity(engine);
       for (node = 1; node < rope->node_count; ++node)
       {
          x = rope->x[node];

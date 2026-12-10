@@ -34,8 +34,20 @@
  * jump reaches the same height, whatever fraction the ticks on the ground left. with a whole gravity per
  * tick, as at 60 Hz, the carry stays at the half and nothing changes. */
 #define GRAVITY_CARRY_HALF 128
-/* a pushed body moves less than one collision cell per tick (include/deceptus/physics.h). */
-#define FORCE_LIMIT (DECEPTUS_FIXED(DECEPTUS_CELL_SIZE) - 1)
+/* a tick at a lower rate than 60 Hz applies part of its gravity after the move instead of before it: the
+ * body then follows the path the 60 Hz simulation takes (gravity before the move drops it by half a
+ * tick's gravity per tick, and that half grows with the tick). at 60 Hz all gravity comes before the move. */
+#define GRAVITY_SHARE_SCALE 120
+#define GRAVITY_SHARE_AFTER_MOVE (60 - DECEPTUS_TICK_HZ)
+
+/* a pushed body moves at most 7620 sub-pixels per second, just under a cell per tick at 60 Hz. at a lower
+ * tick rate a tick may move further: the move is made in pieces (include/deceptus/physics.h). */
+#define FORCE_LIMIT DECEPTUS_SPEED(7620)
+
+static DeceptusI16 gravityAfterMove(DeceptusI16 gravity_step)
+{
+   return (DeceptusI16)((gravity_step * GRAVITY_SHARE_AFTER_MOVE + GRAVITY_SHARE_SCALE / 2) / GRAVITY_SHARE_SCALE);
+}
 
 static void respawn(DeceptusEngine* engine)
 {
@@ -146,7 +158,7 @@ static void updatePlayer(DeceptusEngine* engine, const DeceptusInput* input)
    static const DeceptusU8 bend_frames[18] = {0, 0, 0, 1, 1, 2, 2, 2, 3, 3, 4, 4, 5, 5, 5, 6, 6, 6};
    DeceptusEntity* player;
    DeceptusFixed target, speed;
-   DeceptusI16 direction, wall;
+   DeceptusI16 direction, wall, gravity_step, gravity_after_move;
    DeceptusU16 gravity;
    DeceptusU8 height, was_grounded, wall_checked;
    player = &engine->entities[0];
@@ -272,12 +284,14 @@ static void updatePlayer(DeceptusEngine* engine, const DeceptusInput* input)
       {
          gravity = ((DeceptusU16)engine->room->player_gravity << 8) | engine->room->player_gravity_fraction;
       }
-      player->velocity_y += deceptusRateStep(&player->gravity_fraction, gravity);
+      gravity_step = deceptusRateStep(&player->gravity_fraction, gravity);
    }
    else
    {
-      player->velocity_y += deceptusRateStep(&player->gravity_fraction, GRAVITY_256);
+      gravity_step = deceptusRateStep(&player->gravity_fraction, GRAVITY_256);
    }
+   gravity_after_move = gravityAfterMove(gravity_step);
+   player->velocity_y += gravity_step - gravity_after_move;
    if (!wall_checked && direction && !player->grounded && player->velocity_y > WALL_SLIDE_SPEED && (engine->room->skills & DECEPTUS_SKILL_WALL_JUMP))
    {
       wall = deceptusWallSide(engine->room, player, &engine->mechanisms);
@@ -294,6 +308,10 @@ static void updatePlayer(DeceptusEngine* engine, const DeceptusInput* input)
    deceptusMoveableBoxesPush(engine, player, PLAYER_HALF_WIDTH, height);
    deceptusMoveHorizontalDynamic(engine->room, player, PLAYER_HALF_WIDTH, height, &engine->mechanisms);
    deceptusMoveVerticalDynamic(engine->room, player, PLAYER_HALF_WIDTH, height, &engine->mechanisms);
+   if (!player->grounded)
+   {
+      player->velocity_y += gravity_after_move;
+   }
    if (player->grounded && !was_grounded)
    {
       deceptusEventPush(engine, DECEPTUS_EVENT_LAND);

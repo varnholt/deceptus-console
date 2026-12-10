@@ -92,7 +92,9 @@ def tick_values(definition, tick_hz):
                       idle_ticks=round(rates['idle_s'] * tick_hz))
         if kind == 'DECEPTUS_CANNON_2' and not 0 < values['period'] <= 15 * tick_hz:
             raise ValueError('cannon fire interval exceeds the bounded 15-second animation counter')
-    if not 0 < values['speed'] < 128:
+    # walkers move in pieces of less than a cell and shots sweep their path in eight steps
+    # (src/engine/world.c, src/game/enemies.c), so a step may reach two cells.
+    if not 0 < values['speed'] < 256:
         raise ValueError(f'enemy {definition["source_id"]}: speed exceeds the fixed-step contract at {tick_hz} Hz')
     if any(not 0 <= values[key] <= 65534 for key in ('time_offset', 'period')):
         raise ValueError('enemy timer exceeds the 16-bit runtime budget')

@@ -37,9 +37,9 @@ RESOURCE_CHIP_BYTES = 288 * 1024
 AMIGA_ROPE_SEGMENTS = 12
 
 
-# the simulation runs at PAL's 50 Hz: two ticks per picture at a steady 25 pictures per second. the
+# the simulation runs at 25 Hz on PAL: one tick per picture at a steady 25 pictures per second. the
 # compiler gets the same rate (DECEPTUS_TICK_HZ, include/deceptus/tickrate.h).
-AMIGA_TICK_HZ = 50
+AMIGA_TICK_HZ = 25
 
 
 def amiga_recipes(recipes):
