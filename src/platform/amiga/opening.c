@@ -21,7 +21,9 @@ static const DeceptusVideoCaps video = {320, 224, DECEPTUS_DRAW_CAPACITY};
 /* display frames per picture: an even 25 pictures per second on a PAL display, one tick each at the
    Amiga's 25 Hz tick rate (tools/amiga_opening_assets.py), 30 on an NTSC one. each picture is drawn
    for the frame it will show from and, where ticks and frames differ, placed between ticks for that
-   moment (include/deceptus/renderblend.h). a picture that misses its frame restarts the rhythm. */
+   moment (include/deceptus/renderblend.h). on a PAL display every picture falls on a tick boundary
+   and is drawn at its tick without blending, which would only show the previous tick. a picture that
+   misses its frame restarts the rhythm. */
 #ifndef AMIGA_FRAMES_PER_PICTURE
 #define AMIGA_FRAMES_PER_PICTURE 2
 #endif
@@ -76,7 +78,7 @@ __attribute__((optimize("Os"))) int main(void)
    DeceptusU16 buttons;
    DeceptusU32 previous_show, show;
    DeceptusI32 elapsed;
-   DeceptusU8 ticks, room_loaded, drawn;
+   DeceptusU8 ticks, room_loaded, drawn, blending;
    if (!amigaSystemOpen())
    {
       return 20;
@@ -109,6 +111,7 @@ __attribute__((optimize("Os"))) int main(void)
       return 20;
    }
    deceptusPacingInit(&pacing, amigaSystemIsPal() ? 50 : 60, AMIGA_PACING_MAX_TICKS);
+   blending = !amigaSystemIsPal();
    previous_show = amigaOpeningVideoShownFrame();
    room_loaded = 0;
    renderBlendCapture(&blend, &adventure.campaign.engine);
@@ -128,7 +131,10 @@ __attribute__((optimize("Os"))) int main(void)
          --ticks;
          buttons = amigaInputRead() | amigaKeyboardRead();
          amiga_debug[22] = buttons;
-         renderBlendCapture(&blend, &adventure.campaign.engine);
+         if (blending)
+         {
+            renderBlendCapture(&blend, &adventure.campaign.engine);
+         }
          if (deceptusAdventureTick(&adventure, buttons))
          {
             deceptusPacingReset(&pacing);
@@ -144,7 +150,10 @@ __attribute__((optimize("Os"))) int main(void)
       }
       audioPlayCues(&adventure.sounds);
       followMusic(&adventure.music);
-      renderBlendBegin(&blend, &adventure.campaign.engine, pacingTickFraction(&pacing));
+      if (blending)
+      {
+         renderBlendBegin(&blend, &adventure.campaign.engine, pacingTickFraction(&pacing));
+      }
       deceptusRender(&adventure.campaign.engine, &frame);
       amigaOpeningVideoShowAt(show);
       drawn = !adventure.campaign.engine.content_error && amigaOpeningVideoDraw(&adventure, &frame);
