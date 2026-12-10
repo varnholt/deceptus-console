@@ -154,18 +154,23 @@ static DeceptusU32 nativeLong(const DeceptusU8* bytes)
 static DeceptusU8 loadTileGraphics(DeceptusU8 room, DeceptusU8 sword)
 {
    const DeceptusU32* sizes;
-   DeceptusU8 *chip, *normal;
-   DeceptusU32 metadata, atlas, animations, sprite_bytes, available, split, index, table, end, atlas_at, animation_at, sprites_at;
+   AmigaGraphicsFrames frames;
+   DeceptusU8 *chip, *normal, *tail;
+   DeceptusU32 metadata, atlas, animations, sprite_bytes, hardware_bytes, available, split, index, table, end, atlas_at, animation_at,
+      sprites_at, tail_at;
    char path[64];
    sizes = amiga_streamed_sizes[room][sword != 0];
    atlas = sizes[0];
    metadata = sizes[1];
    sprite_bytes = sizes[2];
    animations = sizes[3];
+   hardware_bytes = sizes[4];
    chip = (DeceptusU8*)resource_chip;
    normal = resource_normal;
    /* the cpu reads dictionaries, animations and compressed sprites, so they fill the non-chip bank
-      first; only a sprite tail spills into Chip RAM, which blitter sources need. */
+      first; only a sprite tail spills into Chip RAM, after the hardware sprite frames, which sprite
+      DMA and the blitter read in place. */
+   tail_at = (hardware_bytes + 3) & ~3UL;
    atlas_at = (metadata + 3) & ~3UL;
    animation_at = (atlas_at + atlas + 3) & ~3UL;
    sprites_at = (animation_at + animations + 3) & ~3UL;
@@ -198,7 +203,7 @@ static DeceptusU8 loadTileGraphics(DeceptusU8 room, DeceptusU8 sword)
          }
       }
    }
-   if (sprite_bytes - split > resource_chip_bytes)
+   if ((tail_at > resource_chip_bytes) || (sprite_bytes - split > resource_chip_bytes - tail_at))
    {
       return 0;
    }
@@ -214,14 +219,26 @@ static DeceptusU8 loadTileGraphics(DeceptusU8 room, DeceptusU8 sword)
    }
    tile_animations = normal + animation_at;
    tile_animation_bytes = animations;
+   roomPath(path, "Build:assets/area", room, sword ? "/graphics-sword.ahs" : "/graphics.ahs", 0);
+   if (hardware_bytes && (amigaSystemReadFile(path, chip, hardware_bytes) != hardware_bytes))
+   {
+      return 0;
+   }
+   tail = chip + tail_at;
    roomPath(path, "Build:assets/area", room, sword ? "/graphics-sword.asb" : "/graphics.asb", 0);
-   if (amigaSystemReadFilePair(path, normal + sprites_at, split, chip, resource_chip_bytes) != sprite_bytes ||
-       !amigaGraphicsInit(&graphics, normal, metadata, normal + sprites_at, sprite_bytes, split, chip))
+   frames.sprites = normal + sprites_at;
+   frames.sprite_size = sprite_bytes;
+   frames.first_size = split;
+   frames.tail = tail;
+   frames.hardware = (const DeceptusU16*)chip;
+   frames.hardware_size = hardware_bytes;
+   if ((amigaSystemReadFilePair(path, normal + sprites_at, split, tail, resource_chip_bytes - tail_at) != sprite_bytes) ||
+       !amigaGraphicsInit(&graphics, normal, metadata, &frames))
    {
       return 0;
    }
    tile_cache_offset = (sprites_at + split + 3) & ~3UL;
-   chip_cache_offset = (sprite_bytes - split + 3) & ~3UL;
+   chip_cache_offset = tail_at + ((sprite_bytes - split + 3) & ~3UL);
    /* the room's message boxes come with the room, while the screen is blank anyway; without them
       (no file, no room) dialogues show the plain box. */
    message_boxes = 0;

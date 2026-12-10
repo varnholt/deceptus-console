@@ -92,6 +92,7 @@ typedef struct DeceptusRoom
    DeceptusU8 player_gravity_fraction;
    DeceptusU8 player_speed;
    DeceptusU8 player_fall_gravity;
+   DeceptusU8 player_fall_gravity_fraction;
    const DeceptusWaterConfiguration* water;
 } DeceptusRoom;
 
@@ -107,9 +108,9 @@ typedef struct DeceptusEntity
    DeceptusU8 facing_left;
    DeceptusU8 coyote_ticks;
    DeceptusU8 jump_buffer_ticks;
-   DeceptusU8 animation_ticks;
+   DeceptusU16 animation_ticks;
    DeceptusU8 drop_ticks;
-   DeceptusU8 gravity_fraction;
+   DeceptusU8 gravity_fraction, speed_fraction;
    DeceptusU8 crouched, bend_ticks;
    DeceptusU8 in_water, water_ticks;
    DeceptusU8 frame;

@@ -8,15 +8,46 @@
 #include "deceptus/physics.h"
 #include "deceptus/playerwater.h"
 #include "deceptus/spikeball.h"
+#include "deceptus/tickrate.h"
 
 #define PLAYER_HALF_WIDTH 8
 #define PLAYER_HEIGHT 30
-#define GRAVITY 4
-#define MAX_FALL 80
-#define JUMP_SPEED 88
-#define MAX_SPEED 35
-#define ACCELERATION 4
-#define FRICTION 6
+/* rates in sub-pixels per second (squared), durations in milliseconds: include/deceptus/tickrate.h. */
+#define GRAVITY_256 DECEPTUS_ACCEL_256(14400L)
+#define MAX_FALL DECEPTUS_SPEED(4800)
+#define JUMP_SPEED DECEPTUS_SPEED(5280)
+#define MAX_SPEED DECEPTUS_SPEED(2100)
+#define ACCELERATION_256 DECEPTUS_ACCEL_256(14400L)
+#define FRICTION_256 DECEPTUS_ACCEL_256(21600L)
+#define JUMP_CUT_SPEED DECEPTUS_SPEED(1680)
+#define WALL_SLIDE_SPEED DECEPTUS_SPEED(1920)
+#define DROP_SPEED DECEPTUS_SPEED(960)
+#define STOMP_SPEED DECEPTUS_SPEED(3000)
+#define PATROL_SPEED DECEPTUS_SPEED(540)
+#define COYOTE_TICKS DECEPTUS_TICKS_MS(100)
+#define JUMP_BUFFER_TICKS DECEPTUS_TICKS_MS(100)
+#define DROP_TICKS DECEPTUS_TICKS_MS(333)
+#define HURT_TICKS DECEPTUS_TICKS_MS(1000)
+/* bending down takes 283 ms through the 18 bend_frames entries. */
+#define BEND_TICKS DECEPTUS_TICKS_MS(283)
+/* a jump starts its gravity carry at one half, so gravity rounds to nearest from the take-off: every
+ * jump reaches the same height, whatever fraction the ticks on the ground left. with a whole gravity per
+ * tick, as at 60 Hz, the carry stays at the half and nothing changes. */
+#define GRAVITY_CARRY_HALF 128
+/* a tick at a lower rate than 60 Hz applies part of its gravity after the move instead of before it: the
+ * body then follows the path the 60 Hz simulation takes (gravity before the move drops it by half a
+ * tick's gravity per tick, and that half grows with the tick). at 60 Hz all gravity comes before the move. */
+#define GRAVITY_SHARE_SCALE 120
+#define GRAVITY_SHARE_AFTER_MOVE (60 - DECEPTUS_TICK_HZ)
+
+/* a pushed body moves at most 7620 sub-pixels per second, just under a cell per tick at 60 Hz. at a lower
+ * tick rate a tick may move further: the move is made in pieces (include/deceptus/physics.h). */
+#define FORCE_LIMIT DECEPTUS_SPEED(7620)
+
+static DeceptusI16 gravityAfterMove(DeceptusI16 gravity_step)
+{
+   return (DeceptusI16)((gravity_step * GRAVITY_SHARE_AFTER_MOVE + GRAVITY_SHARE_SCALE / 2) / GRAVITY_SHARE_SCALE);
+}
 
 static void respawn(DeceptusEngine* engine)
 {
@@ -127,7 +158,7 @@ static void updatePlayer(DeceptusEngine* engine, const DeceptusInput* input)
    static const DeceptusU8 bend_frames[18] = {0, 0, 0, 1, 1, 2, 2, 2, 3, 3, 4, 4, 5, 5, 5, 6, 6, 6};
    DeceptusEntity* player;
    DeceptusFixed target, speed;
-   DeceptusI16 direction, wall;
+   DeceptusI16 direction, wall, gravity_step, gravity_after_move;
    DeceptusU16 gravity;
    DeceptusU8 height, was_grounded, wall_checked;
    player = &engine->entities[0];
@@ -152,7 +183,7 @@ static void updatePlayer(DeceptusEngine* engine, const DeceptusInput* input)
    }
    if (player->crouched)
    {
-      if (player->bend_ticks < 17)
+      if (player->bend_ticks < BEND_TICKS)
       {
          ++player->bend_ticks;
       }
@@ -179,14 +210,15 @@ static void updatePlayer(DeceptusEngine* engine, const DeceptusInput* input)
    }
    speed = engine->room->player_speed ? engine->room->player_speed : MAX_SPEED;
    target = direction * speed;
-   player->velocity_x = approach(player->velocity_x, target, direction ? ACCELERATION : FRICTION);
+   player->velocity_x =
+      approach(player->velocity_x, target, deceptusRateStep(&player->speed_fraction, direction ? ACCELERATION_256 : FRICTION_256));
    if (direction)
    {
       player->facing_left = direction < 0;
    }
    if (player->grounded)
    {
-      player->coyote_ticks = 6;
+      player->coyote_ticks = COYOTE_TICKS;
    }
    else if (player->coyote_ticks)
    {
@@ -203,21 +235,22 @@ static void updatePlayer(DeceptusEngine* engine, const DeceptusInput* input)
    if ((input->pressed & DECEPTUS_JUMP) && (input->held & DECEPTUS_DOWN) && player->grounded &&
        (deceptusCell(engine->room, deceptusPositionCell(player->x), deceptusPositionCell(player->y)) & DECEPTUS_ONE_WAY))
    {
-      player->drop_ticks = 20;
+      player->drop_ticks = DROP_TICKS;
       player->grounded = 0;
       player->coyote_ticks = 0;
       player->jump_buffer_ticks = 0;
-      player->velocity_y = DECEPTUS_ONE;
+      player->velocity_y = DROP_SPEED;
       player->crouched = 0;
       player->bend_ticks = 0;
    }
    else if ((input->pressed & DECEPTUS_JUMP) && !player->crouched)
    {
-      player->jump_buffer_ticks = 6;
+      player->jump_buffer_ticks = JUMP_BUFFER_TICKS;
    }
    if (player->jump_buffer_ticks && player->coyote_ticks)
    {
       player->velocity_y = -JUMP_SPEED;
+      player->gravity_fraction = GRAVITY_CARRY_HALF;
       player->jump_buffer_ticks = 0;
       player->coyote_ticks = 0;
       player->grounded = 0;
@@ -230,35 +263,42 @@ static void updatePlayer(DeceptusEngine* engine, const DeceptusInput* input)
       if (wall)
       {
          player->velocity_y = -JUMP_SPEED;
+         player->gravity_fraction = GRAVITY_CARRY_HALF;
          player->velocity_x = -wall * speed;
          player->jump_buffer_ticks = 0;
          deceptusEventPush(engine, DECEPTUS_EVENT_JUMP);
       }
    }
    /* a released jump cuts ascent; buffered landings still get an initial jump. */
-   if ((input->released & DECEPTUS_JUMP) && player->velocity_y < -28)
+   if ((input->released & DECEPTUS_JUMP) && player->velocity_y < -JUMP_CUT_SPEED)
    {
-      player->velocity_y = -28;
+      player->velocity_y = -JUMP_CUT_SPEED;
    }
    if (engine->room->player_gravity)
    {
-      gravity = player->gravity_fraction + (DeceptusU16)engine->room->player_gravity_fraction;
-      player->gravity_fraction = (DeceptusU8)gravity;
-      player->velocity_y +=
-         (player->velocity_y >= 0 && engine->room->player_fall_gravity ? engine->room->player_fall_gravity : engine->room->player_gravity) +
-         (gravity >> 8);
+      if ((player->velocity_y >= 0) && engine->room->player_fall_gravity)
+      {
+         gravity = ((DeceptusU16)engine->room->player_fall_gravity << 8) | engine->room->player_fall_gravity_fraction;
+      }
+      else
+      {
+         gravity = ((DeceptusU16)engine->room->player_gravity << 8) | engine->room->player_gravity_fraction;
+      }
+      gravity_step = deceptusRateStep(&player->gravity_fraction, gravity);
    }
    else
    {
-      player->velocity_y += GRAVITY;
+      gravity_step = deceptusRateStep(&player->gravity_fraction, GRAVITY_256);
    }
-   if (!wall_checked && direction && !player->grounded && player->velocity_y > 32 && (engine->room->skills & DECEPTUS_SKILL_WALL_JUMP))
+   gravity_after_move = gravityAfterMove(gravity_step);
+   player->velocity_y += gravity_step - gravity_after_move;
+   if (!wall_checked && direction && !player->grounded && player->velocity_y > WALL_SLIDE_SPEED && (engine->room->skills & DECEPTUS_SKILL_WALL_JUMP))
    {
       wall = deceptusWallSide(engine->room, player, &engine->mechanisms);
    }
-   if (wall && direction == wall && !player->grounded && player->velocity_y > 32)
+   if (wall && direction == wall && !player->grounded && player->velocity_y > WALL_SLIDE_SPEED)
    {
-      player->velocity_y = 32;
+      player->velocity_y = WALL_SLIDE_SPEED;
    }
    if (player->velocity_y > MAX_FALL)
    {
@@ -268,12 +308,18 @@ static void updatePlayer(DeceptusEngine* engine, const DeceptusInput* input)
    deceptusMoveableBoxesPush(engine, player, PLAYER_HALF_WIDTH, height);
    deceptusMoveHorizontalDynamic(engine->room, player, PLAYER_HALF_WIDTH, height, &engine->mechanisms);
    deceptusMoveVerticalDynamic(engine->room, player, PLAYER_HALF_WIDTH, height, &engine->mechanisms);
+   if (!player->grounded)
+   {
+      player->velocity_y += gravity_after_move;
+   }
    if (player->grounded && !was_grounded)
    {
       deceptusEventPush(engine, DECEPTUS_EVENT_LAND);
    }
    ++player->animation_ticks;
-   if (player->grounded && player->velocity_x && !(player->animation_ticks & 15))
+   /* a step sounds 3.75 times a second while running. */
+   if (player->grounded && player->velocity_x &&
+       DECEPTUS_CLOCK_FRAME(player->animation_ticks, 15, 4) != DECEPTUS_CLOCK_FRAME((DeceptusU16)(player->animation_ticks - 1), 15, 4))
    {
       deceptusEventPush(engine, DECEPTUS_EVENT_STEP);
    }
@@ -283,15 +329,15 @@ static void updatePlayer(DeceptusEngine* engine, const DeceptusInput* input)
    }
    else if (player->crouched || player->bend_ticks)
    {
-      player->frame = 19 + bend_frames[player->bend_ticks];
+      player->frame = 19 + bend_frames[BEND_TICKS == 17 ? player->bend_ticks : player->bend_ticks * 17 / BEND_TICKS];
    }
    else if (direction)
    {
-      player->frame = 8 + (player->animation_ticks / 4) % 8;
+      player->frame = 8 + DECEPTUS_CLOCK_FRAME(player->animation_ticks, 15, 1) % 8;
    }
    else
    {
-      player->frame = (player->animation_ticks / 8) % 8;
+      player->frame = DECEPTUS_CLOCK_FRAME(player->animation_ticks, 15, 2) % 8;
    }
 }
 
@@ -306,7 +352,7 @@ static void hurt(DeceptusEngine* engine, DeceptusU16 damage)
    {
       return;
    }
-   engine->hurt_ticks = 60;
+   engine->hurt_ticks = HURT_TICKS;
    engine->health = damage >= engine->health ? 0 : (DeceptusU8)(engine->health - damage);
    if (!engine->health)
    {
@@ -336,7 +382,7 @@ static void updateActors(DeceptusEngine* engine, const DeceptusInput* input)
       }
       if (entity->kind == DECEPTUS_PATROL)
       {
-         entity->velocity_x = entity->facing_left ? -9 : 9;
+         entity->velocity_x = entity->facing_left ? -PATROL_SPEED : PATROL_SPEED;
          ahead = deceptusPositionCell(entity->x + DECEPTUS_FIXED(entity->facing_left ? -12 : 12));
          below = deceptusPositionCell(entity->y + DECEPTUS_ONE);
          if (!(deceptusCell(engine->room, ahead, below) & (DECEPTUS_SOLID | DECEPTUS_ONE_WAY)))
@@ -344,7 +390,7 @@ static void updateActors(DeceptusEngine* engine, const DeceptusInput* input)
             entity->facing_left = !entity->facing_left;
             entity->velocity_x = -entity->velocity_x;
          }
-         entity->velocity_y += GRAVITY;
+         entity->velocity_y += deceptusRateStep(&entity->gravity_fraction, GRAVITY_256);
          if (entity->velocity_y > MAX_FALL)
          {
             entity->velocity_y = MAX_FALL;
@@ -355,7 +401,7 @@ static void updateActors(DeceptusEngine* engine, const DeceptusInput* input)
             entity->facing_left = !entity->facing_left;
          }
          deceptusMoveVerticalDynamic(engine->room, entity, PLAYER_HALF_WIDTH, PLAYER_HEIGHT, &engine->mechanisms);
-         entity->frame = 8 + (engine->ticks / 6) % 8;
+         entity->frame = 8 + DECEPTUS_CLOCK_FRAME(engine->ticks, 10, 1) % 8;
       }
       distance_x = deceptusFloor(player->x - entity->x);
       distance_y = deceptusFloor(player->y - entity->y);
@@ -366,7 +412,8 @@ static void updateActors(DeceptusEngine* engine, const DeceptusInput* input)
             if (player->velocity_y > 0 && distance_y < -12)
             {
                entity->active = 0;
-               player->velocity_y = -50;
+               player->velocity_y = -STOMP_SPEED;
+               player->gravity_fraction = GRAVITY_CARRY_HALF;
                deceptusEventPush(engine, DECEPTUS_EVENT_JUMP);
             }
             else
@@ -460,21 +507,21 @@ void deceptusTick(DeceptusEngine* engine, DeceptusU16 buttons)
       {
          player->velocity_x += (DeceptusI8)(mechanism_event->value & 255);
          player->velocity_y += (DeceptusI8)(mechanism_event->value >> 8);
-         if (player->velocity_x > 127)
+         if (player->velocity_x > FORCE_LIMIT)
          {
-            player->velocity_x = 127;
+            player->velocity_x = FORCE_LIMIT;
          }
-         if (player->velocity_x < -127)
+         if (player->velocity_x < -FORCE_LIMIT)
          {
-            player->velocity_x = -127;
+            player->velocity_x = -FORCE_LIMIT;
          }
-         if (player->velocity_y > 127)
+         if (player->velocity_y > FORCE_LIMIT)
          {
-            player->velocity_y = 127;
+            player->velocity_y = FORCE_LIMIT;
          }
-         if (player->velocity_y < -127)
+         if (player->velocity_y < -FORCE_LIMIT)
          {
-            player->velocity_y = -127;
+            player->velocity_y = -FORCE_LIMIT;
          }
       }
       else if (mechanism_event->kind == DECEPTUS_MECH_HIT)
@@ -528,7 +575,7 @@ void deceptusRender(const DeceptusEngine* engine, DeceptusFrame* frame)
       {
          if (engine->hurt_ticks)
          {
-            if ((engine->hurt_ticks / 4) & 1)
+            if (DECEPTUS_CLOCK_FRAME(engine->hurt_ticks, 15, 1) & 1)
             {
                continue;
             }

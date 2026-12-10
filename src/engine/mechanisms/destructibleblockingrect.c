@@ -1,5 +1,10 @@
 /* original counterpart: src/game/mechanisms/destructibleblockingrect.cpp. */
 /* private mechanism implementation; compiled through ../mechanisms.c. */
+#include "deceptus/tickrate.h"
+
+#define DESTRUCTION_FRAMES_PER_SECOND 40
+/* a hit blocks the next one for 300 ms. */
+#define HIT_IDLE_TICKS DECEPTUS_TICKS_MS(300)
 
 static void destructibleBlockingRectConfigure(const DeceptusMechanismDef* definition, DeceptusMechanismState* state)
 {
@@ -17,11 +22,12 @@ static void destructibleBlockingRectTick(DeceptusMechanismState* state)
    {
       return;
    }
-   /* the source advances destruction at 40fps and retains its final frame. */
-   state->fraction += 2;
-   if (state->fraction >= 3)
+   /* the source advances destruction at 40fps and retains its final frame; fraction counts frames
+    * times the tick rate. */
+   state->fraction += DESTRUCTION_FRAMES_PER_SECOND;
+   if (state->fraction >= DECEPTUS_TICK_HZ)
    {
-      state->fraction -= 3;
+      state->fraction -= DECEPTUS_TICK_HZ;
       ++state->frame;
    }
 }
@@ -40,7 +46,7 @@ DeceptusU8 deceptusMechanismHit(DeceptusMechanismSet* set, DeceptusU16 source_id
    {
       return 0;
    }
-   state->idle_ticks = 18;
+   state->idle_ticks = HIT_IDLE_TICKS;
    if (damage >= state->cooldown)
    {
       state->cooldown = 0;

@@ -1,6 +1,13 @@
 #include "deceptus/playersword.h"
 #include <string.h>
 #include "deceptus/enemies.h"
+#include "deceptus/tickrate.h"
+
+/* durations in milliseconds: include/deceptus/tickrate.h. */
+#define AIRBORNE_SWING_TICKS DECEPTUS_TICKS_MS(900)
+#define CROUCHED_SWING_TICKS DECEPTUS_TICKS_MS(400)
+#define STANDING_SWING_TICKS DECEPTUS_TICKS_MS(567)
+#define WINDUP_TICKS DECEPTUS_TICKS_MS(200)
 
 void deceptusPlayerSwordInit(DeceptusPlayerSword* sword)
 {
@@ -28,11 +35,11 @@ void deceptusPlayerSwordTick(DeceptusPlayerSword* sword, DeceptusEngine* engine,
       sword->facing_left = player->facing_left;
       sword->crouched = player->crouched;
       sword->airborne = !player->grounded;
-      sword->duration = sword->airborne ? 54 : (sword->crouched ? 24 : 34);
+      sword->duration = sword->airborne ? AIRBORNE_SWING_TICKS : (sword->crouched ? CROUCHED_SWING_TICKS : STANDING_SWING_TICKS);
    }
    /* playersword.cpp clears its hit permission on the first active update:
     * 200ms windup, then one damage-10 query in the 120ms hit window. */
-   if (!sword->ticks || sword->ticks < 13 || sword->hit)
+   if (!sword->ticks || sword->ticks <= WINDUP_TICKS || sword->hit)
    {
       return;
    }

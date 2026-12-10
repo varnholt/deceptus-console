@@ -17,6 +17,7 @@ DeceptusU16 snesRootU32(DeceptusU32 value);
 /* the cell lookup's product: the c product the compiler already emits. */
 #define arithMulU16(left, right) ((DeceptusU32)(DeceptusU16)(left) * (DeceptusU16)(right))
 #define arithDivS32U16(numerator, denominator) snesDivS32U16((numerator), (denominator))
+#define arithDivU32U16(numerator, denominator) ((DeceptusU32)(numerator) / (DeceptusU16)(denominator))
 #define arithRootU32(value) snesRootU32(value)
 
 #endif

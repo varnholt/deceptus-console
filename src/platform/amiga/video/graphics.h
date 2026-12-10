@@ -4,12 +4,14 @@
 
 #define AMIGA_GRAPHICS_RESOURCES 1246
 
-/* a room's frame and clip tables (format AN03): frames are stored without the blitter's zero shift
-   word and with one mask plane, unmirrored. */
+/* a room's frame and clip tables (format AN03): blitter frames are stored without the blitter's zero
+   shift word and with one mask plane, unmirrored. hardware sprite frames lie apart in Chip RAM,
+   uncompressed in channel order (see amigaGraphicsHardwareFrame). */
 typedef struct AmigaGraphics
 {
    const DeceptusU8 *world, *sprites, *sprite_tail;
-   DeceptusU32 world_size, sprite_size, sprite_first_size;
+   const DeceptusU16* hardware_frames;
+   DeceptusU32 world_size, sprite_size, sprite_first_size, hardware_size;
    DeceptusU32 palette, clips, sprite_table;
    DeceptusU16 sprite_count, clip_count;
    DeceptusU16 resources[AMIGA_GRAPHICS_RESOURCES];
@@ -34,15 +36,17 @@ typedef struct AmigaGraphicsSprite
    DeceptusU8 hardware;
 } AmigaGraphicsSprite;
 
-DeceptusU8 amigaGraphicsInit(
-   AmigaGraphics* graphics,
-   const DeceptusU8* world,
-   DeceptusU32 world_size,
-   const DeceptusU8* sprites,
-   DeceptusU32 sprite_size,
-   DeceptusU32 first_size,
-   const DeceptusU8* tail
-);
+/* where a room's frames were loaded: the blitter frames' first first_size bytes at sprites, the rest
+   at tail; the hardware sprite frames apart, in Chip RAM. */
+typedef struct AmigaGraphicsFrames
+{
+   const DeceptusU8 *sprites, *tail;
+   DeceptusU32 sprite_size, first_size;
+   const DeceptusU16* hardware;
+   DeceptusU32 hardware_size;
+} AmigaGraphicsFrames;
+
+DeceptusU8 amigaGraphicsInit(AmigaGraphics* graphics, const DeceptusU8* world, DeceptusU32 world_size, const AmigaGraphicsFrames* frames);
 DeceptusU8 amigaGraphicsPalette(const AmigaGraphics* graphics, DeceptusU16* palette);
 /* the palette entries the thunderstorm lights (tools/storm_sky.py), stored after the palette: at most 32. */
 DeceptusU8 amigaGraphicsStormEntries(const AmigaGraphics* graphics, DeceptusU8* entries, DeceptusU8* count);
@@ -57,6 +61,10 @@ DeceptusU8 amigaGraphicsSpriteDecode(
    DeceptusU8* destination,
    DeceptusU32 capacity
 );
+/* a hardware frame's channel words, unmirrored: per 16-pixel column an attached pair of channels
+   (planes 0-1, then planes 2-3), each height lines of two words, one channel after another.
+   0 when the frame is no hardware frame or lies outside the hardware frames. */
+const DeceptusU16* amigaGraphicsHardwareFrame(const AmigaGraphics* graphics, const AmigaGraphicsSprite* sprite);
 void amigaGraphicsSpriteFlip(DeceptusU8* pixels, const AmigaGraphicsSprite* sprite);
 /* a compact native frame as stored: `planes` colour rows per line for every line, then one mask
    row per line, each (row_bytes - 2) bytes, unmirrored. returns its byte size, 0 on failure. */

@@ -23,7 +23,8 @@ SOURCES = (
 )
 
 
-def build_program(sdk, output, sources, report, generated):
+def build_program(sdk, output, sources, report, generated, defines=()):
+    """Compile and link the program; defines are extra -D options for every source."""
     sdk, output = sdk.resolve(), output.resolve()
     compiler = sdk / 'opt/bin/m68k-amiga-elf-gcc.exe'
     if not compiler.is_file():
@@ -38,7 +39,8 @@ def build_program(sdk, output, sources, report, generated):
              '-I' + str(ROOT / 'include'), '-I' + str(generated),
              '-I' + str(ROOT / 'src/platform/amiga'),
              # 68000 arithmetic primitives (include/arith.h), shared with the Mega Drive.
-             '-DPLATFORM_ARITH', '-I' + str(ROOT / 'src/platform/m68k')]
+             '-DPLATFORM_ARITH', '-I' + str(ROOT / 'src/platform/m68k'),
+             *('-D' + define for define in defines)]
     if os.environ.get('AMIGA_PERFCOUNT') == '1':
         # per-frame renderer counters for a debugger (src/platform/amiga/system/perfcount.h).
         flags.append('-DAMIGA_PERFCOUNT')

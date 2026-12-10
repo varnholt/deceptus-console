@@ -3,6 +3,9 @@
 #include "../system/lz4.h"
 #include "deceptus/compression.h"
 
+/* magic, nine word fields (sizes and counts), seven long table offsets. */
+#define HEADER_BYTES 50
+
 static DeceptusU16 readWord(const DeceptusU8* bytes)
 {
    return ((DeceptusU16)bytes[0] << 8) | bytes[1];
@@ -38,13 +41,19 @@ static DeceptusU8 validateBanks(const AmigaTileArchive* archive, DeceptusU32 tab
    return 1;
 }
 
+DeceptusU8 amigaTileArchiveValidNumber(const AmigaTileArchive* archive, DeceptusU16 number)
+{
+   return (number & AMIGA_TILE_OPAQUE) ? ((number & ~AMIGA_TILE_OPAQUE) < archive->cells) : (number < archive->masked);
+}
+
 /* once per room: small rather than fast, its code comes out of the room data memory. */
 __attribute__((optimize("Os"))) DeceptusU8 amigaTileArchiveInit(AmigaTileArchive* archive, const DeceptusU8* bytes, DeceptusU32 size)
 {
    AmigaTileArchive candidate;
    DeceptusU32 cells, index, previous;
    memset(archive, 0, sizeof(*archive));
-   if (!bytes || ((DeceptusU32)bytes & 1) || size < 32 || bytes[0] != 'A' || bytes[1] != 'T' || bytes[2] != '0' || bytes[3] != '4')
+   if (!bytes || ((DeceptusU32)bytes & 1) || size < HEADER_BYTES || bytes[0] != 'A' || bytes[1] != 'T' || bytes[2] != '0' ||
+       bytes[3] != '6')
    {
       return 0;
    }
@@ -57,15 +66,25 @@ __attribute__((optimize("Os"))) DeceptusU8 amigaTileArchiveInit(AmigaTileArchive
    candidate.rows = readWord(bytes + 10);
    candidate.colors = readWord(bytes + 12);
    candidate.masks = readWord(bytes + 14);
-   candidate.color_map = readLong(bytes + 16);
-   candidate.mask_map = readLong(bytes + 20);
-   candidate.color_table = readLong(bytes + 24);
-   candidate.mask_table = readLong(bytes + 28);
+   candidate.cells = readWord(bytes + 16);
+   candidate.quads = readWord(bytes + 18);
+   candidate.masked = readWord(bytes + 20);
+   candidate.color_map = readLong(bytes + 22);
+   candidate.foreground_map = readLong(bytes + 26);
+   candidate.cell_table = readLong(bytes + 30);
+   candidate.quad_table = readLong(bytes + 34);
+   candidate.masked_table = readLong(bytes + 38);
+   candidate.color_table = readLong(bytes + 42);
+   candidate.mask_table = readLong(bytes + 46);
    cells = (DeceptusU32)candidate.columns * candidate.rows;
-   if (!candidate.width || !candidate.height || !candidate.colors || !candidate.masks ||
-       candidate.columns != ((DeceptusU32)candidate.width + 15) / 16 || candidate.rows != ((DeceptusU32)candidate.height + 15) / 16 ||
-       candidate.color_map != 32 || cells > (size - 32) / 10 || candidate.mask_map != 32 + cells * 8 ||
-       candidate.color_table < 32 + cells * 10 + 8 || (candidate.color_table - 32 - cells * 10) % 8 ||
+   if (!candidate.width || !candidate.height || !candidate.colors || !candidate.masks || !candidate.cells || !candidate.quads ||
+       !candidate.masked || candidate.columns != ((DeceptusU32)candidate.width + 15) / 16 ||
+       candidate.rows != ((DeceptusU32)candidate.height + 15) / 16 || candidate.color_map != HEADER_BYTES ||
+       cells > (size - HEADER_BYTES) / 4 || candidate.foreground_map != HEADER_BYTES + cells * 2 ||
+       candidate.cell_table != candidate.foreground_map + cells * 2 ||
+       candidate.quad_table != candidate.cell_table + (DeceptusU32)candidate.cells * 8 ||
+       candidate.masked_table != candidate.quad_table + (DeceptusU32)candidate.quads * 8 ||
+       candidate.color_table != candidate.masked_table + (DeceptusU32)candidate.masked * 4 ||
        candidate.mask_table != candidate.color_table + ((DeceptusU32)bankCount(candidate.colors) + 1) * 4)
    {
       return 0;
@@ -81,18 +100,17 @@ __attribute__((optimize("Os"))) DeceptusU8 amigaTileArchiveInit(AmigaTileArchive
    {
       return 0;
    }
-   candidate.quad_table = candidate.mask_map + cells * 2;
-   candidate.quads = (DeceptusU16)((candidate.color_table - candidate.quad_table) / 8);
-   for (index = 0; index < cells * 4; ++index)
+   for (index = 0; index < cells; ++index)
    {
-      if (readWord(bytes + candidate.color_map + index * 2) >= candidate.colors)
+      if (readWord(bytes + candidate.color_map + index * 2) >= candidate.cells ||
+          !amigaTileArchiveValidNumber(&candidate, readWord(bytes + candidate.foreground_map + index * 2)))
       {
          return 0;
       }
    }
-   for (index = 0; index < cells; ++index)
+   for (index = 0; index < (DeceptusU32)candidate.cells * 4; ++index)
    {
-      if (readWord(bytes + candidate.mask_map + index * 2) >= candidate.quads)
+      if (readWord(bytes + candidate.cell_table + index * 2) >= candidate.colors)
       {
          return 0;
       }
@@ -104,39 +122,49 @@ __attribute__((optimize("Os"))) DeceptusU8 amigaTileArchiveInit(AmigaTileArchive
          return 0;
       }
    }
+   for (index = 2; index < (DeceptusU32)candidate.masked * 2; index += 2)
+   {
+      if (readWord(bytes + candidate.masked_table + index * 2) >= candidate.cells ||
+          readWord(bytes + candidate.masked_table + index * 2 + 2) >= candidate.quads)
+      {
+         return 0;
+      }
+   }
    *archive = candidate;
    return 1;
 }
 
-DeceptusU8 amigaTileArchiveCell(
-   const AmigaTileArchive* archive,
-   DeceptusU16 column,
-   DeceptusU16 row,
-   DeceptusU16* colors,
-   DeceptusU16* masks
-)
+DeceptusU16 amigaTileArchiveCellId(const AmigaTileArchive* archive, DeceptusU16 column, DeceptusU16 row)
 {
-   DeceptusU32 cell;
-   const DeceptusU16* words;
-   if (!archive->bytes || column >= archive->columns || row >= archive->rows)
-   {
-      return 0;
-   }
-   cell = (DeceptusU32)(DeceptusU16)row * archive->columns + column;
    /* the 68000 is big-endian and the archive word-aligned: its tables are read as native words. */
-   words = (const DeceptusU16*)(archive->bytes + archive->color_map) + cell * 4;
-   colors[0] = words[0];
-   colors[1] = words[1];
-   colors[2] = words[2];
-   colors[3] = words[3];
-   /* cells name an interned mask quad; quad 0 is empty. */
-   words = (const DeceptusU16*)(archive->bytes + archive->quad_table) +
-           (DeceptusU32)((const DeceptusU16*)(archive->bytes + archive->mask_map))[cell] * 4;
+   return ((const DeceptusU16*)(archive->bytes + archive->color_map))[(DeceptusU32)row * archive->columns + column];
+}
+
+DeceptusU16 amigaTileArchiveForegroundId(const AmigaTileArchive* archive, DeceptusU16 column, DeceptusU16 row)
+{
+   return ((const DeceptusU16*)(archive->bytes + archive->foreground_map))[(DeceptusU32)row * archive->columns + column];
+}
+
+void amigaTileArchiveMaskedQuarters(const AmigaTileArchive* archive, DeceptusU16 masked, DeceptusU16* colors, DeceptusU16* masks)
+{
+   const DeceptusU16 *quads, *words;
+   quads = (const DeceptusU16*)(archive->bytes + archive->masked_table) + (DeceptusU32)masked * 2;
+   amigaTileArchiveQuadColors(archive, quads[0], colors);
+   words = (const DeceptusU16*)(archive->bytes + archive->quad_table) + (DeceptusU32)quads[1] * 4;
    masks[0] = words[0];
    masks[1] = words[1];
    masks[2] = words[2];
    masks[3] = words[3];
-   return 1;
+}
+
+void amigaTileArchiveQuadColors(const AmigaTileArchive* archive, DeceptusU16 cell, DeceptusU16* colors)
+{
+   const DeceptusU16* words;
+   words = (const DeceptusU16*)(archive->bytes + archive->cell_table) + (DeceptusU32)cell * 4;
+   colors[0] = words[0];
+   colors[1] = words[1];
+   colors[2] = words[2];
+   colors[3] = words[3];
 }
 
 /* a bank stored with exactly its decoded size is raw and is read in place. */

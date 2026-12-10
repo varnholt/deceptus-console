@@ -7,7 +7,7 @@
 typedef struct DeceptusPlayerRope
 {
    DeceptusU16 radius, link_length;
-   DeceptusU8 attached, rope_index, node_index, regrab_ticks, grace_ticks;
+   DeceptusU8 attached, rope_index, node_index, regrab_ticks, grace_ticks, control_fraction;
 } DeceptusPlayerRope;
 
 struct DeceptusEngine;

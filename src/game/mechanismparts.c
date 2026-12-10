@@ -5,6 +5,7 @@
 #include "deceptus/crusher.h"
 #include "deceptus/floorspikes.h"
 #include "deceptus/spikeball.h"
+#include "deceptus/tickrate.h"
 
 /* the source's tile size: the offsets below are whole tiles in the original sprite layouts. */
 #define SOURCE_TILE 24
@@ -15,8 +16,9 @@
 #define COLLAPSE_FALLEN_FRAME 38
 #define COLLAPSE_PHASE_FALLEN 2
 #define COLLAPSE_PHASE_FALLING 1
-/* the falling blocks move one pixel per this many ticks. */
-#define COLLAPSE_FALL_TICKS_PER_PIXEL 10
+/* the falling blocks move this many pixels per second; shaking blocks take this many steps per second. */
+#define COLLAPSE_FALL_PIXELS_PER_SECOND 6
+#define COLLAPSE_SHAKE_STEPS_PER_SECOND 30
 /* the lever image for a missing handle, after the 32 frames of its switch animation. */
 #define LEVER_IMAGE_NO_HANDLE 32
 /* destructibleblockingrect.cpp: planks mirrored for a right-aligned barrier follow the 50 left-aligned
@@ -111,12 +113,12 @@ void mechanismPart(const DeceptusEngine* engine, DeceptusU16 index, DeceptusU8 p
          result->y -= SOURCE_TILE;
          if (state->phase == COLLAPSE_PHASE_FALLING)
          {
-            result->y += state->timer / COLLAPSE_FALL_TICKS_PER_PIXEL;
+            result->y += DECEPTUS_CLOCK_FRAME(state->timer, COLLAPSE_FALL_PIXELS_PER_SECOND, 1);
          }
          else if (state->timer)
          {
             /* updateShakeBlocks: each block shakes a step out of phase with its neighbour. */
-            result->y += (DeceptusI16)((state->timer / 2 + part) & 3) - 1;
+            result->y += (DeceptusI16)((DECEPTUS_CLOCK_FRAME(state->timer, COLLAPSE_SHAKE_STEPS_PER_SECOND, 1) + part) & 3) - 1;
          }
          break;
       case DECEPTUS_MECH_DOOR:

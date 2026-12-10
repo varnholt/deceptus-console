@@ -15,6 +15,6 @@ typedef struct DeceptusRoomContent
    DeceptusU16 mechanism_capacity, target_capacity, enemy_capacity, path_capacity;
 } DeceptusRoomContent;
 
-/* DRM1 uses explicit big-endian fields, independent of compiler structure layout. */
+/* DRM2 uses explicit big-endian fields, independent of compiler structure layout. */
 DeceptusU8 deceptusRoomContentLoad(DeceptusRoomContent* content, const DeceptusU8* bytes, DeceptusU32 size);
 #endif

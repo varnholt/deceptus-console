@@ -13,15 +13,15 @@
 static DeceptusAdventure adventure;
 static DeceptusFrame frame;
 static const DeceptusVideoCaps video = {320, 224, DECEPTUS_DRAW_CAPACITY};
-/* up to three ticks per presentation: a 50 Hz display already needs 1.2 per frame, and the scroll
-   surface keeps up with that much camera travel (the game runs at full speed down to 20 fps). */
+/* up to 1/20 s of game time per presentation, rounded up to whole ticks (two at 25 Hz): the scroll surface
+   keeps up with that much camera travel, so the game runs at full speed down to 12.5 pictures per second. */
 #ifndef AMIGA_PACING_MAX_TICKS
-#define AMIGA_PACING_MAX_TICKS 3
+#define AMIGA_PACING_MAX_TICKS ((DECEPTUS_TICK_HZ + 19) / 20)
 #endif
-/* display frames per picture: an even 25 pictures per second on a PAL display, 30 on an NTSC one.
-   each picture is drawn for the frame it will show from and, on PAL, placed between ticks for that
-   moment (include/deceptus/renderblend.h), so motion keeps an even pace although 60 ticks fall on 50
-   frames. a picture that misses its frame restarts the rhythm. */
+/* display frames per picture: an even 25 pictures per second on a PAL display, one tick each at the
+   Amiga's 25 Hz tick rate (tools/amiga_opening_assets.py), 30 on an NTSC one. each picture is drawn
+   for the frame it will show from and, where ticks and frames differ, placed between ticks for that
+   moment (include/deceptus/renderblend.h). a picture that misses its frame restarts the rhythm. */
 #ifndef AMIGA_FRAMES_PER_PICTURE
 #define AMIGA_FRAMES_PER_PICTURE 2
 #endif

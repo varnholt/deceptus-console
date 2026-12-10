@@ -5,6 +5,7 @@ from pathlib import Path
 from lua_source import ast, nodes, literal, name_of
 from content import map_objects
 from content_error import ContentError
+from tick_rate import SUPPORTED_TICK_RATES
 
 
 def source_number(node, values):
@@ -58,6 +59,52 @@ def constants(path):
     return result
 
 
+def tick_values(definition, tick_hz):
+    """An enemy's per-tick fields at tick_hz: time_offset, speed, acceleration, period, delays and
+    idle_ticks. The imports keep them in real time; at 60 Hz these are the values the port was tuned with."""
+    rates, kind = definition['rates'], definition['kind']
+    if kind == 'DECEPTUS_ORB':
+        exact_speed = rates['speed_px_per_second'] / tick_hz * 16
+        speed = math.floor(exact_speed)
+        fraction = round((exact_speed-speed) * 256)
+        if fraction == 256:
+            speed += 1
+            fraction = 0
+        values = dict(time_offset=0, speed=speed, acceleration=fraction, period=0, delays=[0, 0, 0], idle_ticks=0)
+    elif kind == 'DECEPTUS_FROG_BLUE':
+        speed = rates['speed_px_per_second'] / tick_hz
+        phase = speed * 0.05 * rates['wave_speed']
+        period = round(rates['period_s'] * tick_hz)
+        lifetime = round(rates['lifetime_ms'] * tick_hz / 1000)
+        if (not 0 < speed < 8 or not 0 < period < 65000 or not 0 < lifetime <= 1000 or not 0 <= phase < math.pi or
+                (rates['sine'] and 2 * rates['wave_strength_px'] * math.sin(phase/2) >= 8)):
+            raise ValueError(f'frog {definition["source_id"]}: projectile speed, interval, lifetime or wave step '
+                             f'exceeds the fixed-step contract at {tick_hz} Hz')
+        values = dict(time_offset=0, speed=round(speed*16), acceleration=0, period=period,
+                      delays=[lifetime, round(phase/(2*math.pi)*65536) if rates['sine'] else 0,
+                              round(rates['wave_strength_px']*16)], idle_ticks=0)
+    else:
+        values = dict(time_offset=round(rates['time_offset_s'] * tick_hz),
+                      speed=round(rates['speed_px_per_second'] / tick_hz * 16),
+                      acceleration=round(rates['acceleration_px_per_second'] * (60 / tick_hz) / tick_hz * 16),
+                      period=round(rates['period_s'] * tick_hz),
+                      delays=[round(value * tick_hz) for value in rates['delays_s']],
+                      idle_ticks=round(rates['idle_s'] * tick_hz))
+        if kind == 'DECEPTUS_CANNON_2' and not 0 < values['period'] <= 15 * tick_hz:
+            raise ValueError('cannon fire interval exceeds the bounded 15-second animation counter')
+    # walkers move in pieces of less than a cell and shots sweep their path in eight steps
+    # (src/engine/world.c, src/game/enemies.c), so a step may reach two cells.
+    if not 0 < values['speed'] < 256:
+        raise ValueError(f'enemy {definition["source_id"]}: speed exceeds the fixed-step contract at {tick_hz} Hz')
+    if any(not 0 <= values[key] <= 65534 for key in ('time_offset', 'period')):
+        raise ValueError('enemy timer exceeds the 16-bit runtime budget')
+    if kind == 'DECEPTUS_RAT' and (not values['acceleration'] or not 0 <= values['idle_ticks'] <= 255):
+        raise ValueError('unsupported rat movement or idle timing')
+    if any(not 0 <= delay <= 65520 for delay in values['delays']):
+        raise ValueError('trap delay exceeds runtime budget')
+    return values
+
+
 def crop_enemies(data, recipe):
     left, top, width, height = recipe['crop_pixels']
     _, objects = map_objects(Path(data) / recipe['map'])
@@ -92,41 +139,31 @@ def crop_enemies(data, recipe):
                 continue
             paths.extend(points)
             hashes.update(contour_hashes)
-            exact_speed = 192 * 0.2 * float(obj['properties'].get('speed', 1.0)) / 60 * 16
-            speed = math.floor(exact_speed)
-            fraction = round((exact_speed-speed) * 256)
-            if fraction == 256:
-                speed += 1
-                fraction = 0
             definitions.append(dict(source_id=obj['id'], kind='DECEPTUS_ORB', x=int(obj['x'])-left,
-                y=int(obj['y'])-top, path_first=first, path_count=len(points), alignment=0, time_offset=0,
-                speed=speed, acceleration=fraction, damage=int(props['damage']), period=0, delays=[0,0,0],
-                cycles=[0]*5, animation_fps=int(obj['properties'].get('animation_speed', values['mAnimSpeed'])),
-                idle_ticks=0))
+                y=int(obj['y'])-top, path_first=first, path_count=len(points), alignment=0,
+                damage=int(props['damage']), cycles=[0]*5,
+                animation_fps=int(obj['properties'].get('animation_speed', values['mAnimSpeed'])),
+                rates=dict(speed_px_per_second=192 * 0.2 * float(obj['properties'].get('speed', 1.0)))))
             continue
         if script == 'frog_blue.lua':
             settings = obj['properties']
             alignment = {'left': 0, 'right': 1}.get(settings.get('alignment', 'left'))
             orb_path = settings.get('orb_path', values['DEFAULT_ORB_PATH'])
-            speed = float(settings.get('orb_speed', values['DEFAULT_FIREBALL_SPEED'])) / 60
-            wave_speed = float(settings.get('wave_speed', values['DEFAULT_WAVE_SPEED']))
             wave_strength = float(settings.get('wave_strength', values['DEFAULT_WAVE_STRENGTH_PX']))
-            phase = speed * 0.05 * wave_speed
-            period = round(float(settings.get('attack_interval', values['DEFAULT_ATTACK_INTERVAL'])) * 60)
-            lifetime = round(float(settings.get('orb_lifetime', values['DEFAULT_ORB_LIFETIME'])) * 60 / 1000)
             collision = int(settings.get('orb_collision_size', values['DEFAULT_ORB_COLLISION_SIZE_PX']))
-            if (alignment is None or orb_path not in ('straight', 'sine') or not 0 < speed < 8 or
-                    not 0 < period < 65000 or not 0 < lifetime <= 1000 or not 1 <= collision <= 64 or
-                    not 0 <= wave_strength <= 64 or not 0 <= phase < math.pi or
-                    (orb_path == 'sine' and 2 * wave_strength * math.sin(phase/2) >= 8)):
-                raise ContentError.at('unsupported frog projectile or fixed-step wave settings', recipe, obj,
-                                      fix='use orb_path straight or sine with the source speed, interval, lifetime and wave ranges')
+            if (alignment is None or orb_path not in ('straight', 'sine') or not 1 <= collision <= 64 or
+                    not 0 <= wave_strength <= 64):
+                raise ContentError.at('unsupported frog projectile settings', recipe, obj,
+                                      fix='use orb_path straight or sine with the source collision and wave ranges')
             definitions.append(dict(source_id=obj['id'], kind='DECEPTUS_FROG_BLUE', x=int(obj['x'])-left,
-                y=int(obj['y'])-top, path_first=first, path_count=0, alignment=alignment, time_offset=0,
-                speed=round(speed*16), acceleration=0, damage=int(props['damage']), period=period,
-                delays=[lifetime, round(phase/(2*math.pi)*65536) if orb_path == 'sine' else 0, round(wave_strength*16)],
-                cycles=[collision, int(orb_path == 'sine'), 0, 0, 0],
-                animation_fps=int(settings.get('idle_anim_speed', values['_idle_anim_speed'])), idle_ticks=0))
+                y=int(obj['y'])-top, path_first=first, path_count=0, alignment=alignment,
+                damage=int(props['damage']), cycles=[collision, int(orb_path == 'sine'), 0, 0, 0],
+                animation_fps=int(settings.get('idle_anim_speed', values['_idle_anim_speed'])),
+                rates=dict(speed_px_per_second=float(settings.get('orb_speed', values['DEFAULT_FIREBALL_SPEED'])),
+                           wave_speed=float(settings.get('wave_speed', values['DEFAULT_WAVE_SPEED'])),
+                           wave_strength_px=wave_strength, sine=orb_path == 'sine',
+                           period_s=float(settings.get('attack_interval', values['DEFAULT_ATTACK_INTERVAL'])),
+                           lifetime_ms=float(settings.get('orb_lifetime', values['DEFAULT_ORB_LIFETIME'])))))
             continue
         raw_path = [int(field.strip()) * 24 for field in obj['properties'].get('path', '').split(',') if field.strip()]
         if len(raw_path) % 2:
@@ -154,34 +191,30 @@ def crop_enemies(data, recipe):
             if not weapon or weapon[0] != 'WeaponType.Gun' or weapon[1:] != [1000, 60, 0.0, 0.2] or alignment > 1:
                 raise ContentError.at('cannon: unsupported gun parameters or alignment', recipe, obj,
                                       fix='use alignment left or right with the source cannon_2.lua gun')
-            # source gun applies an impulse to a density-1 circle of radius 0.2m.
-            speed = round(values['mSpeed'] / (math.pi * weapon[4] ** 2) * 48 / 60 * 16)
-            period = round(float(obj['properties'].get('fire_interval_s', values['mFireInterval'])) * 60)
-            if not 0 < period <= 900:
-                raise ValueError('cannon fire interval exceeds the bounded 15-second animation counter')
+        # source gun applies an impulse to a density-1 circle of radius 0.2m; the port reads a patrol's
+        # acceleration_ground as a speed change per 1/60 s.
         definitions.append(dict(source_id=obj['id'], kind='DECEPTUS_RAT' if rat else 'DECEPTUS_BLOB_2' if blob else 'DECEPTUS_CANNON_2' if cannon else 'DECEPTUS_ARROW_TRAP',
             x=int(obj['x'])-left, y=int(obj['y'])-top, path_first=first, path_count=len(paths)-first,
-            alignment=alignment, time_offset=round(float(obj['properties'].get('time_offset_s', 0))*60),
-            speed=speed if cannon else round((props['velocity_walk_max'] if patrol else values['_speed'] * 5) * 48/60*16),
-            acceleration=round(props.get('acceleration_ground', 0)*48/60*16),
-            damage=int(props['damage'] if patrol else weapon[2] if cannon else 60),
-            period=period if cannon else 0 if patrol else round(values['_fire_interval']*60),
-            delays=[0,0,0] if patrol or cannon else [round(value*60) for value in values['_fire_delays']],
+            alignment=alignment, damage=int(props['damage'] if patrol else weapon[2] if cannon else 60),
             cycles=([values[k] for k in ('SPRITE_COUNT_IDLE','SPRITE_COUNT_LEFT','SPRITE_COUNT_RIGHT','SPRITE_COUNT_DEATH','IDLE_CYCLE_COUNT')] if blob else values.get('CYCLE_LENGTHS', [0]*5)),
             animation_fps=16 if cannon else int(values.get('ANIMATION_SPEED', 20)),
-            idle_ticks=round(values.get('DELAY_BETWEEN_IDLE_FRAMES', 0)*60)))
+            rates=dict(time_offset_s=float(obj['properties'].get('time_offset_s', 0)),
+                       speed_px_per_second=(values['mSpeed'] / (math.pi * weapon[4] ** 2) * 48 if cannon else
+                                            (props['velocity_walk_max'] if patrol else values['_speed'] * 5) * 48),
+                       acceleration_px_per_second=props.get('acceleration_ground', 0) * 48,
+                       period_s=(float(obj['properties'].get('fire_interval_s', values['mFireInterval'])) if cannon else
+                                 0 if patrol else values['_fire_interval']),
+                       delays_s=[0, 0, 0] if patrol or cannon else values['_fire_delays'],
+                       idle_s=values.get('DELAY_BETWEEN_IDLE_FRAMES', 0))))
     for definition in definitions:
         variable_fps = definition['kind'] in ('DECEPTUS_ORB', 'DECEPTUS_FROG_BLUE')
-        if (not 0 < definition['speed'] < 128 or
-                (variable_fps and not 1 <= definition['animation_fps'] <= 60) or
+        if ((variable_fps and not 1 <= definition['animation_fps'] <= 60) or
                 (not variable_fps and definition['animation_fps'] != (16 if definition['kind'] == 'DECEPTUS_CANNON_2' else 20))):
-            raise ValueError('enemy motion or animation exceeds the supported fixed-step contract')
-        if any(not 0 <= definition[key] <= 65534 for key in ('source_id', 'time_offset', 'damage', 'period')):
+            raise ValueError('enemy animation exceeds the supported fixed-step contract')
+        if any(not 0 <= definition[key] <= 65534 for key in ('source_id', 'damage')):
             raise ValueError('enemy property exceeds the 16-bit runtime budget')
-        if definition['kind'] == 'DECEPTUS_RAT' and (not definition['acceleration'] or not 0 <= definition['idle_ticks'] <= 255):
-            raise ValueError('unsupported rat movement or idle timing')
-        if any(not 0 <= delay <= 65520 for delay in definition['delays']):
-            raise ValueError('trap delay exceeds runtime budget')
+        for tick_hz in SUPPORTED_TICK_RATES:
+            tick_values(definition, tick_hz)
     if len(definitions) > 8 or len(paths) > 64:
         raise ContentError.at(f'room has {len(definitions)} enemies and {len(paths)} path points; the budget is 8 and 64', recipe,
                               fix='remove enemies or path points from this room')

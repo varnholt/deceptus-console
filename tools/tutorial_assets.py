@@ -65,19 +65,22 @@ def compile_tutorial(data, reuse_assets=False):
     by_id = {item['id']: item for item in objects}
     base = json.loads((ROOT / 'assets/rooms/gba-cell.json').read_text())
     physics = json.loads((data / 'config/physics.json').read_text())['PhysicsConfiguration']
-    # native fixed-step tuning: approximately 78px held jump, with a shorter tap jump.
-    base['player_gravity'], base['player_gravity_fraction'] = 3,0
-    base['player_fall_gravity'] = 4
+    # rates in real time; world_export.room_tick_values converts them for the platform's tick rate.
+    # native fixed-step tuning: approximately 78px held jump, with a shorter tap jump (gravity in
+    # 1/256 sub-pixel per second squared: 3 and 4 sub-pixels per tick and tick at 60 Hz).
     base['import_water'] = True
-    base['water_physics'] = [round(physics['player_speed_max_water']*48/60*16),round(-physics['player_in_water_linear_velocity_y_clamp_min']*48/60*16),round(physics['player_in_water_linear_velocity_y_clamp_max']*48/60*16),round(physics['player_in_water_time_to_allow_jump_button_ms']*60/1000),2,4]
     splash=json.loads((data/'sprites/animations.json').read_text())['player_water_splash']
     if splash['sprite_count']!=20:raise ValueError('water splash frame budget changed')
-    import math
-    elapsed=previous=0;base['water_splash_ticks']=[]
-    for duration in splash['frame_durations']:
-        elapsed+=duration;next_tick=math.ceil(elapsed*60/1000)
-        base['water_splash_ticks'].append(next_tick-previous);previous=next_tick
-    base['player_speed'] = round(physics['player_speed_max_run'] * 48/60*16)
+    base['player_rates'] = dict(
+        gravity_256_per_s2=3*256*3600, fall_gravity_256_per_s2=4*256*3600,
+        speed_px_per_second=physics['player_speed_max_run']*48,
+        water_speed_px_per_second=physics['player_speed_max_water']*48,
+        water_rise_px_per_second=-physics['player_in_water_linear_velocity_y_clamp_min']*48,
+        water_sink_px_per_second=physics['player_in_water_linear_velocity_y_clamp_max']*48,
+        water_stroke_delay_ms=physics['player_in_water_time_to_allow_jump_button_ms'],
+        # sub-pixels per tick and tick at 60 Hz, in sub-pixels per second squared.
+        water_gravity_per_s2=2*3600, water_stroke_force_per_s2=4*3600,
+        splash_durations_ms=splash['frame_durations'])
     ids = [311,105,312,582,514,324,9,3,4,18,6,7,11]
     names = ['THE CELL','LOWER CELLS','CROSSROADS','UPPER CELLS','THE CELLAR',"GUARDS' OFFICE",'MAIN HALL','ALTAR OF THE BLIND OWL','CLOCKWORK ANTECHAMBER','THE LOOP','THE SEWERS',"FOOL'S LEDGE",'MINES ANTECHAMBER']
     spawns = [[370,312],[100,336],[100,576],[720,288],[680,288],[100,288],[408,32],[128,408],[69,384],[46,264],[47,624],[46,360],[620,312]]

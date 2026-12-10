@@ -46,6 +46,19 @@ static __inline__ DeceptusI32 arithDivS32U16(DeceptusI32 numerator, DeceptusU16 
    return numerator / (DeceptusI32)denominator;
 }
 
+static __inline__ DeceptusU32 arithDivU32U16(DeceptusU32 numerator, DeceptusU16 denominator)
+{
+   DeceptusU32 result;
+   /* divu.w needs a quotient that fits 16 bits: the numerator's upper word below the denominator. */
+   if ((numerator >> 16) < denominator)
+   {
+      result = numerator;
+      __asm__("divu.w %1,%0" : "+d"(result) : "dmi"(denominator) : "cc");
+      return (DeceptusU16)result;
+   }
+   return numerator / denominator;
+}
+
 #define arithRootU32(value) arithRootU32Reference(value)
 
 #endif

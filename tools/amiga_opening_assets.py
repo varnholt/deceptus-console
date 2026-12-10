@@ -14,11 +14,13 @@ from amiga_palette import color_error, fit_palette, map_image
 import storm_sky
 from assets import ROOT
 from content import CHECKPOINT_HIDDEN
+from gba_assets import sword_frames
 from rle import packbits
 from lz4_block import encode_block
 from room_content import compile_rooms
 from snes_tutorial_assets import ensure_original_imports, source_clips
 from source_sprites import source_sprites, sprite_families
+from tick_rate import clip_timing
 
 
 # guaranteed room banks, allocated at startup from the memory the program leaves free on a stock
@@ -35,9 +37,15 @@ RESOURCE_CHIP_BYTES = 288 * 1024
 AMIGA_ROPE_SEGMENTS = 12
 
 
+# the simulation runs at 25 Hz on PAL: one tick per picture at a steady 25 pictures per second. the
+# compiler gets the same rate (DECEPTUS_TICK_HZ, include/deceptus/tickrate.h).
+AMIGA_TICK_HZ = 25
+
+
 def amiga_recipes(recipes):
     """Room recipes with the Amiga's content limits applied."""
-    return [(dict(recipe, rope_segments_max=AMIGA_ROPE_SEGMENTS), source) for recipe, source in recipes]
+    return [(dict(recipe, rope_segments_max=AMIGA_ROPE_SEGMENTS, tick_hz=AMIGA_TICK_HZ), source)
+            for recipe, source in recipes]
 
 
 class Archive:
@@ -180,10 +188,10 @@ def pack_room(data, recipe, source, images, records, families, output, sword=Fal
         frames = np.concatenate([cells(frame, not clip.get('plane', 0), clip_sky)
                                  for frame in clip['frames']])
         map_offset = archive.rows(frames)
-        durations = clip.get('frame_durations', [])
+        frame_ticks, durations = clip_timing(clip, AMIGA_TICK_HZ)
         duration_offset = archive.append(struct.pack(f'>{len(durations)}H', *durations)) if durations else 0
         clip_entries.append(struct.pack(
-            '>4h4H2B2I', *clip['bounds'], clip['frame_count'], clip['frame_ticks'],
+            '>4h4H2B2I', *clip['bounds'], clip['frame_count'], frame_ticks,
             clip.get('required_flags', 0), clip.get('forbidden_flags', 0),
             clip.get('plane', 0), 0, duration_offset, map_offset))
     clip_offset = archive.append(b''.join(clip_entries))
@@ -296,7 +304,9 @@ def write_common(data, output, recipes, simulation, families, sprite_bytes, clip
     lines = ['#include "amiga_opening_assets.h"',
              'static const DeceptusCampaignDef amiga_campaign_definition = {0,0,'
              + str(len(recipes)) + '};', bindings]
-    for stem in ('sword', 'headtorch'):
+    sword_frames(data, output, AMIGA_TICK_HZ, 'amiga')
+    lines.append('#include "amiga_sword_resources.h"')
+    for stem in ('headtorch',):
         source = (ROOT / 'assets/generated/gba/area0' / f'gba_{stem}_resources.h').read_text()
         source = source.replace('GBA_', 'AMIGA_').replace('gba_', 'amiga_').replace('Gba', 'Amiga')
         (output / f'amiga_{stem}_resources.h').write_text(source)

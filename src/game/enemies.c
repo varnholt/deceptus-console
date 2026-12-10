@@ -1,5 +1,6 @@
 #include "deceptus/enemies.h"
 #include "deceptus/physics.h"
+#include "deceptus/tickrate.h"
 
 static DeceptusFixed approach(DeceptusFixed current, DeceptusFixed target, DeceptusFixed step)
 {
@@ -15,6 +16,21 @@ static DeceptusFixed approach(DeceptusFixed current, DeceptusFixed target, Decep
    }
    return current;
 }
+
+/* rates in sub-pixels per second (squared), durations in milliseconds: include/deceptus/tickrate.h. */
+#define ENEMY_GRAVITY_256 DECEPTUS_ACCEL_256(14400L)
+#define ENEMY_MAX_FALL DECEPTUS_SPEED(4800)
+#define ENEMY_STOMP_SPEED DECEPTUS_SPEED(3000)
+/* arrows fall 745 sub-pixels per second squared, 53/256 sub-pixel per tick per tick at 60 Hz. */
+#define ARROW_GRAVITY_256 DECEPTUS_ACCEL_256(745L)
+#define ARROW_LIFETIME_TICKS DECEPTUS_TICKS_MS(3000)
+/* a shot sweeps its path in eight steps of less than two pixels (projectileMove), and a walker moves in
+ * pieces of less than a cell (src/engine/world.c): a step may reach two cells. */
+#define STEP_LIMIT DECEPTUS_FIXED(2 * DECEPTUS_CELL_SIZE)
+/* a falling arrow stops speeding up at 7620 sub-pixels per second, just under a cell per tick at 60 Hz. */
+#define ARROW_FALL_LIMIT (DECEPTUS_SPEED(7620) < STEP_LIMIT ? DECEPTUS_SPEED(7620) : STEP_LIMIT - 1)
+/* a trap shoots 200 ms after its muzzle starts opening. */
+#define ARROW_TRAP_SHOT_TICKS DECEPTUS_TICKS_MS(200)
 
 #include "enemies/blob_2.c"
 #include "enemies/cannon_2.c"
@@ -41,9 +57,9 @@ void deceptusEnemiesInit(DeceptusEngine* engine)
           (definition->kind != DECEPTUS_RAT && definition->kind != DECEPTUS_ARROW_TRAP && definition->kind != DECEPTUS_BLOB_2 &&
            definition->kind != DECEPTUS_CANNON_2 && definition->kind != DECEPTUS_ORB && definition->kind != DECEPTUS_FROG_BLUE) ||
           ((definition->kind == DECEPTUS_ORB || definition->kind == DECEPTUS_FROG_BLUE)
-              ? (!definition->animation_fps || definition->animation_fps > 60)
+              ? (!definition->animation_fps || definition->animation_fps > DECEPTUS_TICK_HZ)
               : definition->animation_fps != (definition->kind == DECEPTUS_CANNON_2 ? 16 : 20)) ||
-          definition->speed <= 0 || definition->speed >= DECEPTUS_FIXED(8))
+          definition->speed <= 0 || definition->speed >= STEP_LIMIT)
       {
          engine->content_error = 6;
          return;
@@ -122,7 +138,7 @@ void deceptusEnemiesInit(DeceptusEngine* engine)
       entity->timer = definition->time_offset;
       if (definition->kind == DECEPTUS_CANNON_2)
       {
-         entity->jump_buffer_ticks = 60;
+         entity->jump_buffer_ticks = CANNON_2_FIRE_INTERVAL_TICKS;
       }
       if (definition->kind == DECEPTUS_ORB)
       {
@@ -170,7 +186,8 @@ static void ratTick(DeceptusEngine* engine, DeceptusEntity* rat, const DeceptusE
    }
    else
    {
-      if (++rat->timer >= definition->cycles[rat->state] * 3)
+      /* rat animations run at 20 fps; a state lasts its cycle of frames. */
+      if (DECEPTUS_CLOCK_FRAME(++rat->timer, 20, 1) >= definition->cycles[rat->state])
       {
          rat->timer = 0;
          rat->random_seed = (DeceptusU16)(rat->random_seed * 17U + 31U);
@@ -224,14 +241,14 @@ static void ratTick(DeceptusEngine* engine, DeceptusEntity* rat, const DeceptusE
          rat->velocity_x = approach(rat->velocity_x, rat->facing_left ? -definition->speed : definition->speed, definition->acceleration);
       }
    }
-   rat->velocity_y += 4;
-   if (rat->velocity_y > 80)
+   rat->velocity_y += deceptusRateStep(&rat->gravity_fraction, ENEMY_GRAVITY_256);
+   if (rat->velocity_y > ENEMY_MAX_FALL)
    {
-      rat->velocity_y = 80;
+      rat->velocity_y = ENEMY_MAX_FALL;
    }
    deceptusMoveHorizontalDynamic(engine->room, rat, 7, 14, &engine->mechanisms);
    deceptusMoveVerticalDynamic(engine->room, rat, 7, 14, &engine->mechanisms);
-   column = (DeceptusU8)(rat->timer / 3);
+   column = (DeceptusU8)DECEPTUS_CLOCK_FRAME(rat->timer, 20, 1);
    if (column >= definition->cycles[rat->state])
    {
       column = 0;
@@ -347,7 +364,7 @@ static DeceptusU8 projectileMove(DeceptusEngine* engine, DeceptusProjectile* arr
       arrow->y = next_y;
       return 1;
    }
-   /* each step is less than a pixel under the shared <8px/tick limit. this
+   /* each step is less than two pixels under the <16px/tick limit (STEP_LIMIT). this
     * also catches thin dynamic floors without adding a projectile body pool. */
    for (step = 1; step <= 8; ++step)
    {
@@ -460,7 +477,7 @@ DeceptusU16 deceptusEnemiesTick(DeceptusEngine* engine)
          }
          for (muzzle = 0; muzzle < 3; ++muzzle)
          {
-            if (!(enemy->fired & (1 << muzzle)) && enemy->timer >= definition->delays[muzzle] + 12)
+            if (!(enemy->fired & (1 << muzzle)) && enemy->timer >= definition->delays[muzzle] + ARROW_TRAP_SHOT_TICKS)
             {
                fireArrow(engine, enemy, definition, (DeceptusU8)muzzle);
                enemy->fired |= (DeceptusU8)(1 << muzzle);
@@ -486,7 +503,7 @@ DeceptusU16 deceptusEnemiesTick(DeceptusEngine* engine)
          }
          continue;
       }
-      if (++arrow->age > 180)
+      if (++arrow->age > ARROW_LIFETIME_TICKS)
       {
          arrow->active = 0;
          continue;
@@ -495,18 +512,13 @@ DeceptusU16 deceptusEnemiesTick(DeceptusEngine* engine)
       {
          arrow->gravity = 0;
       }
-      else if (arrow->gravity > 202)
-      {
-         arrow->gravity -= 203;
-         ++arrow->velocity_y;
-      }
       else
       {
-         arrow->gravity += 53;
+         arrow->velocity_y += deceptusRateStep(&arrow->gravity, ARROW_GRAVITY_256);
       }
-      if (arrow->velocity_y >= DECEPTUS_FIXED(8))
+      if (arrow->velocity_y > ARROW_FALL_LIMIT)
       {
-         arrow->velocity_y = DECEPTUS_FIXED(8) - 1;
+         arrow->velocity_y = ARROW_FALL_LIMIT;
       }
       if (!projectileMove(engine, arrow))
       {
@@ -578,7 +590,7 @@ void deceptusEnemiesRender(const DeceptusEngine* engine, DeceptusFrame* frame)
                   engine,
                   frame,
                   DECEPTUS_BLUE_FIREBALL,
-                  (DeceptusU8)(((engine->entities[arrow->owner].drop_ticks * 3) / 10) & 7),
+                  (DeceptusU8)(DECEPTUS_CLOCK_FRAME(engine->entities[arrow->owner].drop_ticks, 18, 1) & 7),
                   deceptusFloor(arrow->x) - 36,
                   deceptusFloor(arrow->y) - 60,
                   120,
@@ -592,7 +604,7 @@ void deceptusEnemiesRender(const DeceptusEngine* engine, DeceptusFrame* frame)
                engine,
                frame,
                DECEPTUS_CANNONBALL,
-               (DeceptusU8)((arrow->age / 3) % 4),
+               (DeceptusU8)(DECEPTUS_CLOCK_FRAME(arrow->age, 20, 1) % 4),
                deceptusFloor(arrow->x) - 36,
                deceptusFloor(arrow->y) - 36,
                72,
@@ -605,7 +617,7 @@ void deceptusEnemiesRender(const DeceptusEngine* engine, DeceptusFrame* frame)
                engine,
                frame,
                DECEPTUS_ARROW,
-               (DeceptusU8)(arrow->alignment * 4 + (arrow->age / 5) % 4),
+               (DeceptusU8)(arrow->alignment * 4 + DECEPTUS_CLOCK_FRAME(arrow->age, 12, 1) % 4),
                deceptusFloor(arrow->x) - 12,
                deceptusFloor(arrow->y) - 12,
                32,
@@ -659,7 +671,7 @@ void deceptusEnemiesRender(const DeceptusEngine* engine, DeceptusFrame* frame)
             elapsed = enemy->timer;
             if (elapsed <= definition->delays[muzzle])
             {
-               image = elapsed / 3;
+               image = DECEPTUS_CLOCK_FRAME(elapsed, 20, 1);
                if (image > 5)
                {
                   image = 5;
@@ -668,7 +680,7 @@ void deceptusEnemiesRender(const DeceptusEngine* engine, DeceptusFrame* frame)
             else
             {
                elapsed = (DeceptusU16)(elapsed - definition->delays[muzzle]);
-               image = 5 + elapsed / 3;
+               image = 5 + DECEPTUS_CLOCK_FRAME(elapsed, 20, 1);
                if (image > 9)
                {
                   image = 9;

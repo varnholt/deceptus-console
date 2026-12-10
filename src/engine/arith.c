@@ -21,6 +21,11 @@ DeceptusI32 arithDivS32U16Reference(DeceptusI32 numerator, DeceptusU16 denominat
    return numerator / (DeceptusI32)denominator;
 }
 
+DeceptusU32 arithDivU32U16Reference(DeceptusU32 numerator, DeceptusU16 denominator)
+{
+   return numerator / denominator;
+}
+
 DeceptusU16 arithRootU32Reference(DeceptusU32 value)
 {
    DeceptusU32 result, bit;

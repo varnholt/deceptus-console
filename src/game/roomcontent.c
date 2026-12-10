@@ -34,7 +34,7 @@ DeceptusU8 deceptusRoomContentLoad(DeceptusRoomContent* content, const DeceptusU
    DeceptusU16 index, field;
    DeceptusU8 has_water;
    memset(&content->room, 0, sizeof(content->room));
-   if (!bytes || size < 35 || bytes[0] != 'D' || bytes[1] != 'R' || bytes[2] != 'M' || bytes[3] != '1')
+   if (!bytes || size < 36 || bytes[0] != 'D' || bytes[1] != 'R' || bytes[2] != 'M' || bytes[3] != '2')
    {
       return 0;
    }
@@ -58,6 +58,7 @@ DeceptusU8 deceptusRoomContentLoad(DeceptusRoomContent* content, const DeceptusU
    room.player_gravity_fraction = *cursor++;
    room.player_speed = *cursor++;
    room.player_fall_gravity = *cursor++;
+   room.player_fall_gravity_fraction = *cursor++;
    has_water = *cursor++;
    if ((room.columns == 0) || (room.rows == 0) || (room.columns > 255) || (room.rows > 255) || (has_water > 1) ||
        (room.mechanism_count > content->mechanism_capacity) || (room.mechanism_target_count > content->target_capacity) ||
@@ -69,7 +70,7 @@ DeceptusU8 deceptusRoomContentLoad(DeceptusRoomContent* content, const DeceptusU
       return 0;
    }
    collision_size = (DeceptusU32)room.columns * room.rows;
-   expected = 35 + collision_size + (DeceptusU32)room.mechanism_count * ROOM_MECHANISM_BYTES +
+   expected = 36 + collision_size + (DeceptusU32)room.mechanism_count * ROOM_MECHANISM_BYTES +
               (DeceptusU32)room.mechanism_target_count * 2 + (DeceptusU32)room.enemy_count * 35 + (DeceptusU32)room.enemy_path_count * 4 +
               (has_water ? 26 : 0);
    if (expected != size)
