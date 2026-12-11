@@ -17,6 +17,7 @@ volatile DeceptusU32 amiga_memory_debug[4];
 struct GfxBase* GfxBase;
 struct DosLibrary* DOSBase;
 static volatile struct Custom* const hardware = (struct Custom*)0xdff000;
+/* the level 3 interrupt vector: 0x6c past the vector base, which a 68010 or later may have moved. */
 static APTR volatile* volatile level_three_vector = (APTR volatile*)0x6c;
 static struct View* saved_view;
 static APTR saved_interrupt;
@@ -65,6 +66,16 @@ static void findProgramFolder(void)
    program_folder[end] = 0;
 }
 
+/* runs in supervisor mode by Supervisor(): returns the vector base register (movec vbr,d0, which
+   the 68000 assembler does not know). */
+ULONG readVectorBase(void);
+__asm__("   .text\n"
+        "   .even\n"
+        "   .globl readVectorBase\n"
+        "readVectorBase:\n"
+        "   .short 0x4e7a,0x0801\n"
+        "   rte\n");
+
 static DeceptusU8 pal_display = 1;
 
 DeceptusU8 amigaSystemIsPal(void)
@@ -77,7 +88,7 @@ int amigaSystemOpen(void)
    __asm__ volatile("move.l 4.w,%0" : "=a"(SysBase));
    if (SysBase->AttnFlags & AFF_68010)
    {
-      return 0;
+      level_three_vector = (APTR volatile*)(Supervisor((ULONG(*)())readVectorBase) + 0x6c);
    }
    GfxBase = (struct GfxBase*)OpenLibrary((CONST_STRPTR) "graphics.library", 0);
    if (!GfxBase)
@@ -315,7 +326,9 @@ DeceptusU32 amigaSystemLargest(DeceptusU8 chip)
       return AvailMem(MEMF_CHIP | MEMF_LARGEST);
    }
    largest = AvailMem(MEMF_FAST | MEMF_LARGEST);
-   return largest ? largest : AvailMem(MEMF_PUBLIC | MEMF_LARGEST);
+   /* a machine with Chip RAM only (an A1200 without expansion): the non-chip bank may take half of
+      it, the Chip bank for display and blitter needs the rest. */
+   return largest ? largest : AvailMem(MEMF_PUBLIC | MEMF_LARGEST) / 2;
 }
 
 static char* appendText(char* cursor, const char* text)

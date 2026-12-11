@@ -23,7 +23,12 @@ SOURCES = (
 )
 
 
-def build_program(sdk, output, sources, report, generated, defines=()):
+# the processor options each Amiga target compiles with. the A1200 runs 68000 code for now: a
+# -m68020 -msoft-float build (no maths coprocessor on a stock A1200) crashes at startup on any 68020.
+MACHINE_CPUS = {'a500': ['-m68000'], 'a1200': ['-m68000']}
+
+
+def build_program(sdk, output, sources, report, generated, defines=(), cpu=('-m68000',)):
     """Compile and link the program; defines are extra -D options for every source."""
     sdk, output = sdk.resolve(), output.resolve()
     compiler = sdk / 'opt/bin/m68k-amiga-elf-gcc.exe'
@@ -33,7 +38,7 @@ def build_program(sdk, output, sources, report, generated, defines=()):
     objects_dir.mkdir(parents=True, exist_ok=True)
     environment = os.environ.copy()
     environment['PATH'] = str(compiler.parent) + os.pathsep + environment['PATH']
-    flags = ['-m68000', '-O3', '-flto', '-g', '-nostdlib', '-ffreestanding',
+    flags = [*cpu, '-O3', '-flto', '-g', '-nostdlib', '-ffreestanding',
              '-fno-builtin', '-fno-tree-loop-distribute-patterns',
              '-ffunction-sections', '-fdata-sections', '-fomit-frame-pointer',
              '-I' + str(ROOT / 'include'), '-I' + str(generated),
@@ -123,9 +128,12 @@ if __name__ == '__main__':
     parser.add_argument('--output-dir', type=Path)
     parser.add_argument('--scene', choices=('prototype', 'tutorial'), default='prototype')
     parser.add_argument('--reuse-assets', action='store_true')
+    parser.add_argument('--machine', choices=sorted(MACHINE_CPUS), default='a500',
+                        help='target machine of the tutorial build')
     args = parser.parse_args()
     if args.scene == 'tutorial':
         from build_amiga_opening import build_opening
-        build_opening(args.sdk, args.data, args.output_dir or ROOT / 'build/amiga-native-opening', args.reuse_assets)
+        build_opening(args.sdk, args.data, args.output_dir or ROOT / 'build/amiga-native-opening', args.reuse_assets,
+                      args.machine)
     else:
         build(args.sdk, args.data, args.output_dir or ROOT / 'build/amiga')
