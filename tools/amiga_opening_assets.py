@@ -336,12 +336,12 @@ def write_common(data, output, recipes, simulation, families, sprite_bytes, clip
     (output / 'opening_content.c').write_text('\n'.join(lines) + '\n')
 
 
-def compile_opening(data, output, room_indices=None):
+def compile_opening(data, output, room_indices=None, rope_link_length=None):
     data, output = Path(data).resolve(), Path(output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     recipes, identity = ensure_original_imports(data)
     simulation = compile_rooms(amiga_recipes(recipes), output / 'rooms')
-    images, records = source_sprites(data, output)
+    images, records = source_sprites(data, output, rope_link_length)
     families = sprite_families(len(images))
     capacity = int(re.search(r'#define AMIGA_GRAPHICS_RESOURCES (\d+)',
                              (ROOT / 'src/platform/amiga/video/graphics.h').read_text()).group(1))
@@ -363,7 +363,7 @@ def compile_opening(data, output, room_indices=None):
     report = dict(source_identity=identity, full_game=False, format='AG03',
                   converter_sha256=converter_identity(),
                   pixel_scale=1, dithering=False, families=families,
-                  simulation=simulation['capacities'], rooms=reports)
+                  simulation=simulation['capacities'], rooms=reports, rope_link_length=rope_link_length)
     (output / 'assets.json').write_text(json.dumps(report, indent=2) + '\n')
     return report
 

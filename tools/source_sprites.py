@@ -43,7 +43,7 @@ def record_image(record, data, output, cache):
     return image
 
 
-def source_sprites(data, output):
+def source_sprites(data, output, rope_link_length=None):
     from headtorch_assets import compile_headtorch
     from rope_assets import compile_rope
     from spike_ball_assets import compile_spike_ball
@@ -51,7 +51,10 @@ def source_sprites(data, output):
 
     data, output = Path(data), Path(output)
     compile_headtorch(data, output)
-    compile_rope(data, output)
+    if rope_link_length:
+        compile_rope(data, output, rope_link_length)
+    else:
+        compile_rope(data, output)
     compile_spike_ball(data, output)
     compile_item_icons(data, output)
     records = json.loads(FRAMES.read_text())

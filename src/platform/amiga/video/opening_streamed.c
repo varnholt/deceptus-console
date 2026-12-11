@@ -1285,8 +1285,16 @@ static void updateClips(const DeceptusAdventure* game)
 }
 
 /* animated cells repainted per draw at most (the first clip in the rotation always advances): a
-   long animation cycle misses every cache, and unbounded it made frames spike past 1000 lines. */
+   long animation cycle misses every cache, and unbounded it made frames spike past 1000 lines.
+   The A500 repaints fewer, so its background animations advance more slowly in busy rooms. */
+#ifdef AMIGA_A500
+#define ANIMATION_CELL_BUDGET 12
+/* animations covering more cells stay on one frame; ones with at least this many frames show every fourth. */
+#define A500_STILL_CELLS 64
+#define A500_THINNED_FRAMES 16
+#else
 #define ANIMATION_CELL_BUDGET 32
+#endif
 static DeceptusU16 animation_cells[TILE_CELLS];
 static DeceptusU8 animation_rotation;
 
@@ -1312,6 +1320,18 @@ static void markAnimatedCells(void)
          index = (DeceptusU16)(index - graphics->clip_count);
       }
       clip = &clips[index];
+#ifdef AMIGA_A500
+      /* the A500 shows less: large animations hold their frame, long ones (the shrine's light ring)
+         show every fourth frame. */
+      if (previous_enabled[draw_buffer][index] && clip->enabled && clip->columns * clip->rows > A500_STILL_CELLS)
+      {
+         clip->frame = previous_frames[draw_buffer][index];
+      }
+      else if (clip->clip.frames >= A500_THINNED_FRAMES)
+      {
+         clip->frame = (DeceptusU16)(clip->frame & ~3u);
+      }
+#endif
       if (previous_enabled[draw_buffer][index] == clip->enabled && previous_frames[draw_buffer][index] == clip->frame)
       {
          continue;

@@ -11,8 +11,11 @@
 #define ROPE_LINK_IMAGE_KNOT ROPE_LINK_ANGLES
 #define ROPE_LINK_IMAGE_COUNT (2 * ROPE_LINK_ANGLES)
 #define ROPE_LINK_CELL 24
-/* rope length per plain link and for the knot piece, in pixels along the rope. */
+/* rope length per plain link and for the knot piece, in pixels along the rope. a build may draw
+ * longer links (fewer pieces) up to ROPE_LINK_CELL - 4; its piece images are made to match. */
+#ifndef ROPE_LINK_LENGTH
 #define ROPE_LINK_LENGTH 8
+#endif
 #define ROPE_KNOT_LENGTH 16
 
 /* the angle image for a piece running dx, dy; a piece looks the same in both directions. */
