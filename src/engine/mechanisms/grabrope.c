@@ -3,6 +3,7 @@
 #include "arith.h"
 #include "deceptus/physics.h"
 #include "deceptus/tickrate.h"
+#include "grabropemotion.h"
 
 /* a rope node gets the gravity per tick a 60 Hz tick gives, at any tick rate: each tick stretches the links
    by the gravity of a tick and the solve takes back only part of it, so the rope hangs longer the more
@@ -11,13 +12,8 @@
 #define ROPE_SHAPE_HZ 60L
 /* the gravity in rooms that set no player gravity: 14400 sub-pixels per second squared, 4 per 60 Hz tick. */
 #define ROPE_GRAVITY_TICK ((14400L + ROPE_SHAPE_HZ * ROPE_SHAPE_HZ / 2) / (ROPE_SHAPE_HZ * ROPE_SHAPE_HZ))
-/* the rope loses a tenth of its speed once a second. */
-#define ROPE_DAMPING_TICKS DECEPTUS_TICKS_MS(1000)
-/* a node moves less than one collision cell per tick (include/deceptus/physics.h). */
-#define ROPE_NODE_LIMIT (DECEPTUS_FIXED(DECEPTUS_CELL_SIZE) - 1)
-
 /* the room's player gravity per tick, at 60 Hz ticks (ROPE_SHAPE_HZ). */
-static DeceptusI16 ropeGravity(const DeceptusEngine* engine)
+DeceptusI16 grabRopeGravity(const DeceptusEngine* engine)
 {
    if (engine->room->player_gravity == 0)
    {
@@ -43,7 +39,7 @@ static DeceptusU32 square(DeceptusI32 value)
    return (DeceptusU32)(value * value);
 }
 
-static DeceptusI32 product(DeceptusI32 left, DeceptusI32 right)
+DeceptusI32 grabRopeProduct(DeceptusI32 left, DeceptusI32 right)
 {
    if (left >= -32768L && left <= 32767L && right >= -32768L && right <= 32767L)
    {
@@ -54,19 +50,9 @@ static DeceptusI32 product(DeceptusI32 left, DeceptusI32 right)
 
 /* numerator / denominator truncated toward zero, as c division; every caller passes a positive
    denominator. */
-static DeceptusI32 quotient(DeceptusI32 numerator, DeceptusU16 denominator)
+DeceptusI32 grabRopeQuotient(DeceptusI32 numerator, DeceptusU16 denominator)
 {
    return arithDivS32U16(numerator, denominator);
-}
-
-/* value / 256 truncated toward zero, as c division, without a 32-bit divide call. */
-static DeceptusI32 dividedBy256(DeceptusI32 value)
-{
-   if (value < 0)
-   {
-      return -(DeceptusI32)((DeceptusU32)-value >> 8);
-   }
-   return (DeceptusI32)((DeceptusU32)value >> 8);
 }
 
 DeceptusU16 deceptusGrabRopeDistance(DeceptusI32 x, DeceptusI32 y)
@@ -76,138 +62,6 @@ DeceptusU16 deceptusGrabRopeDistance(DeceptusI32 x, DeceptusI32 y)
 
 /* fixed-point units per map cell. */
 #define CELL_FIXED ((DeceptusI32)DECEPTUS_CELL_SIZE * DECEPTUS_ONE)
-
-/* the point's lookups cover the cells from (x - one, y - one) to (x, y); cell numbers grow with the
-   position, so those cells lie in the open area exactly when both corners do. */
-static DeceptusU8 isInOpenArea(const DeceptusGrabRope* rope, DeceptusFixed x, DeceptusFixed y)
-{
-   return ((DeceptusI32)x - DECEPTUS_ONE >= rope->open_left) && ((DeceptusI32)x < rope->open_right) &&
-          ((DeceptusI32)y - DECEPTUS_ONE >= rope->open_top) && ((DeceptusI32)y < rope->open_bottom);
-}
-
-static DeceptusU8 ropePointClear(const DeceptusEngine* engine, const DeceptusGrabRope* rope, DeceptusFixed x, DeceptusFixed y)
-{
-   DeceptusRect point;
-   DeceptusI16 column, row, first_column, last_column, last_row;
-   point.x = deceptusFloor(x) - 1;
-   point.y = deceptusFloor(y) - 1;
-   point.width = 2;
-   point.height = 2;
-   if (isInOpenArea(rope, x, y))
-   {
-      return (rope->dynamic_solids == 0) || (deceptusMechanismProjectileSolid(&engine->mechanisms, &point) == 0);
-   }
-   first_column = deceptusPositionCell(x - DECEPTUS_ONE);
-   last_column = deceptusPositionCell(x);
-   last_row = deceptusPositionCell(y);
-   for (row = deceptusPositionCell(y - DECEPTUS_ONE); row <= last_row; ++row)
-   {
-      for (column = first_column; column <= last_column; ++column)
-      {
-         if (deceptusCell(engine->room, column, row) & DECEPTUS_SOLID)
-         {
-            return 0;
-         }
-      }
-   }
-   return (rope->dynamic_solids == 0) || (deceptusMechanismProjectileSolid(&engine->mechanisms, &point) == 0);
-}
-
-static void ropeMeasure(DeceptusGrabRope* rope)
-{
-   DeceptusU8 node;
-   rope->cumulative_length[0] = 0;
-   for (node = 1; node < rope->node_count; ++node)
-   {
-      rope->cumulative_length[node] =
-         rope->cumulative_length[node - 1] +
-         deceptusGrabRopeDistance((DeceptusI32)rope->x[node] - rope->x[node - 1], (DeceptusI32)rope->y[node] - rope->y[node - 1]);
-   }
-   rope->total_length = rope->cumulative_length[rope->node_count - 1];
-}
-
-static void ropeMoveNode(const DeceptusEngine* engine, DeceptusGrabRope* rope, DeceptusU8 node, DeceptusFixed x, DeceptusFixed y)
-{
-   if (x != rope->x[node] && ropePointClear(engine, rope, x, rope->y[node]))
-   {
-      rope->x[node] = x;
-   }
-   if (y != rope->y[node] && ropePointClear(engine, rope, rope->x[node], y))
-   {
-      rope->y[node] = y;
-   }
-}
-
-static void ropeSolve(DeceptusEngine* engine, DeceptusGrabRope* rope, DeceptusU8 pinned, DeceptusFixed pin_x, DeceptusFixed pin_y)
-{
-   const DeceptusMechanismDef* definition;
-   DeceptusI32 dx, dy, correction_x, correction_y, correction_scale;
-   DeceptusU16 distance, rest;
-   DeceptusU8 iteration, node, previous;
-   definition = &engine->mechanisms.definitions[rope->mechanism_index];
-   rest = (DeceptusU16)(definition->bounds.height * 16 / rope->node_count);
-   for (iteration = 0; iteration < 2; ++iteration)
-   {
-      rope->x[0] = DECEPTUS_FIXED(definition->bounds.x);
-      rope->y[0] = DECEPTUS_FIXED(definition->bounds.y) + 8;
-      if (pinned < rope->node_count && pinned)
-      {
-         rope->x[pinned] = pin_x;
-         rope->y[pinned] = pin_y;
-      }
-      for (node = 1; node < rope->node_count; ++node)
-      {
-         previous = node - 1;
-         dx = (DeceptusI32)rope->x[node] - rope->x[previous];
-         dy = (DeceptusI32)rope->y[node] - rope->y[previous];
-         distance = deceptusGrabRopeDistance(dx, dy);
-         if (!distance)
-         {
-            continue;
-         }
-         correction_scale = quotient(((DeceptusI32)distance - rest) * 256, distance);
-         if (!correction_scale)
-         {
-            continue;
-         }
-         correction_x = dividedBy256(product(dx, correction_scale));
-         correction_y = dividedBy256(product(dy, correction_scale));
-         if (!correction_x && !correction_y)
-         {
-            continue;
-         }
-         if (!previous || previous == pinned)
-         {
-            if (node != pinned)
-            {
-               ropeMoveNode(
-                  engine, rope, node, (DeceptusFixed)(rope->x[node] - correction_x), (DeceptusFixed)(rope->y[node] - correction_y)
-               );
-            }
-         }
-         else if (node == pinned)
-         {
-            ropeMoveNode(
-               engine, rope, previous, (DeceptusFixed)(rope->x[previous] + correction_x), (DeceptusFixed)(rope->y[previous] + correction_y)
-            );
-         }
-         else
-         {
-            correction_x /= 2;
-            correction_y /= 2;
-            ropeMoveNode(
-               engine, rope, previous, (DeceptusFixed)(rope->x[previous] + correction_x), (DeceptusFixed)(rope->y[previous] + correction_y)
-            );
-            ropeMoveNode(engine, rope, node, (DeceptusFixed)(rope->x[node] - correction_x), (DeceptusFixed)(rope->y[node] - correction_y));
-         }
-      }
-   }
-   if (pinned && pinned < rope->node_count)
-   {
-      rope->x[pinned] = pin_x;
-      rope->y[pinned] = pin_y;
-   }
-}
 
 /* how far, in pixels, the rope and a player on it can reach from the anchor: the full chain,
    attachment link, anchor slack and player extent. */
@@ -376,7 +230,7 @@ DeceptusU8 deceptusGrabRopesInit(DeceptusEngine* engine)
       rope->dynamic_solids = ropeDynamicSolids(engine, definition);
       /* the rope starts hanging at rest: each link is stretched by half the gravity per node below
          it, the shape the tick settles into after many seconds of bouncing from unstretched links. */
-      gravity = (DeceptusU8)ropeGravity(engine);
+      gravity = (DeceptusU8)grabRopeGravity(engine);
       rest = (DeceptusFixed)(definition->bounds.height * 16 / rope->node_count);
       rope->x[0] = rope->previous_x[0] = DECEPTUS_FIXED(definition->bounds.x);
       rope->y[0] = rope->previous_y[0] = DECEPTUS_FIXED(definition->bounds.y) + 8;
@@ -386,110 +240,10 @@ DeceptusU8 deceptusGrabRopesInit(DeceptusEngine* engine)
          rope->x[node] = rope->previous_x[node] = rope->x[0];
          rope->y[node] = rope->previous_y[node] = rope->y[node - 1] + rest + stretch;
       }
-      ropeMeasure(rope);
+      grabRopeMeasure(rope);
       findOpenArea(engine, rope, definition);
    }
    return 1;
-}
-
-void deceptusGrabRopesTick(DeceptusEngine* engine)
-{
-   DeceptusGrabRope* rope;
-   DeceptusFixed x, y;
-   DeceptusFixed before[4][DECEPTUS_GRAB_ROPE_NODES];
-   DeceptusI16 vx, vy, gravity;
-   DeceptusU8 index, node, damp, attached;
-   for (index = 0; index < engine->grab_ropes.count; ++index)
-   {
-      rope = &engine->grab_ropes.ropes[index];
-      if (!engine->mechanisms.states[rope->mechanism_index].enabled)
-      {
-         continue;
-      }
-      damp = ++rope->damping_ticks >= ROPE_DAMPING_TICKS;
-      if (damp)
-      {
-         rope->damping_ticks = 0;
-      }
-      attached = engine->player_rope.attached && engine->player_rope.rope_index == index;
-      /* at rest every velocity is zero, so damping changes nothing and gravity is undone by the
-         solve: the tick reproduces its input exactly. only moving solids or a hold can disturb it. */
-      if (rope->settled && !rope->dynamic_solids && !attached)
-      {
-         continue;
-      }
-      for (node = 0; node < rope->node_count; ++node)
-      {
-         before[0][node] = rope->x[node];
-         before[1][node] = rope->y[node];
-         before[2][node] = rope->previous_x[node];
-         before[3][node] = rope->previous_y[node];
-      }
-      gravity = ropeGravity(engine);
-      for (node = 1; node < rope->node_count; ++node)
-      {
-         x = rope->x[node];
-         y = rope->y[node];
-         vx = x - rope->previous_x[node];
-         vy = y - rope->previous_y[node];
-         if (damp)
-         {
-            vx -= vx / 10;
-            vy -= vy / 10;
-         }
-         vy += gravity;
-         if (vx > ROPE_NODE_LIMIT)
-         {
-            vx = ROPE_NODE_LIMIT;
-         }
-         if (vx < -ROPE_NODE_LIMIT)
-         {
-            vx = -ROPE_NODE_LIMIT;
-         }
-         if (vy > ROPE_NODE_LIMIT)
-         {
-            vy = ROPE_NODE_LIMIT;
-         }
-         if (vy < -ROPE_NODE_LIMIT)
-         {
-            vy = -ROPE_NODE_LIMIT;
-         }
-         rope->previous_x[node] = x;
-         rope->previous_y[node] = y;
-         ropeMoveNode(engine, rope, node, x + vx, y + vy);
-      }
-      /* attached chains receive their single final solve after player integration. */
-      if (!attached)
-      {
-         ropeSolve(engine, rope, 255, 0, 0);
-         ropeMeasure(rope);
-      }
-      rope->settled = !attached;
-      for (node = 0; rope->settled && node < rope->node_count; ++node)
-      {
-         rope->settled = before[0][node] == rope->x[node] && before[1][node] == rope->y[node] &&
-                         before[2][node] == rope->previous_x[node] && before[3][node] == rope->previous_y[node];
-      }
-   }
-}
-
-void deceptusGrabRopePin(DeceptusEngine* engine, DeceptusU8 index, DeceptusU8 node, DeceptusFixed x, DeceptusFixed y)
-{
-   DeceptusGrabRope* rope;
-   if (index >= engine->grab_ropes.count)
-   {
-      return;
-   }
-   rope = &engine->grab_ropes.ropes[index];
-   if (!node || node >= rope->node_count)
-   {
-      return;
-   }
-   rope->settled = 0;
-   ropeSolve(engine, rope, node, x, y);
-   rope->previous_x[node] = x - engine->entities[0].velocity_x;
-   rope->previous_y[node] = y - engine->entities[0].velocity_y;
-   ropeMeasure(rope);
 }
 
 DeceptusU16 deceptusGrabRopeLength(const DeceptusEngine* engine, DeceptusU8 index)
@@ -545,8 +299,8 @@ DeceptusU8 deceptusGrabRopePointFrom(
       if (remaining <= length && length)
       {
          *node_hint = node;
-         *x = deceptusFloor((DeceptusFixed)(rope->x[node - 1] + quotient(product(dx, remaining), length)));
-         *y = deceptusFloor((DeceptusFixed)(rope->y[node - 1] + quotient(product(dy, remaining), length)));
+         *x = deceptusFloor((DeceptusFixed)(rope->x[node - 1] + grabRopeQuotient(grabRopeProduct(dx, remaining), length)));
+         *y = deceptusFloor((DeceptusFixed)(rope->y[node - 1] + grabRopeQuotient(grabRopeProduct(dy, remaining), length)));
          return 1;
       }
       remaining -= length;
