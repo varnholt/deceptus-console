@@ -134,6 +134,11 @@ static const DeceptusU16* box_palette;
 /* box code runs once per page turn, not per frame: kept out of line and small, because every byte
    of code comes out of the memory the room data needs. */
 #define BOX_CODE __attribute__((noinline, optimize("Os")))
+/* room-load work, and the rare cpu path for a bob cut at both sides: out of line and small, for
+   the same reason. */
+#define LOADING_CODE __attribute__((noinline, optimize("Os")))
+/* bobs cut at one side of the screen: a few per picture at most; out of line so drawBob stays small. */
+#define EDGE_CODE __attribute__((noinline))
 /* the per-picture bookkeeping of bobs left in place: a few hundred cycles, so size wins over speed. */
 #define KEPT_BOB_CODE __attribute__((noinline, optimize("Os")))
 static DeceptusU16 box_page = BOX_NO_PAGE;
@@ -1467,7 +1472,7 @@ static DeceptusU8 shiftedByte(const DeceptusU8* row, DeceptusI16 column, Deceptu
    return (DeceptusU8)((DeceptusU16)(value << shift) >> 8);
 }
 
-static void clippedBob(const AmigaNativeBob* bob, const DeceptusU16* sprite, const DeceptusRect* bounds)
+static LOADING_CODE void clippedBob(const AmigaNativeBob* bob, const DeceptusU16* sprite, const DeceptusRect* bounds)
 {
    const DeceptusU8 *pixels, *mask, *source;
    DeceptusU8* destination;
@@ -1519,7 +1524,7 @@ static void clippedBob(const AmigaNativeBob* bob, const DeceptusU16* sprite, con
    (written unchanged, as the uncut blit does). a blit carries the bits shifted out of a row's last
    word into the next row, which the uncut blit avoids by ending each row on the masked last word: a
    cut blit cannot, so each row is a blit of its own. a bob cut at both sides stays on the cpu. */
-static void clippedBobBlit(const AmigaNativeBob* bob, const DeceptusU16* pixels, const DeceptusU16* mask, const DeceptusRect* bounds)
+static EDGE_CODE void clippedBobBlit(const AmigaNativeBob* bob, const DeceptusU16* pixels, const DeceptusU16* mask, const DeceptusRect* bounds)
 {
    DeceptusU16 offset, stride, words, rows, count, shift, end, row, pixel_words, edge;
    DeceptusU16* destination;
@@ -3718,7 +3723,7 @@ static void paintForegroundList(void)
 /* while a room loads the screen stays black: the room's bob frames are decoded now, unmirrored first,
    as far as the arena holds them without evicting one. decoding a frame on first sight cost a shown
    picture up to 3000 lines (lz4, widening and mirroring a large frame). */
-static ROOM_CODE void decodeRoomFramesWhileLoading(void)
+static LOADING_CODE void decodeRoomFramesWhileLoading(void)
 {
    AmigaGraphicsSprite graphic;
    DeceptusU32 size;
@@ -3746,7 +3751,7 @@ static ROOM_CODE void decodeRoomFramesWhileLoading(void)
 /* while a room loads the screen stays black: the other page gets the same background and foreground
    now, so the room's first shown picture does not paint every cell again (up to 8 frames). bobs and
    the ui are left to that page's first draw, which finds nothing of them to restore. */
-static void paintOtherPageWhileLoading(void)
+static LOADING_CODE void paintOtherPageWhileLoading(void)
 {
    DeceptusU16 index;
    draw_buffer ^= 1;

@@ -59,6 +59,13 @@ def build_program(sdk, output, sources, report, generated, defines=()):
                 or source.name in ('roomcontent.c', 'renderblend.c')):
             # bound resource/UI, room-load and once-per-picture blend code size so AmigaDOS can load the 1 MiB build.
             source_flags = [flag for flag in flags if flag != '-O3'] + ['-Os']
+        if source.name == 'enemies.c':
+            # the largest code: -O2 is nearly as fast (about 0.1 fps over the A500 route) and saves the
+            # startup memory the A500 lacks.
+            source_flags = [flag for flag in flags if flag != '-O3'] + ['-O2']
+        if source.name == 'grabrope.c':
+            # grab rope setup runs at room start (its per-tick motion is grabropemotion.c): small, not fast.
+            source_flags = [flag for flag in flags if flag != '-O3'] + ['-Os']
         if source.name in ('ropelink.c', 'ropecache.c'):
             # rope pieces are worked out only when a rope moved: -O3 unrolled them by about 1.3 KB of startup memory.
             source_flags = [flag for flag in flags if flag != '-O3'] + ['-O2']
