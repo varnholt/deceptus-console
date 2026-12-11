@@ -24,11 +24,14 @@ LINK_IMAGES = 2 * LINK_ANGLES
 STRAND_CENTRE_X = 3
 
 
-def compile_rope_links(texture, output):
+def compile_rope_links(texture, output, link_length=LINK_LENGTH):
     """One row of LINK_CELL cells: a plain link, then the knot piece, each turned from pointing left
     through hanging down to pointing right (ropelink.h). Pieces are a pixel longer than the rope
-    between their points, so neighbouring pieces meet."""
-    pieces = [texture.crop((0, KNOT_LENGTH, 7, KNOT_LENGTH + LINK_LENGTH + 2)), texture.crop((0, 0, 7, KNOT_LENGTH + 1))]
+    between their points, so neighbouring pieces meet. A build drawing longer links passes their
+    length (its ROPE_LINK_LENGTH)."""
+    if link_length > LINK_CELL - 4:
+        raise ValueError(f'a {link_length}px rope link does not fit its {LINK_CELL}px cell')
+    pieces = [texture.crop((0, KNOT_LENGTH, 7, KNOT_LENGTH + link_length + 2)), texture.crop((0, 0, 7, KNOT_LENGTH + 1))]
     sheet = Image.new('RGBA', (LINK_CELL * LINK_IMAGES, LINK_CELL))
     centre = LINK_CELL // 2
     step = 180 / (LINK_ANGLES - 1)
@@ -61,7 +64,7 @@ def player_rope_frames(data):
     return frames
 
 
-def compile_rope(data, output):
+def compile_rope(data, output, link_length=LINK_LENGTH):
     data,output=Path(data),Path(output)
     output.mkdir(parents=True,exist_ok=True)
     source_cpp=data.parent/'src/game/mechanisms/rope.cpp'
@@ -81,7 +84,7 @@ def compile_rope(data, output):
         x,y,width,height=spec['source_rect']
         atlas.paste(texture.crop((x,y,x+width,y+height)),(index*16+spec['placement'][0],spec['placement'][1]))
     atlas.save(output/'rope-segments.png')
-    compile_rope_links(texture, output)
+    compile_rope_links(texture, output, link_length)
     player=player_rope_frames(data)
     lines=['/* original native-width rope slices; padding is for rotation, never scaled artwork. */',
            '#ifndef GBA_ROPE_RESOURCES_H','#define GBA_ROPE_RESOURCES_H',

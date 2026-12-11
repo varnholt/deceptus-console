@@ -13,10 +13,10 @@
 static const DeceptusI16 angle_bounds[ROPE_LINK_ANGLES - 1] =
    {-2599, -844, -479, -312, -210, -137, -78, -25, 25, 78, 137, 210, 312, 479, 844, 2599};
 
-/* the pieces span at most ROPE_KNOT_LENGTH pixels, and a rope point rounds by a pixel either way: the
+/* the pieces span at most the longer of the knot and a link, and a rope point rounds by a pixel either way: the
  * directions of every drawn piece fit this square, whose answers are found once and kept. a search per
  * piece took a tenth of the 65816's time in the grab rope room. */
-#define CACHED_REACH (ROPE_KNOT_LENGTH + 2)
+#define CACHED_REACH ((ROPE_LINK_LENGTH > ROPE_KNOT_LENGTH ? ROPE_LINK_LENGTH : ROPE_KNOT_LENGTH) + 2)
 
 /* image + 1 per direction, with dy made non-negative as the search makes it; 0 when not found yet. */
 static DeceptusU8 cached_angles[CACHED_REACH + 1][2 * CACHED_REACH + 1];
