@@ -13,9 +13,9 @@ from assets import ROOT
 
 SOURCES = (
     'src/engine/player/playerwater.c', 'src/engine/player/playerrope.c',
-    'src/engine/mechanisms/grabrope.c', 'src/engine/mechanisms/moveablebox.c', 'src/engine/mechanisms/crusher.c', 'src/engine/mechanisms/floorspikes.c', 'src/engine/mechanisms/spikeball.c', 'src/engine/mechanisms/checkpointclock.c', 'src/engine/animation.c',
+    'src/engine/mechanisms/grabrope.c', 'src/engine/mechanisms/grabropemotion.c', 'src/engine/mechanisms/moveablebox.c', 'src/engine/mechanisms/crusher.c', 'src/engine/mechanisms/floorspikes.c', 'src/engine/mechanisms/spikeball.c', 'src/engine/mechanisms/checkpointclock.c', 'src/engine/animation.c',
     'src/engine/world.c', 'src/engine/entities.c', 'src/engine/events.c', 'src/engine/mechanisms.c',
-    'src/engine/logic.c', 'src/engine/pacing.c', 'src/engine/renderblend.c', 'src/engine/arith.c', 'src/game/enemies.c', 'src/game/deceptus.c',
+    'src/engine/logic.c', 'src/engine/pacing.c', 'src/engine/renderblend.c', 'src/engine/arith.c', 'src/platform/m68k/arith_root.c', 'src/game/enemies.c', 'src/game/deceptus.c',
     'src/platform/amiga/system/runtime.c', 'src/platform/amiga/main.c',
     'src/platform/amiga/system/input.c', 'src/platform/amiga/system/keyboard.c',
     'src/platform/amiga/video/video.c',
@@ -23,7 +23,12 @@ SOURCES = (
 )
 
 
-def build_program(sdk, output, sources, report, generated, defines=()):
+# the processor options each Amiga target compiles with. the A1200 runs 68000 code for now: a
+# -m68020 -msoft-float build (no maths coprocessor on a stock A1200) crashes at startup on any 68020.
+MACHINE_CPUS = {'a500': ['-m68000'], 'a1200': ['-m68000']}
+
+
+def build_program(sdk, output, sources, report, generated, defines=(), cpu=('-m68000',)):
     """Compile and link the program; defines are extra -D options for every source."""
     sdk, output = sdk.resolve(), output.resolve()
     compiler = sdk / 'opt/bin/m68k-amiga-elf-gcc.exe'
@@ -33,7 +38,7 @@ def build_program(sdk, output, sources, report, generated, defines=()):
     objects_dir.mkdir(parents=True, exist_ok=True)
     environment = os.environ.copy()
     environment['PATH'] = str(compiler.parent) + os.pathsep + environment['PATH']
-    flags = ['-m68000', '-O3', '-flto', '-g', '-nostdlib', '-ffreestanding',
+    flags = [*cpu, '-O3', '-flto', '-g', '-nostdlib', '-ffreestanding',
              '-fno-builtin', '-fno-tree-loop-distribute-patterns',
              '-ffunction-sections', '-fdata-sections', '-fomit-frame-pointer',
              '-I' + str(ROOT / 'include'), '-I' + str(generated),
@@ -58,6 +63,13 @@ def build_program(sdk, output, sources, report, generated, defines=()):
         if ((source.name in ('rooms.c', 'graphics.c', 'opening_ui.c', 'system.c') and 'amiga' in source.parts)
                 or source.name in ('roomcontent.c', 'renderblend.c')):
             # bound resource/UI, room-load and once-per-picture blend code size so AmigaDOS can load the 1 MiB build.
+            source_flags = [flag for flag in flags if flag != '-O3'] + ['-Os']
+        if source.name == 'enemies.c':
+            # the largest code: -O2 is nearly as fast (about 0.1 fps over the A500 route) and saves the
+            # startup memory the A500 lacks.
+            source_flags = [flag for flag in flags if flag != '-O3'] + ['-O2']
+        if source.name == 'grabrope.c':
+            # grab rope setup runs at room start (its per-tick motion is grabropemotion.c): small, not fast.
             source_flags = [flag for flag in flags if flag != '-O3'] + ['-Os']
         if source.name in ('ropelink.c', 'ropecache.c'):
             # rope pieces are worked out only when a rope moved: -O3 unrolled them by about 1.3 KB of startup memory.
@@ -116,9 +128,12 @@ if __name__ == '__main__':
     parser.add_argument('--output-dir', type=Path)
     parser.add_argument('--scene', choices=('prototype', 'tutorial'), default='prototype')
     parser.add_argument('--reuse-assets', action='store_true')
+    parser.add_argument('--machine', choices=sorted(MACHINE_CPUS), default='a500',
+                        help='target machine of the tutorial build')
     args = parser.parse_args()
     if args.scene == 'tutorial':
         from build_amiga_opening import build_opening
-        build_opening(args.sdk, args.data, args.output_dir or ROOT / 'build/amiga-native-opening', args.reuse_assets)
+        build_opening(args.sdk, args.data, args.output_dir or ROOT / 'build/amiga-native-opening', args.reuse_assets,
+                      args.machine)
     else:
         build(args.sdk, args.data, args.output_dir or ROOT / 'build/amiga')

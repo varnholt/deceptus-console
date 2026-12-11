@@ -10,7 +10,7 @@ from amiga_opening_assets import (AMIGA_TICK_HZ, RESOURCE_CHIP_BYTES, RESOURCE_N
 from amiga_native_assets import prepare_native_assets
 from amiga_room_tiles import COLOR_TILE_BYTES, MASK_TILE_BYTES, TILES_PER_BANK
 from assets import ROOT
-from build_amiga import SOURCES, build_program
+from build_amiga import MACHINE_CPUS, SOURCES, build_program
 from room_content import compile_rooms
 from snes_tutorial_assets import ensure_original_imports
 from amiga_message_box import compile_message_boxes
@@ -169,7 +169,7 @@ def check_startup_memory(program):
     print(f'A500 startup memory left after the room banks: Chip {chip}, other {other}')
 
 
-def build_opening(sdk, data, output, reuse_assets=False):
+def build_opening(sdk, data, output, reuse_assets=False, machine='a500'):
     data, output = Path(data).resolve(), Path(output).resolve()
     generated = output / 'assets'
     if reuse_assets:
@@ -201,5 +201,9 @@ def build_opening(sdk, data, output, reuse_assets=False):
                         full_game=False, pixel_scale=1, dithering=False,
                         resource_normal_bytes=RESOURCE_NORMAL_BYTES, resource_chip_bytes=RESOURCE_CHIP_BYTES,
                         graphics=report, native_budget=budget, message_boxes=message_boxes)
-    build_program(sdk, output, sources, build_report, generated, (f'DECEPTUS_TICK_HZ={AMIGA_TICK_HZ}',))
-    check_startup_memory(json.loads((output / 'build.json').read_text()))
+    build_report['machine'] = machine
+    build_program(sdk, output, sources, build_report, generated, (f'DECEPTUS_TICK_HZ={AMIGA_TICK_HZ}',),
+                  MACHINE_CPUS[machine])
+    if machine == 'a500':
+        # the A1200 has 2 MiB of Chip RAM: only the A500's memory is tight.
+        check_startup_memory(json.loads((output / 'build.json').read_text()))

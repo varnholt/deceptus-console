@@ -13,6 +13,7 @@
     "src/engine/mechanisms/floorspikes.c": {"mirrors": ["src/game/mechanisms/spikes.cpp"]},
     "src/engine/mechanisms/gamemechanism.c": {"mirrors": ["src/game/mechanisms/gamemechanism.cpp"]},
     "src/engine/mechanisms/grabrope.c": {"mirrors": ["src/game/mechanisms/grabrope.cpp", "src/game/mechanisms/rope.cpp"]},
+    "src/engine/mechanisms/grabropemotion.c": {"mirrors": ["src/game/mechanisms/rope.cpp"]},
     "src/engine/mechanisms/lever.c": {"mirrors": ["src/game/mechanisms/lever.cpp"]},
     "src/engine/mechanisms/moveablebox.c": {"mirrors": ["src/game/mechanisms/moveablebox.cpp"]},
     "src/engine/mechanisms/onoffblock.c": {"mirrors": ["src/game/mechanisms/onoffblock.cpp"]},

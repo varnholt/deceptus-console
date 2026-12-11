@@ -51,6 +51,10 @@ typedef struct AmigaTileClip
    const DeceptusU8* cells;
    DeceptusI16 column, row;
    DeceptusU16 columns, rows, frame;
+   /* clips with per-frame durations: their sum, and the frame the last picture's phase fell in with
+      the phase it starts at, from where the next picture's frame is found. */
+   DeceptusU32 total, cursor_start;
+   DeceptusU16 cursor_frame;
    DeceptusU8 enabled;
 } AmigaTileClip;
 
@@ -130,6 +134,11 @@ static const DeceptusU16* box_palette;
 /* box code runs once per page turn, not per frame: kept out of line and small, because every byte
    of code comes out of the memory the room data needs. */
 #define BOX_CODE __attribute__((noinline, optimize("Os")))
+/* room-load work, and the rare cpu path for a bob cut at both sides: out of line and small, for
+   the same reason. */
+#define LOADING_CODE __attribute__((noinline, optimize("Os")))
+/* bobs cut at one side of the screen: a few per picture at most; out of line so drawBob stays small. */
+#define EDGE_CODE __attribute__((noinline))
 /* the per-picture bookkeeping of bobs left in place: a few hundred cycles, so size wins over speed. */
 #define KEPT_BOB_CODE __attribute__((noinline, optimize("Os")))
 static DeceptusU16 box_page = BOX_NO_PAGE;
@@ -1209,7 +1218,7 @@ static DeceptusU32 divideLong(DeceptusU32 value, DeceptusU16 divisor, DeceptusU1
 static void updateClips(const DeceptusAdventure* game)
 {
    DeceptusU16 index, frame, duration, flags;
-   DeceptusU32 total, phase;
+   DeceptusU32 phase;
    const DeceptusU8* bytes;
    AmigaTileClip* state;
    flags = deceptusAdventurePresentationFlags(game);
@@ -1245,38 +1254,33 @@ static void updateClips(const DeceptusAdventure* game)
          continue;
       }
       bytes = graphics->world + state->clip.durations;
-      total = 0;
-      for (frame = 0; frame < state->clip.frames; ++frame)
+      if (state->total <= 65535UL)
       {
-         duration = readWord(bytes + frame * 2);
-         if (!duration)
-         {
-            error = 1;
-            amiga_debug[30] = 3; /* failure site */
-            return;
-         }
-         total += duration;
-      }
-      if (total <= 65535UL)
-      {
-         (void)divideLong(game->campaign.engine.ticks, (DeceptusU16)total, &duration);
+         (void)divideLong(game->campaign.engine.ticks, (DeceptusU16)state->total, &duration);
          phase = duration;
       }
       else
       {
-         phase = game->campaign.engine.ticks % total;
+         phase = game->campaign.engine.ticks % state->total;
       }
-      state->frame = 0;
-      for (frame = 0; frame < state->clip.frames; ++frame)
+      /* the phase grows by a few ticks per picture: walk on from the last frame, or from the first
+         after the cycle wrapped. */
+      if (phase < state->cursor_start)
       {
-         duration = readWord(bytes + frame * 2);
-         if (phase < duration)
+         state->cursor_frame = 0;
+         state->cursor_start = 0;
+      }
+      for (;;)
+      {
+         duration = readWord(bytes + state->cursor_frame * 2);
+         if (phase < state->cursor_start + duration)
          {
-            state->frame = frame;
             break;
          }
-         phase -= duration;
+         state->cursor_start += duration;
+         ++state->cursor_frame;
       }
+      state->frame = state->cursor_frame;
    }
 }
 
@@ -1301,7 +1305,12 @@ static void markAnimatedCells(void)
    }
    for (turn = 0; turn < graphics->clip_count; ++turn)
    {
-      index = (DeceptusU16)((animation_rotation + turn) % graphics->clip_count);
+      /* the rotation and the turn are both below the clip count. */
+      index = (DeceptusU16)(animation_rotation + turn);
+      if (index >= graphics->clip_count)
+      {
+         index = (DeceptusU16)(index - graphics->clip_count);
+      }
       clip = &clips[index];
       if (previous_enabled[draw_buffer][index] == clip->enabled && previous_frames[draw_buffer][index] == clip->frame)
       {
@@ -1463,7 +1472,7 @@ static DeceptusU8 shiftedByte(const DeceptusU8* row, DeceptusI16 column, Deceptu
    return (DeceptusU8)((DeceptusU16)(value << shift) >> 8);
 }
 
-static void clippedBob(const AmigaNativeBob* bob, const DeceptusU16* sprite, const DeceptusRect* bounds)
+static LOADING_CODE void clippedBob(const AmigaNativeBob* bob, const DeceptusU16* sprite, const DeceptusRect* bounds)
 {
    const DeceptusU8 *pixels, *mask, *source;
    DeceptusU8* destination;
@@ -1504,6 +1513,92 @@ static void clippedBob(const AmigaNativeBob* bob, const DeceptusU16* sprite, con
             *destination = (*destination & (DeceptusU8)~alpha) | (shiftedByte(source, source_x, shift) & alpha);
          }
       }
+   }
+   repairGuard(0, 0);
+}
+
+/* a bob cut at one side of the window, by the blitter: each destination word takes the shifted source
+   word under it and the carry from its neighbour. cut on the right, an ascending blit simply stops
+   early. cut on the left, a descending blit shifts left by 16 - shift and takes its carry from the
+   right, so the first visible word needs no source left of the cut; it runs to the frame's last word
+   (written unchanged, as the uncut blit does). a blit carries the bits shifted out of a row's last
+   word into the next row, which the uncut blit avoids by ending each row on the masked last word: a
+   cut blit cannot, so each row is a blit of its own. a bob cut at both sides stays on the cpu. */
+static EDGE_CODE void clippedBobBlit(const AmigaNativeBob* bob, const DeceptusU16* pixels, const DeceptusU16* mask, const DeceptusRect* bounds)
+{
+   DeceptusU16 offset, stride, words, rows, count, shift, end, row, pixel_words, edge;
+   DeceptusU16* destination;
+   DeceptusI16 bob_word, first, final;
+   DeceptusU8 descending;
+   stride = bob->graphic.row_bytes / 2;
+   bob_word = tileFloor(bob->x);
+   first = tileFloor(bounds->x);
+   final = tileFloor(bounds->x + bounds->width - 1);
+   shift = (DeceptusU16)(bob->x & 15);
+   if ((bounds->x != bob->x) && (bounds->x + bounds->width != bob->x + (DeceptusI16)bob->graphic.width))
+   {
+      clippedBob(bob, pixels - arithMulU16((DeceptusU16)((bounds->y - bob->y) * PLANES), stride), bounds);
+      return;
+   }
+   /* the frame's last word with pixels, and those pixels: the cpu path draws no padding right of the
+      frame's width, which the frame's last words may hold. */
+   pixel_words = (DeceptusU16)((bob->graphic.width + 15) / 16);
+   edge = (DeceptusU16)(65535U << (15 - ((bob->graphic.width - 1) & 15)));
+   descending = 0;
+   if (bounds->x == bob->x)
+   {
+      /* cut on the right: the frame's first words up to the window's last. */
+      words = (DeceptusU16)(final - bob_word + 1);
+      edge = 65535U;
+   }
+   else if (!shift)
+   {
+      /* cut on the left without a shift: the words from the cut on, unshifted. */
+      pixels += first - bob_word;
+      mask += first - bob_word;
+      words = (DeceptusU16)(pixel_words - (first - bob_word));
+   }
+   else
+   {
+      /* the destination word after the frame's last pixel word takes that word's last pixels. */
+      pixels += first - bob_word - 1;
+      mask += first - bob_word - 1;
+      words = (DeceptusU16)(pixel_words - (first - bob_word - 1));
+      shift = 16 - shift;
+      descending = 1;
+   }
+   /* descending blits start at a row's last word. */
+   end = descending ? (DeceptusU16)(words - 1) : 0;
+   pixels += end;
+   mask += end;
+   offset = amigaScrollSurfaceOffset(&surface, first, bounds->y, 0);
+   rows = (DeceptusU16)(bounds->height * PLANES);
+   waitBlitter();
+   blit_setup = 0;
+   hardware->bltcon0 = (DeceptusU16)((shift << 12) | SRCA | SRCB | SRCC | DEST | 0xca);
+   hardware->bltcon1 = (DeceptusU16)((shift << 12) | (descending ? BLITREVERSE : 0));
+   /* a descending blit reads the frame's last pixel word first, an ascending one last. */
+   hardware->bltafwm = descending ? edge : 65535U;
+   hardware->bltalwm = descending ? 65535U : edge;
+   while (rows)
+   {
+      count = amigaScrollSurfaceRows(&surface, offset, rows);
+      destination = pages[draw_buffer] + offset + end;
+      for (row = count; row; --row)
+      {
+         waitBlitter();
+         hardware->bltapt = (APTR)mask;
+         hardware->bltbpt = (APTR)pixels;
+         hardware->bltcpt = destination;
+         hardware->bltdpt = destination;
+         hardware->bltsize = (1 << 6) | words;
+         pixels += stride;
+         mask += stride;
+         destination += SURFACE_COLUMNS;
+      }
+      repairGuardAfter(offset, offset + (count - 1) * SURFACE_COLUMNS, words);
+      offset = ringAdvance(offset, count);
+      rows -= count;
    }
    repairGuard(0, 0);
 }
@@ -1699,16 +1794,15 @@ static void drawBob(const AmigaNativeBob* bob)
       amiga_debug[30] = 5; /* failure site */
       return;
    }
+   /* vertical clips skip whole interleaved lines of pixels and mask. */
+   plane_words = arithMulU16(bob->graphic.row_bytes, (DeceptusU16)(bob->graphic.height * PLANES)) / 2;
+   skip = arithMulU16((DeceptusU16)((bounds.y - bob->y) * PLANES), (DeceptusU16)(bob->graphic.row_bytes / 2));
    if (bounds.x != bob->x || bounds.width != bob->graphic.width)
    {
-      /* horizontal clips (rare: the surface keeps a column of margin) stay on the cpu. */
-      clippedBob(bob, sprite, &bounds);
+      clippedBobBlit(bob, sprite + skip, sprite + plane_words + skip, &bounds);
    }
    else
    {
-      /* vertical clips skip whole interleaved lines of pixels and mask: still one blit. */
-      plane_words = arithMulU16(bob->graphic.row_bytes, (DeceptusU16)(bob->graphic.height * PLANES)) / 2;
-      skip = arithMulU16((DeceptusU16)((bounds.y - bob->y) * PLANES), (DeceptusU16)(bob->graphic.row_bytes / 2));
       blitPixels(
          amigaScrollSurfaceOffset(&surface, tileFloor(bob->x), bounds.y, 0),
          sprite + skip,
@@ -3020,6 +3114,22 @@ ROOM_CODE void amigaOpeningVideoReset(void)
             return;
          }
       }
+      clips[clip].total = clips[clip].cursor_start = 0;
+      clips[clip].cursor_frame = 0;
+      if (clips[clip].clip.durations)
+      {
+         record = graphics->world + clips[clip].clip.durations;
+         for (index = 0; index < clips[clip].clip.frames; ++index)
+         {
+            if (!readWord(record + index * 2))
+            {
+               error = 1;
+               amiga_debug[30] = 3; /* failure site */
+               return;
+            }
+            clips[clip].total += readWord(record + index * 2);
+         }
+      }
    }
    if (readLong(data + 8 + (DeceptusU32)graphics->clip_count * 4) != size - start)
    {
@@ -3578,17 +3688,98 @@ static KEPT_BOB_CODE void releaseDirtyKeptBobs(void)
    } while (released);
 }
 
+/* the static foreground and the foreground clips over the cells the picture listed. */
+static void paintForegroundList(void)
+{
+   DeceptusU16 count, index, clip;
+   DeceptusI16 x, y;
+   const DeceptusU8* cell;
+   for (count = 0; count < foreground_count; ++count)
+   {
+      index = foreground_list[count];
+      y = (DeceptusI16)(index / SURFACE_COLUMNS);
+      x = (DeceptusI16)(index - y * SURFACE_COLUMNS);
+      x += windows[draw_buffer].column;
+      y += windows[draw_buffer].row;
+      if ((foreground_dirty[index] == 2) && (x >= 0) && (y >= 0) && (x < (DeceptusI16)tiles->columns) && (y < (DeceptusI16)tiles->rows))
+      {
+         numberedTile(x, y, amigaTileArchiveForegroundId(tiles, (DeceptusU16)x, (DeceptusU16)y));
+      }
+      for (clip = 0; clipCovered(1, x, y) && clip < graphics->clip_count; ++clip)
+      {
+         if (!clips[clip].enabled || !clips[clip].clip.plane)
+         {
+            continue;
+         }
+         cell = clipCell(&clips[clip], x, y, clips[clip].frame);
+         if (cell)
+         {
+            clipTile(x, y, cell);
+         }
+      }
+   }
+}
+
+/* while a room loads the screen stays black: the room's bob frames are decoded now, unmirrored first,
+   as far as the arena holds them without evicting one. decoding a frame on first sight cost a shown
+   picture up to 3000 lines (lz4, widening and mirroring a large frame). */
+static LOADING_CODE void decodeRoomFramesWhileLoading(void)
+{
+   AmigaGraphicsSprite graphic;
+   DeceptusU32 size;
+   DeceptusU16 resource;
+   DeceptusU8 flip;
+   for (flip = 0; flip < 2; ++flip)
+   {
+      for (resource = 0; resource < AMIGA_GRAPHICS_RESOURCES; ++resource)
+      {
+         if (!amigaGraphicsAcceptedSpriteInfo(graphics, resource, flip, &graphic) || graphic.hardware)
+         {
+            continue;
+         }
+         size = ((DeceptusU32)graphic.row_bytes * graphic.height * PLANES * 2 + 3) & ~3UL;
+         if ((size > NATIVE_SPRITE_BYTES) || (sprite_entry_count + 1 >= SPRITE_ENTRIES) ||
+             (sprite_arena_used + size > sprite_arena_bytes))
+         {
+            continue;
+         }
+         (void)bobPixels(&graphic);
+      }
+   }
+}
+
+/* while a room loads the screen stays black: the other page gets the same background and foreground
+   now, so the room's first shown picture does not paint every cell again (up to 8 frames). bobs and
+   the ui are left to that page's first draw, which finds nothing of them to restore. */
+static LOADING_CODE void paintOtherPageWhileLoading(void)
+{
+   DeceptusU16 index;
+   draw_buffer ^= 1;
+   windows[draw_buffer].valid = 0;
+   if (amigaScrollSurfaceVisitRuns(&surface, &windows[draw_buffer], camera_x, camera_y, paintRun, 0))
+   {
+      /* the same window as the drawn page: its foreground list holds every cell to repaint, and
+         repainting a masked cell over the same base gives the same pixels. */
+      paintForegroundList();
+      for (index = 0; index < graphics->clip_count; ++index)
+      {
+         previous_frames[draw_buffer][index] = clips[index].frame;
+         previous_enabled[draw_buffer][index] = clips[index].enabled;
+      }
+   }
+   repairGuard(0, 0);
+   draw_buffer ^= 1;
+}
+
 DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFrame* frame)
 {
-   DeceptusU16 index, count, clip, signature, run_end, run_cell;
-   DeceptusU8* mark;
+   DeceptusU16 index, count, signature, run_end, run_cell;
 #ifdef AMIGA_PERFCOUNT
    DeceptusU32 draw_started;
 #endif
    DeceptusU8 cached;
    DeceptusRect kept;
    DeceptusI16 x, y;
-   const DeceptusU8* cell;
    AmigaSavedBob* saved;
    if (error)
    {
@@ -3725,31 +3916,7 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    /* the cpu restores foreground over cells the last bob blit may still be writing. */
    waitBlitter();
    AMIGA_PERF(phaseEnd(3);)
-   for (count = 0; count < foreground_count; ++count)
-   {
-      index = foreground_list[count];
-      mark = foreground_dirty + index;
-      y = (DeceptusI16)(index / SURFACE_COLUMNS);
-      x = (DeceptusI16)(index - y * SURFACE_COLUMNS);
-      x += windows[draw_buffer].column;
-      y += windows[draw_buffer].row;
-      if ((*mark == 2) && (x >= 0) && (y >= 0) && (x < (DeceptusI16)tiles->columns) && (y < (DeceptusI16)tiles->rows))
-      {
-         numberedTile(x, y, amigaTileArchiveForegroundId(tiles, (DeceptusU16)x, (DeceptusU16)y));
-      }
-      for (clip = 0; clipCovered(1, x, y) && clip < graphics->clip_count; ++clip)
-      {
-         if (!clips[clip].enabled || !clips[clip].clip.plane)
-         {
-            continue;
-         }
-         cell = clipCell(&clips[clip], x, y, clips[clip].frame);
-         if (cell)
-         {
-            clipTile(x, y, cell);
-         }
-      }
-   }
+   paintForegroundList();
    waitBlitter();
    AMIGA_PERF(phaseEnd(4);)
    ui_signature[draw_buffer] = signature;
@@ -3783,6 +3950,11 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    AMIGA_PERF(phaseEnd(6);)
    AMIGA_PERF(amiga_phase_debug[7] += phase_mark - draw_started;)
    AMIGA_PERF(++amiga_phase_debug[8];)
+   if (loading)
+   {
+      paintOtherPageWhileLoading();
+      decodeRoomFramesWhileLoading();
+   }
    loading = 0;
    /* the page's sprite lines are blitted; they must be complete before the page shows. */
    waitBlitter();

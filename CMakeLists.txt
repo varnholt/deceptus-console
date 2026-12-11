@@ -68,6 +68,7 @@ add_library(
     src/engine/mechanisms/crusher.c
     src/engine/mechanisms/floorspikes.c
     src/engine/mechanisms/grabrope.c
+    src/engine/mechanisms/grabropemotion.c
     src/engine/mechanisms/moveablebox.c
     src/engine/mechanisms/spikeball.c
     src/engine/pacing.c

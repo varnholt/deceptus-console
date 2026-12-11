@@ -59,6 +59,7 @@ static __inline__ DeceptusU32 arithDivU32U16(DeceptusU32 numerator, DeceptusU16 
    return numerator / denominator;
 }
 
-#define arithRootU32(value) arithRootU32Reference(value)
+DeceptusU16 m68kRootU32(DeceptusU32 value);
+#define arithRootU32(value) m68kRootU32(value)
 
 #endif
