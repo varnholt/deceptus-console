@@ -24,8 +24,37 @@ SOURCES = (
 
 
 # the processor options each Amiga target compiles with. the A1200 runs 68000 code for now: a
-# -m68020 -msoft-float build (no maths coprocessor on a stock A1200) crashes at startup on any 68020.
+# -m68020 -msoft-float build (no maths coprocessor on a stock A1200) still does not start under
+# Kickstart 1.3 on a 68020, even with its long branches fixed (drop_pc_relative_relocations).
 MACHINE_CPUS = {'a500': ['-m68000'], 'a1200': ['-m68000']}
+
+
+R_68K_NONE, R_68K_PC32 = 0, 4
+
+
+def drop_pc_relative_relocations(elf):
+    """68020 code branches with 32-bit pc-relative displacements (bra.l), which the linker keeps as
+    relocations (--emit-relocs). elf2hunk would patch them as if absolute and send the branch astray.
+    within one section they need no patching, so they become R_68K_NONE; across sections (separate
+    hunks) they cannot work at all."""
+    import struct
+    data = bytearray(elf.read_bytes())
+    section_offset = struct.unpack_from('>I', data, 32)[0]
+    section_size, section_count = struct.unpack_from('>HH', data, 46)
+    sections = [struct.unpack_from('>10I', data, section_offset + index * section_size) for index in range(section_count)]
+    symbols = next(section for section in sections if section[1] == 2)  # SHT_SYMTAB
+    for header in sections:
+        if header[1] != 4 or header[7] >= section_count or not sections[header[7]][2] & 2:  # SHT_RELA into an allocated section
+            continue
+        for entry in range(header[4], header[4] + header[5], 12):
+            info = struct.unpack_from('>I', data, entry + 4)[0]
+            if info & 0xff != R_68K_PC32:
+                continue
+            symbol_section = struct.unpack_from('>H', data, symbols[4] + (info >> 8) * 16 + 14)[0]
+            if symbol_section != header[7]:
+                raise ValueError(f'a pc-relative reference at {struct.unpack_from(">I", data, entry)[0]:#x} crosses sections')
+            struct.pack_into('>I', data, entry + 4, (info & ~0xff) | R_68K_NONE)
+    elf.write_bytes(bytes(data))
 
 
 def build_program(sdk, output, sources, report, generated, defines=(), cpu=('-m68000',)):
@@ -91,6 +120,7 @@ def build_program(sdk, output, sources, report, generated, defines=(), cpu=('-m6
                '-Wl,-e,_start,-Map=' + str(output / 'deceptus-amiga.map'),
                *objects, '-o', elf]
     subprocess.run(list(map(str, command)), env=environment, check=True)
+    drop_pc_relative_relocations(elf)
     subprocess.run([str(sdk / 'elf2hunk.exe'), str(elf), str(executable)],
                    check=True)
     sizes = subprocess.check_output(
