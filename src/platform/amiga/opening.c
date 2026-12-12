@@ -13,10 +13,17 @@
 static DeceptusAdventure adventure;
 static DeceptusFrame frame;
 static const DeceptusVideoCaps video = {320, 224, DECEPTUS_DRAW_CAPACITY};
-/* up to 1/20 s of game time per presentation, rounded up to whole ticks (two at 25 Hz): the scroll surface
-   keeps up with that much camera travel, so the game runs at full speed down to 12.5 pictures per second. */
+/* game time per presentation, rounded up to whole ticks. the scroll surface repaints whatever the
+   camera uncovers, however far it moved, so a long picture only costs painting, never a broken frame.
+   the A500 holds a picture for 80 ms or more about once in 50 (busy rooms); 1/20 s (two ticks) slowed
+   those rooms down to 92% speed, 4/25 s (four ticks) keeps the game in real time down to 6.25
+   pictures per second. the A1200 keeps 1/20 s: it holds no picture that long. */
 #ifndef AMIGA_PACING_MAX_TICKS
+#ifdef AMIGA_A500
+#define AMIGA_PACING_MAX_TICKS ((DECEPTUS_TICK_HZ * 4 + 24) / 25)
+#else
 #define AMIGA_PACING_MAX_TICKS ((DECEPTUS_TICK_HZ + 19) / 20)
+#endif
 #endif
 /* pictures keep an even rhythm of AMIGA_FRAMES_PER_PICTURE display frames (video/opening_video.h).
    each picture is drawn for the frame it will show from and, where ticks and frames differ, placed
