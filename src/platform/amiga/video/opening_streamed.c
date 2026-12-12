@@ -14,6 +14,7 @@
 #include "amiga_opening_assets.h"
 #include "deceptus/appearance.h"
 #include "opening_ui.h"
+#include "roomlabel.h"
 #include "opening_video.h"
 #include "rooms.h"
 #include "scrollsurface.h"
@@ -136,6 +137,8 @@ static DeceptusU32 box_file_bytes;
 /* per list: the value word of its COLOR01 move in the box palette, 0 when the list shows no box;
    a template change patches the shown list so the new frame never shows in the old colours. */
 static DeceptusU16* box_palette_moves[PAGE_COUNT];
+/* the room name banner picture a page's display list shows over its top rows (0: none). */
+static const DeceptusU16* label_pictures[PAGE_COUNT];
 static DeceptusU8 box_template = 255;
 static const DeceptusU16* box_palette;
 /* the room's page in box_region (BOX_NO_PAGE: none) and whether the list being built shows it. */
@@ -3019,6 +3022,41 @@ static BOX_CODE void boxCopper(DeceptusU16** cursor, const DeceptusU16* start, D
    }
 }
 
+/* the banner rows: before the display starts every bitplane points at the banner picture (one plane
+   read four times: colour 0 or 15) without scroll delay; from the banner's last row on the room's
+   pointers, modulos and scroll take over. wraps inside the banner rows do not apply. */
+static void labelCopper(DeceptusU16** cursor, const DeceptusU16* start, DeceptusU16* wraps, DeceptusU16 delay)
+{
+   DeceptusU16 plane, line;
+   DeceptusU32 address;
+   line = displayTop() - 1;
+   copperWrite(cursor, (line << 8) | 1, 0xfffe);
+   address = (DeceptusU32)label_pictures[draw_buffer];
+   for (plane = 0; plane < PLANES; ++plane)
+   {
+      copperWrite(cursor, offsetof(struct Custom, bplpt) + plane * 4, address >> 16);
+      copperWrite(cursor, offsetof(struct Custom, bplpt) + plane * 4 + 2, address);
+   }
+   copperWrite(cursor, offsetof(struct Custom, bpl1mod), 0);
+   copperWrite(cursor, offsetof(struct Custom, bpl2mod), 0);
+   copperWrite(cursor, offsetof(struct Custom, bplcon1), 0);
+   line = displayTop() + AMIGA_UI_LABEL_ROWS;
+   copperWrite(cursor, (line << 8) | 1, 0xfffe);
+   for (plane = 0; plane < PLANES; ++plane)
+   {
+      address = (DeceptusU32)start[plane] + (DeceptusU32)AMIGA_UI_LABEL_ROWS * surface.stride;
+      if (AMIGA_UI_LABEL_ROWS >= wraps[plane])
+      {
+         address -= SURFACE_WORDS;
+         wraps[plane] = 224;
+      }
+      planePointer(cursor, plane, (DeceptusU16)address);
+   }
+   copperWrite(cursor, offsetof(struct Custom, bpl1mod), surface.stride * 2 - 42);
+   copperWrite(cursor, offsetof(struct Custom, bpl2mod), surface.stride * 2 - 42);
+   copperWrite(cursor, offsetof(struct Custom, bplcon1), delay | (delay << 4));
+}
+
 /* one RGB444 colour at a flash level. */
 static DeceptusU16 stormColour(DeceptusU16 colour, DeceptusU8 level)
 {
@@ -3121,6 +3159,10 @@ static void prepareCopper(void)
    }
    else
    {
+      if (label_pictures[draw_buffer])
+      {
+         labelCopper(&cursor, start, wraps, delay);
+      }
       crossed = 0;
       for (event = 0; event < PLANES; ++event)
       {
@@ -3219,6 +3261,7 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    box_page = BOX_NO_PAGE;
    box_template = 255;
    memset(box_palette_moves, 0, sizeof(box_palette_moves));
+   memset(label_pictures, 0, sizeof(label_pictures));
    box_file = amigaRoomMessageBoxes(&box_file_bytes);
    /* blitter sources: ui text mask, decoded sprite frames and saved backgrounds stay in Chip RAM. */
    ui_mask = (DeceptusU16*)memory;
@@ -3591,6 +3634,20 @@ static BOX_CODE DeceptusU8 otherListShowsBox(void)
    return 0;
 }
 
+/* whether a list other than the one being built shows the banner picture. */
+static DeceptusU8 otherListShowsLabel(void)
+{
+   DeceptusU8 page;
+   for (page = nextPage(draw_buffer); page != draw_buffer; page = nextPage(page))
+   {
+      if (label_pictures[page])
+      {
+         return 1;
+      }
+   }
+   return 0;
+}
+
 /* gives the memory back once no list that can still be on screen shows the box: the list being
    built does not, and neither does any other. */
 static BOX_CODE void returnBoxMemory(void)
@@ -3725,7 +3782,7 @@ static DeceptusU16 uiSignature(const DeceptusAdventure* game)
    signature = game->campaign.mode;
    if (game->room_label_ticks)
    {
-      signature |= 0x100;
+      signature |= label_pictures[draw_buffer] ? 0x400 : 0x100;
    }
    if (game->prompt < game->definition->rooms[game->campaign.room_index].interaction_count)
    {
@@ -4158,6 +4215,11 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
       return 0;
    }
    AMIGA_PERF(phaseEnd(1);)
+   /* the banner shows from its own picture; while another list still shows another room's banner
+      it is drawn into the page instead. */
+   label_pictures[draw_buffer] =
+      amigaOpeningUiRoomLabelShown(game) ? amigaRoomLabelPicture(game, (DeceptusU8)!otherListShowsLabel()) : 0;
+   amigaOpeningUiSetRoomLabelOverlay(label_pictures[draw_buffer] != 0);
    signature = uiSignature(game);
    for (index = 0; index < ui_counts[draw_buffer]; ++index)
    {
