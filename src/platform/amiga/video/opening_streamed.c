@@ -89,12 +89,19 @@ typedef struct AmigaSavedBob
 static volatile struct Custom* const hardware = (struct Custom*)0xdff000;
 /* two separate Chip RAM blocks, allocated at startup; one static array would need ~110 KiB contiguous at load. */
 #define PAGE_BYTES ((DeceptusU32)(SURFACE_WORDS + FETCH_WORDS) * 2)
-static DeceptusU16* pages[2];
+/* display pages. the A500 has Chip RAM for two; the A1200 keeps a third, so a picture is drawn while
+   the two before it still wait for their frames, and one slow picture no longer delays the next. */
+#ifdef AMIGA_A500
+#define PAGE_COUNT 2
+#else
+#define PAGE_COUNT 3
+#endif
+static DeceptusU16* pages[PAGE_COUNT];
 /* words, at most: 130 for the moves every list has (window, scroll, priority, sprites, modulos,
    planes, palette), 24 for four plane-wrap events (a wait and a pointer pair each), 2 for the line
    255 wait and 2 for the end: 158. a list with the box adds three waits (6) and its splits (54, 30
    and 24 moves): 272. */
-static DeceptusU16 copper[2][272] CHIP;
+static DeceptusU16 copper[PAGE_COUNT][272] CHIP;
 #if AMIGA_BOX_PLANES != PLANES
 #error message box region and playfield need the same plane count
 #endif
@@ -123,7 +130,7 @@ static const DeceptusU8* box_file;
 static DeceptusU32 box_file_bytes;
 /* per list: the value word of its COLOR01 move in the box palette, 0 when the list shows no box;
    a template change patches the shown list so the new frame never shows in the old colours. */
-static DeceptusU16* box_palette_moves[2];
+static DeceptusU16* box_palette_moves[PAGE_COUNT];
 static DeceptusU8 box_template = 255;
 static const DeceptusU16* box_palette;
 /* the room's page in box_region (BOX_NO_PAGE: none) and whether the list being built shows it. */
@@ -144,26 +151,26 @@ static const DeceptusU16* box_palette;
 static DeceptusU16 box_page = BOX_NO_PAGE;
 static DeceptusU8 box_visible;
 /* per list: its constant moves are in place for the current room (cleared at reset). */
-static DeceptusU8 copper_built[2];
+static DeceptusU8 copper_built[PAGE_COUNT];
 /* hardware sprites: three attached pairs (48 pixels, 15 colours in registers 17-31) per page.
    sprite 7 has no DMA slot with the scroll fetch, and unused channels show an empty sprite. */
 #define SPRITE_PAIRS 3
 #define SPRITE_LINES 96
-static DeceptusU16 sprite_dma[2][SPRITE_PAIRS * 2][(SPRITE_LINES + 2) * 2] CHIP;
+static DeceptusU16 sprite_dma[PAGE_COUNT][SPRITE_PAIRS * 2][(SPRITE_LINES + 2) * 2] CHIP;
 static DeceptusU16 null_sprite[2] CHIP;
 static AmigaNativeBob hardware_bob, hardware_overlay;
 static DeceptusU8 overlay_used;
-static DeceptusU8 hardware_used, hardware_shown[2];
+static DeceptusU8 hardware_used, hardware_shown[PAGE_COUNT];
 static DeceptusU16 blank_copper[6] CHIP = {0x0100, 0, 0x0180, 0, 0xffff, 0xfffe};
 static const DeceptusU8 blank_quarter[AMIGA_NATIVE_TILE_BYTES] __attribute__((aligned(4)));
 static AmigaScrollSurface surface;
-static AmigaScrollWindow windows[2];
+static AmigaScrollWindow windows[PAGE_COUNT];
 static AmigaTileClip clips[AMIGA_OPENING_CLIPS];
-static DeceptusU16 previous_frames[2][AMIGA_OPENING_CLIPS];
-static DeceptusU8 previous_enabled[2][AMIGA_OPENING_CLIPS];
+static DeceptusU16 previous_frames[PAGE_COUNT][AMIGA_OPENING_CLIPS];
+static DeceptusU8 previous_enabled[PAGE_COUNT][AMIGA_OPENING_CLIPS];
 static AmigaNativeBob bobs[BOB_CAPACITY];
-static AmigaSavedBob saved_bobs[2][BOB_CAPACITY];
-static DeceptusU16 bob_count, saved_counts[2], saved_used[2], saved_capacity;
+static AmigaSavedBob saved_bobs[PAGE_COUNT][BOB_CAPACITY];
+static DeceptusU16 bob_count, saved_counts[PAGE_COUNT], saved_used[PAGE_COUNT], saved_capacity;
 /* the bobs requested before the player's hardware sprite: they are drawn in front of him. */
 static DeceptusU16 front_bob_count;
 /* the inventory's item picture, drawn after the menu so the menu does not cover it. */
@@ -178,7 +185,7 @@ typedef struct AmigaBankCache
    DeceptusU8 slot_of[BANK_INDEX_MAX];
 } AmigaBankCache;
 
-static DeceptusU16 *saved_pixels[2], *sprite_pixels;
+static DeceptusU16 *saved_pixels[PAGE_COUNT], *sprite_pixels;
 /* banks the archive stores raw are read in place and never enter the decode caches. */
 static const DeceptusU8 *raw_colors[BANK_INDEX_MAX], *raw_masks[BANK_INDEX_MAX];
 static AmigaBankCache color_cache, mask_cache;
@@ -262,10 +269,10 @@ static void markForeground(DeceptusU16 index, DeceptusU8 value)
       foreground_dirty[index] = value;
    }
 }
-static DeceptusRect previous_ui[2][2];
-static DeceptusU16 ui_signature[2];
-static DeceptusI16 ui_camera_x[2], ui_camera_y[2];
-static DeceptusU8 ui_counts[2], active, loading, error, draw_buffer;
+static DeceptusRect previous_ui[PAGE_COUNT][2];
+static DeceptusU16 ui_signature[PAGE_COUNT];
+static DeceptusI16 ui_camera_x[PAGE_COUNT], ui_camera_y[PAGE_COUNT];
+static DeceptusU8 ui_counts[PAGE_COUNT], active, loading, error, draw_buffer;
 static const AmigaGraphics* graphics;
 static const AmigaTileArchive* tiles;
 static DeceptusPlayerAnimation animation = DECEPTUS_PLAYER_ANIMATION_INITIALIZER;
@@ -274,6 +281,11 @@ static volatile DeceptusI16 pending_buffer = -1;
    pending page may show from. */
 static DeceptusU32 requested_show;
 static volatile DeceptusU32 show_at;
+#if PAGE_COUNT > 2
+/* a second finished page waiting behind the pending one, and its frame. */
+static volatile DeceptusI16 queued_buffer = -1;
+static volatile DeceptusU32 queued_show_at;
+#endif
 /* the display frame the latest page went up at. */
 static volatile DeceptusU32 shown_frame;
 static volatile DeceptusU32 video_frames;
@@ -281,7 +293,7 @@ static DeceptusU16 palette[32], last_ticks, last_flags;
 /* the room palette with its thunderstorm-lit sky colours (storm_entries) at lit_level, and the level
    each copper list's colour moves show. */
 static DeceptusU16 lit_palette[32];
-static DeceptusU8 storm_entries[32], storm_count, lit_level, copper_level[2];
+static DeceptusU8 storm_entries[32], storm_count, lit_level, copper_level[PAGE_COUNT];
 static DeceptusU8 last_mode, last_selection, last_page, last_prompt, last_label;
 static const DeceptusInteraction* last_dialogue;
 static DeceptusI16 camera_x, camera_y;
@@ -329,12 +341,29 @@ static void waitBlitter(void)
 
 static void __attribute__((interrupt)) verticalBlank(void)
 {
+#if PAGE_COUNT > 2
+   if ((pending_buffer < 0) && (queued_buffer >= 0))
+   {
+      /* queued while the pending page went up. */
+      show_at = queued_show_at;
+      pending_buffer = queued_buffer;
+      queued_buffer = -1;
+   }
+#endif
    if ((pending_buffer >= 0) && ((DeceptusI32)(video_frames + 1 - show_at) >= 0))
    {
       hardware->cop1lc = (ULONG)copper[pending_buffer];
       hardware->copjmp1 = 0;
       pending_buffer = -1;
       shown_frame = video_frames + 1;
+#if PAGE_COUNT > 2
+      if (queued_buffer >= 0)
+      {
+         show_at = queued_show_at;
+         pending_buffer = queued_buffer;
+         queued_buffer = -1;
+      }
+#endif
    }
    if (!loading)
    {
@@ -347,22 +376,28 @@ static void __attribute__((interrupt)) verticalBlank(void)
 
 ROOM_CODE DeceptusU8 amigaOpeningVideoAllocate(void)
 {
-   pages[0] = (DeceptusU16*)amigaSystemAllocate(PAGE_BYTES, 1);
-   pages[1] = (DeceptusU16*)amigaSystemAllocate(PAGE_BYTES, 1);
-   if (!pages[0] || !pages[1])
+   DeceptusU8 page;
+   for (page = 0; page < PAGE_COUNT; ++page)
    {
-      amigaSystemReportMemory("Deceptus display", PAGE_BYTES, 1);
-      amigaOpeningVideoRelease();
-      return 0;
+      pages[page] = (DeceptusU16*)amigaSystemAllocate(PAGE_BYTES, 1);
+      if (!pages[page])
+      {
+         amigaSystemReportMemory("Deceptus display", PAGE_BYTES, 1);
+         amigaOpeningVideoRelease();
+         return 0;
+      }
    }
    return 1;
 }
 
 ROOM_CODE void amigaOpeningVideoRelease(void)
 {
-   amigaSystemFree(pages[0], pages[0] ? PAGE_BYTES : 0);
-   amigaSystemFree(pages[1], pages[1] ? PAGE_BYTES : 0);
-   pages[0] = pages[1] = 0;
+   DeceptusU8 page;
+   for (page = 0; page < PAGE_COUNT; ++page)
+   {
+      amigaSystemFree(pages[page], pages[page] ? PAGE_BYTES : 0);
+      pages[page] = 0;
+   }
 }
 
 DeceptusU32 amigaOpeningVideoMessageBoxBytes(DeceptusU8 room)
@@ -383,6 +418,29 @@ void amigaOpeningVideoShowAt(DeceptusU32 frame)
 DeceptusU32 amigaOpeningVideoShownFrame(void)
 {
    DeceptusU32 frames;
+#if PAGE_COUNT > 2
+   DeceptusU32 before;
+   /* a vertical blank in between may move the queue: read it again. */
+   do
+   {
+      before = video_frames;
+      if (pending_buffer < 0)
+      {
+         frames = shown_frame;
+      }
+      else
+      {
+         frames = video_frames + 1;
+         frames = (DeceptusI32)(frames - show_at) > 0 ? frames : show_at;
+         /* the queued page follows one frame later at the earliest. */
+         if (queued_buffer >= 0)
+         {
+            frames = (DeceptusI32)(frames + 1 - queued_show_at) > 0 ? frames + 1 : queued_show_at;
+         }
+      }
+   } while (before != video_frames);
+   return frames;
+#else
    if (pending_buffer < 0)
    {
       return shown_frame;
@@ -390,6 +448,24 @@ DeceptusU32 amigaOpeningVideoShownFrame(void)
    /* still waiting: it goes up at its frame, or at the next one if drawing ran past that. */
    frames = video_frames + 1;
    return (DeceptusI32)(frames - show_at) > 0 ? frames : show_at;
+#endif
+}
+
+/* the next page in turn; with two pages, the other one. */
+static DeceptusU8 nextPage(DeceptusU8 page)
+{
+   return (DeceptusU8)(page + 1 == PAGE_COUNT ? 0 : page + 1);
+}
+
+/* the page drawn next is still shown or waits to be: with two pages while one waits, with three
+   while two do. */
+static DeceptusU8 nextPageBusy(void)
+{
+#if PAGE_COUNT > 2
+   return queued_buffer >= 0;
+#else
+   return pending_buffer >= 0;
+#endif
 }
 
 #ifdef AMIGA_PERFCOUNT
@@ -420,6 +496,12 @@ static void waitFrame(void)
 /* an unchanged picture still takes its turn in the rhythm, so the game time per picture holds. */
 static void waitShowFrame(void)
 {
+#if PAGE_COUNT > 2
+   /* the frame counts from the last queued page. */
+   while (queued_buffer >= 0)
+   {
+   }
+#endif
    waitFrame();
    while ((DeceptusI32)(video_frames - requested_show) < 0)
    {
@@ -434,6 +516,11 @@ ROOM_CODE void amigaOpeningVideoSuspend(void)
       while (pending_buffer >= 0)
       {
       }
+#if PAGE_COUNT > 2
+      while ((queued_buffer >= 0) || (pending_buffer >= 0))
+      {
+      }
+#endif
       waitBlitter();
       amigaSystemReleaseDisplay();
       /* the music plays on while a room loads. */
@@ -1109,7 +1196,7 @@ static DeceptusU8 paintRun(void* context, DeceptusI16 left, DeceptusI16 right, D
 static DeceptusU8 warmTile(void* context, DeceptusI16 x, DeceptusI16 y)
 {
    (void)context;
-   if (pending_buffer < 0)
+   if (!nextPageBusy())
    {
       return 0;
    }
@@ -2965,9 +3052,9 @@ ROOM_CODE void amigaOpeningVideoReset(void)
       return;
    }
    saved = size - fixed;
-   if (saved > MAX_SAVED_BYTES * 2)
+   if (saved > MAX_SAVED_BYTES * PAGE_COUNT)
    {
-      saved = MAX_SAVED_BYTES * 2;
+      saved = MAX_SAVED_BYTES * PAGE_COUNT;
    }
    saved &= ~3UL;
    spare = size - fixed - saved;
@@ -2984,7 +3071,7 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    box_lent_from = 0;
    box_page = BOX_NO_PAGE;
    box_template = 255;
-   box_palette_moves[0] = box_palette_moves[1] = 0;
+   memset(box_palette_moves, 0, sizeof(box_palette_moves));
    box_file = amigaRoomMessageBoxes(&box_file_bytes);
    /* blitter sources: ui text mask, decoded sprite frames and saved backgrounds stay in Chip RAM. */
    ui_mask = (DeceptusU16*)memory;
@@ -2995,10 +3082,12 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    ui_mask_valid = 0;
    sprite_pixels = (DeceptusU16*)memory;
    memory += sprite_arena_bytes;
-   saved_capacity = (DeceptusU16)(saved / 4);
-   saved_pixels[0] = (DeceptusU16*)memory;
-   saved_pixels[1] = saved_pixels[0] + saved_capacity;
-   memory += (DeceptusU32)saved_capacity * 4;
+   saved_capacity = (DeceptusU16)(saved / (2 * PAGE_COUNT));
+   for (index = 0; index < PAGE_COUNT; ++index)
+   {
+      saved_pixels[index] = (DeceptusU16*)memory + (DeceptusU32)index * saved_capacity;
+   }
+   memory += (DeceptusU32)saved_capacity * 2 * PAGE_COUNT;
    /* composed cells turn repaints into blits and take most of the remaining Chip RAM; the dictionary
       banks only feed cell misses. one plain cell costs 128 bytes, one masked cell 256. */
    /* three fifths of the spare Chip RAM: two thirds plain cells, one third masked cells. */
@@ -3084,7 +3173,7 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    amiga_debug[31] = ((DeceptusU32)plain_cells.slots << 16) | masked_cells.slots; /* plain and masked cells */
    amiga_debug[29] = ((DeceptusU32)color_cache.count << 16) | ((DeceptusU32)mask_cache.count << 8) | (sprite_arena_bytes >> 10);
    memset(windows, 0, sizeof(windows));
-   copper_built[0] = copper_built[1] = 0;
+   memset(copper_built, 0, sizeof(copper_built));
    memset(saved_counts, 0, sizeof(saved_counts));
    memset(saved_used, 0, sizeof(saved_used));
    memset(ui_counts, 0, sizeof(ui_counts));
@@ -3158,6 +3247,9 @@ ROOM_CODE void amigaOpeningVideoReset(void)
       return;
    }
    pending_buffer = -1;
+#if PAGE_COUNT > 2
+   queued_buffer = -1;
+#endif
    draw_buffer = 0;
    last_ticks = 65535U;
    spriteMirrorTable();
@@ -3335,11 +3427,25 @@ static BOX_CODE DeceptusU8 lendBoxMemory(void)
    return 1;
 }
 
+/* whether a list other than the one being built shows the box: it is on screen or waits to be. */
+static BOX_CODE DeceptusU8 otherListShowsBox(void)
+{
+   DeceptusU8 page;
+   for (page = nextPage(draw_buffer); page != draw_buffer; page = nextPage(page))
+   {
+      if (box_palette_moves[page])
+      {
+         return 1;
+      }
+   }
+   return 0;
+}
+
 /* gives the memory back once no list that can still be on screen shows the box: the list being
-   built does not, and the other one is the list shown since the last swap. */
+   built does not, and neither does any other. */
 static BOX_CODE void returnBoxMemory(void)
 {
-   if (box_lent_from && !box_palette_moves[draw_buffer ^ 1])
+   if (box_lent_from && !otherListShowsBox())
    {
       sprite_arena_bytes = box_lent_from;
       box_lent_from = 0;
@@ -3429,12 +3535,19 @@ static BOX_CODE DeceptusU8 prepareMessageBox(const DeceptusAdventure* game)
    }
    if (box_template == 255)
    {
-      /* the shown list keeps the old template's colours until the next page goes up. */
-      if (box_page != BOX_NO_PAGE && box_palette_moves[draw_buffer ^ 1])
+      /* the other lists keep the old template's colours until the next page goes up. */
+      if (box_page != BOX_NO_PAGE)
       {
-         for (plane = 1; plane < 16; ++plane)
+         DeceptusU8 other;
+         for (other = nextPage(draw_buffer); other != draw_buffer; other = nextPage(other))
          {
-            box_palette_moves[draw_buffer ^ 1][(plane - 1) * 2] = frame->palette[plane];
+            if (box_palette_moves[other])
+            {
+               for (plane = 1; plane < 16; ++plane)
+               {
+                  box_palette_moves[other][(plane - 1) * 2] = frame->palette[plane];
+               }
+            }
          }
       }
       memcpy(box_region, box_staging, BOX_TEXT_OFFSET * 2);
@@ -3774,21 +3887,24 @@ static LOADING_CODE void decodeRoomFramesWhileLoading(void)
 static LOADING_CODE void paintOtherPageWhileLoading(void)
 {
    DeceptusU16 index;
-   draw_buffer ^= 1;
-   windows[draw_buffer].valid = 0;
-   if (amigaScrollSurfaceVisitRuns(&surface, &windows[draw_buffer], camera_x, camera_y, paintRun, 0))
+   DeceptusU8 drawn;
+   drawn = draw_buffer;
+   for (draw_buffer = nextPage(drawn); draw_buffer != drawn; draw_buffer = nextPage(draw_buffer))
    {
-      /* the same window as the drawn page: its foreground list holds every cell to repaint, and
-         repainting a masked cell over the same base gives the same pixels. */
-      paintForegroundList();
-      for (index = 0; index < graphics->clip_count; ++index)
+      windows[draw_buffer].valid = 0;
+      if (amigaScrollSurfaceVisitRuns(&surface, &windows[draw_buffer], camera_x, camera_y, paintRun, 0))
       {
-         previous_frames[draw_buffer][index] = clips[index].frame;
-         previous_enabled[draw_buffer][index] = clips[index].enabled;
+         /* the same window as the drawn page: its foreground list holds every cell to repaint, and
+            repainting a masked cell over the same base gives the same pixels. */
+         paintForegroundList();
+         for (index = 0; index < graphics->clip_count; ++index)
+         {
+            previous_frames[draw_buffer][index] = clips[index].frame;
+            previous_enabled[draw_buffer][index] = clips[index].enabled;
+         }
       }
+      repairGuard(0, 0);
    }
-   repairGuard(0, 0);
-   draw_buffer ^= 1;
 }
 
 DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFrame* frame)
@@ -3837,19 +3953,19 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    }
    AMIGA_PERF(amigaPerfPhase(11);)
    /* touches no page: while the previous page still waits to be shown. */
-   findKeptBobs((DeceptusU8)(draw_buffer ^ 1));
-   if (pending_buffer >= 0)
+   findKeptBobs(nextPage(draw_buffer));
+   if (nextPageBusy())
    {
       AmigaScrollWindow ahead;
-      ahead = windows[draw_buffer ^ 1];
+      ahead = windows[nextPage(draw_buffer)];
       (void)amigaScrollSurfaceVisit(&surface, &ahead, camera_x, camera_y, warmTile, 0);
    }
-   while (pending_buffer >= 0)
+   while (nextPageBusy())
    {
    }
    __asm__ volatile("" ::: "memory");
    AMIGA_PERF(phaseEnd(0);)
-   draw_buffer ^= 1;
+   draw_buffer = nextPage(draw_buffer);
    while (dirty_count)
    {
       dirty[dirty_list[--dirty_count]] = 0;
@@ -3979,8 +4095,24 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    /* the page's sprite lines are blitted; they must be complete before the page shows. */
    waitBlitter();
    __asm__ volatile("" ::: "memory");
+#if PAGE_COUNT > 2
+   if (pending_buffer >= 0)
+   {
+      /* the vertical blank moves it up once the pending page shows. */
+      queued_show_at = requested_show;
+      __asm__ volatile("" ::: "memory");
+      queued_buffer = draw_buffer;
+   }
+   else
+   {
+      show_at = requested_show;
+      __asm__ volatile("" ::: "memory");
+      pending_buffer = draw_buffer;
+   }
+#else
    show_at = requested_show;
    pending_buffer = draw_buffer;
+#endif
    last_ticks = game->campaign.engine.ticks;
    last_flags = game->flags;
    last_mode = game->campaign.mode;
