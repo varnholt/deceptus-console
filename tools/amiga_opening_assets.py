@@ -37,14 +37,15 @@ RESOURCE_CHIP_BYTES = 288 * 1024
 AMIGA_ROPE_SEGMENTS = 12
 
 
-# the simulation runs at 25 Hz on PAL: one tick per picture at a steady 25 pictures per second. the
-# compiler gets the same rate (DECEPTUS_TICK_HZ, include/deceptus/tickrate.h).
-AMIGA_TICK_HZ = 25
+# the simulation runs one tick per picture on PAL: the A500 draws 25 pictures a second, the A1200
+# 50. the compiler gets the same rate (DECEPTUS_TICK_HZ, include/deceptus/tickrate.h).
+MACHINE_TICK_HZ = {'a500': 25, 'a1200': 50}
+AMIGA_TICK_HZ = MACHINE_TICK_HZ['a500']
 
 
-def amiga_recipes(recipes):
+def amiga_recipes(recipes, tick_hz=AMIGA_TICK_HZ):
     """Room recipes with the Amiga's content limits applied."""
-    return [(dict(recipe, rope_segments_max=AMIGA_ROPE_SEGMENTS, tick_hz=AMIGA_TICK_HZ), source)
+    return [(dict(recipe, rope_segments_max=AMIGA_ROPE_SEGMENTS, tick_hz=tick_hz), source)
             for recipe, source in recipes]
 
 
@@ -120,7 +121,7 @@ def room_families(source, recipe, sword):
 
 
 
-def pack_room(data, recipe, source, images, records, families, output, sword=False):
+def pack_room(data, recipe, source, images, records, families, output, sword=False, tick_hz=AMIGA_TICK_HZ):
     image = Image.open(source / 'catacombs.png').convert('RGB')
     foreground = Image.open(source / 'foreground.png').convert('RGBA')
     clips = source_clips(data, recipe, image)
@@ -188,7 +189,7 @@ def pack_room(data, recipe, source, images, records, families, output, sword=Fal
         frames = np.concatenate([cells(frame, not clip.get('plane', 0), clip_sky)
                                  for frame in clip['frames']])
         map_offset = archive.rows(frames)
-        frame_ticks, durations = clip_timing(clip, AMIGA_TICK_HZ)
+        frame_ticks, durations = clip_timing(clip, tick_hz)
         duration_offset = archive.append(struct.pack(f'>{len(durations)}H', *durations)) if durations else 0
         clip_entries.append(struct.pack(
             '>4h4H2B2I', *clip['bounds'], clip['frame_count'], frame_ticks,
@@ -272,7 +273,7 @@ def converter_identity():
                                   for name in names)).hexdigest()
 
 
-def write_common(data, output, recipes, simulation, families, sprite_bytes, clip_count):
+def write_common(data, output, recipes, simulation, families, sprite_bytes, clip_count, tick_hz=AMIGA_TICK_HZ):
     from pixel_font import NativePixelFont
 
     limits = simulation['capacities']
@@ -304,7 +305,7 @@ def write_common(data, output, recipes, simulation, families, sprite_bytes, clip
     lines = ['#include "amiga_opening_assets.h"',
              'static const DeceptusCampaignDef amiga_campaign_definition = {0,0,'
              + str(len(recipes)) + '};', bindings]
-    sword_frames(data, output, AMIGA_TICK_HZ, 'amiga')
+    sword_frames(data, output, tick_hz, 'amiga')
     lines.append('#include "amiga_sword_resources.h"')
     for stem in ('headtorch',):
         source = (ROOT / 'assets/generated/gba/area0' / f'gba_{stem}_resources.h').read_text()
@@ -336,11 +337,11 @@ def write_common(data, output, recipes, simulation, families, sprite_bytes, clip
     (output / 'opening_content.c').write_text('\n'.join(lines) + '\n')
 
 
-def compile_opening(data, output, room_indices=None, rope_link_length=None):
+def compile_opening(data, output, room_indices=None, rope_link_length=None, tick_hz=AMIGA_TICK_HZ):
     data, output = Path(data).resolve(), Path(output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     recipes, identity = ensure_original_imports(data)
-    simulation = compile_rooms(amiga_recipes(recipes), output / 'rooms')
+    simulation = compile_rooms(amiga_recipes(recipes, tick_hz), output / 'rooms')
     images, records = source_sprites(data, output, rope_link_length)
     families = sprite_families(len(images))
     capacity = int(re.search(r'#define AMIGA_GRAPHICS_RESOURCES (\d+)',
@@ -351,19 +352,20 @@ def compile_opening(data, output, room_indices=None, rope_link_length=None):
     for index in (range(len(recipes)) if room_indices is None else room_indices):
         recipe, source = recipes[index]
         report = pack_room(data, recipe, source, images, records, families,
-                           output / f'area{index}')
+                           output / f'area{index}', tick_hz=tick_hz)
         sword = pack_room(data, recipe, source, images, records, families,
-                          output / f'area{index}', sword=True)
+                          output / f'area{index}', sword=True, tick_hz=tick_hz)
         reports.append(dict(room=index, title=recipe['title'], sword=sword, **report))
         print(f"Amiga room {index}: {report['bytes']} bytes, "
               f"{report['patterns']} tiles, {report['sprites']} sprites; sword {sword['bytes']} bytes", flush=True)
     write_common(data, output, recipes, simulation, families,
                  max(variant['max_sprite_bytes'] for room in reports for variant in (room, room['sword'])),
-                 max(room['clips'] for room in reports))
+                 max(room['clips'] for room in reports), tick_hz)
     report = dict(source_identity=identity, full_game=False, format='AG03',
                   converter_sha256=converter_identity(),
                   pixel_scale=1, dithering=False, families=families,
-                  simulation=simulation['capacities'], rooms=reports, rope_link_length=rope_link_length)
+                  simulation=simulation['capacities'], rooms=reports, rope_link_length=rope_link_length,
+                  tick_hz=tick_hz)
     (output / 'assets.json').write_text(json.dumps(report, indent=2) + '\n')
     return report
 
