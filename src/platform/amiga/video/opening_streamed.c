@@ -158,6 +158,14 @@ static const DeceptusU16* box_palette;
 #define KEPT_BOB_CODE __attribute__((noinline, optimize("Os")))
 static DeceptusU16 box_page = BOX_NO_PAGE;
 static DeceptusU8 box_visible;
+/* the page being prepared (BOX_NO_PAGE: none), the step it reached and the template decoded in the
+   staging copy (255: none). a page is prepared over several pictures, one step each, so no picture
+   carries a whole page's decoding and copying: the game is paused while a box shows. */
+static DeceptusU16 box_target = BOX_NO_PAGE;
+static DeceptusU8 box_step, staged_template = 255;
+/* set when the composed text rows wait for the vertical blank to be copied into the shown region. */
+static volatile DeceptusU8 box_commit;
+static void commitBoxText(void);
 /* per list: its constant moves are in place for the current room (cleared at reset). */
 static DeceptusU8 copper_built[PAGE_COUNT];
 /* hardware sprites: three attached pairs (48 pixels, 15 colours in registers 17-31) per page.
@@ -376,6 +384,10 @@ static void __attribute__((interrupt)) verticalBlank(void)
    if (!loading)
    {
       ++video_frames;
+   }
+   if (box_commit)
+   {
+      commitBoxText();
    }
    audioVerticalBlank();
    hardware->intreq = INTF_VERTB;
@@ -3260,6 +3272,8 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    box_lent_from = 0;
    box_page = BOX_NO_PAGE;
    box_template = 255;
+   box_target = BOX_NO_PAGE;
+   box_commit = 0;
    memset(box_palette_moves, 0, sizeof(box_palette_moves));
    memset(label_pictures, 0, sizeof(label_pictures));
    box_file = amigaRoomMessageBoxes(&box_file_bytes);
@@ -3617,6 +3631,7 @@ static BOX_CODE DeceptusU8 lendBoxMemory(void)
    box_text = box_compose + BOX_TEXT_BYTES / 2;
    box_page = BOX_NO_PAGE;
    box_template = 255;
+   staged_template = 255;
    return 1;
 }
 
@@ -3661,29 +3676,27 @@ static BOX_CODE void returnBoxMemory(void)
    }
 }
 
-/* composes the page into the box region when it changes: the frame template, then the text in
-   the template's white. one LZ4 decode per page turn, nothing while the page shows. */
-static BOX_CODE DeceptusU8 prepareMessageBox(const DeceptusAdventure* game)
+/* in the vertical blank: the composed text rows go into the region ahead of the beam, so no shown
+   frame has a half-written box and the renderer never waits for the blank. */
+static void commitBoxText(void)
+{
+   DeceptusU32* target;
+   const DeceptusU32* source;
+   DeceptusU16 count;
+   target = (DeceptusU32*)(box_region + BOX_TEXT_OFFSET);
+   source = (const DeceptusU32*)box_compose;
+   for (count = BOX_TEXT_BYTES / 4; count; --count)
+   {
+      *target++ = *source++;
+   }
+   box_commit = 0;
+}
+
+/* the page's entry and its template in the box file, 0 when the file is broken. */
+static ROOM_CODE const AmigaBoxPage* boxFilePage(DeceptusU16 page_id, const AmigaBoxTemplate** frame)
 {
    const AmigaBoxHeader* header;
    const AmigaBoxPage* page;
-   const AmigaBoxTemplate* frame;
-   DeceptusU16 page_id, row, plane, word, *line;
-   const DeceptusU16* mask;
-   page_id = messageBoxPage(game);
-   if (page_id == BOX_NO_PAGE)
-   {
-      returnBoxMemory();
-      return 0;
-   }
-   if (!lendBoxMemory())
-   {
-      return 0;
-   }
-   if (page_id == box_page)
-   {
-      return 1;
-   }
    header = (const AmigaBoxHeader*)box_file;
    page = (const AmigaBoxPage*)(box_file + sizeof(AmigaBoxHeader) + (DeceptusU32)header->templates * sizeof(AmigaBoxTemplate) +
                                 (((DeceptusU32)header->actions * 2 + 2 + 3) & ~3UL)) +
@@ -3692,26 +3705,19 @@ static BOX_CODE DeceptusU8 prepareMessageBox(const DeceptusAdventure* game)
    {
       return 0;
    }
-   frame = (const AmigaBoxTemplate*)(box_file + sizeof(AmigaBoxHeader)) + page->template_id;
-   if (frame->offset + frame->size > box_file_bytes)
+   *frame = (const AmigaBoxTemplate*)(box_file + sizeof(AmigaBoxHeader)) + page->template_id;
+   if ((*frame)->offset + (*frame)->size > box_file_bytes)
    {
       return 0;
    }
-   if (!amigaLz4Decode(box_file + page->offset, page->size, (DeceptusU8*)box_text, BOX_TEXT_MASK_BYTES))
-   {
-      box_page = BOX_NO_PAGE;
-      return 0;
-   }
-   if (page->template_id != box_template)
-   {
-      box_template = 255;
-      if (!amigaLz4Decode(box_file + frame->offset, frame->size, (DeceptusU8*)box_staging, BOX_REGION_BYTES))
-      {
-         box_page = BOX_NO_PAGE;
-         return 0;
-      }
-   }
-   /* the text goes into a copy of the template's text rows first. */
+   return page;
+}
+
+/* the text mask over a copy of the template's text rows, in the template's white. */
+static ROOM_CODE void composeBoxText(const AmigaBoxTemplate* frame)
+{
+   DeceptusU16 row, plane, word, *line;
+   const DeceptusU16* mask;
    memcpy(box_compose, box_staging + BOX_TEXT_OFFSET, BOX_TEXT_BYTES);
    mask = box_text;
    for (row = 0; row < AMIGA_BOX_TEXT_ROWS; ++row)
@@ -3733,46 +3739,113 @@ static BOX_CODE DeceptusU8 prepareMessageBox(const DeceptusAdventure* game)
       }
       mask += AMIGA_BOX_TEXT_WORDS;
    }
-   /* the region is single-buffered: while a box shows, rewrite it just after the vertical blank.
-      only plain copies run then, top row first, so they stay ahead of the beam and no shown
-      frame has a half-written box. */
+}
+
+/* puts the composed page into the region. a page with the shown template changes only its text rows,
+   in the next vertical blank; a new template while a box shows is copied right after a blank, with
+   the other lists' colours, and a first box goes in at once: no list shows the region yet. */
+static ROOM_CODE void placeBoxPage(const AmigaBoxTemplate* frame, DeceptusU8 template_id)
+{
+   DeceptusU8 other, plane;
+   if ((box_page != BOX_NO_PAGE) && (template_id == box_template))
+   {
+      box_commit = 1;
+      return;
+   }
    if (box_page != BOX_NO_PAGE)
    {
       waitFrame();
-   }
-   if (box_template == 255)
-   {
-      /* the other lists keep the old template's colours until the next page goes up. */
-      if (box_page != BOX_NO_PAGE)
+      for (other = nextPage(draw_buffer); other != draw_buffer; other = nextPage(other))
       {
-         DeceptusU8 other;
-         for (other = nextPage(draw_buffer); other != draw_buffer; other = nextPage(other))
+         if (box_palette_moves[other])
          {
-            if (box_palette_moves[other])
+            for (plane = 1; plane < 16; ++plane)
             {
-               for (plane = 1; plane < 16; ++plane)
-               {
-                  box_palette_moves[other][(plane - 1) * 2] = frame->palette[plane];
-               }
+               box_palette_moves[other][(plane - 1) * 2] = frame->palette[plane];
             }
          }
       }
-      memcpy(box_region, box_staging, BOX_TEXT_OFFSET * 2);
-      memcpy(box_region + BOX_TEXT_OFFSET, box_compose, BOX_TEXT_BYTES);
-      memcpy(
-         box_region + BOX_TEXT_OFFSET + BOX_TEXT_BYTES / 2,
-         box_staging + BOX_TEXT_OFFSET + BOX_TEXT_BYTES / 2,
-         BOX_REGION_BYTES - BOX_TEXT_OFFSET * 2 - BOX_TEXT_BYTES
-      );
-      box_template = page->template_id;
+   }
+   memcpy(box_region, box_staging, BOX_REGION_BYTES);
+   memcpy(box_region + BOX_TEXT_OFFSET, box_compose, BOX_TEXT_BYTES);
+   box_template = template_id;
+}
+
+/* prepares the open page, one step per picture: a new template's frame is decoded, then the text is
+   decoded and composed, then the page goes into the region. until then the region
+   keeps the previous page, or no box shows while the first one is prepared. returns whether the
+   region holds a page to show. */
+static BOX_CODE DeceptusU8 prepareMessageBox(const DeceptusAdventure* game)
+{
+   const AmigaBoxPage* page;
+   const AmigaBoxTemplate* frame;
+   DeceptusU16 page_id;
+   page_id = messageBoxPage(game);
+   if (page_id == BOX_NO_PAGE)
+   {
+      box_target = BOX_NO_PAGE;
+      /* the region stays lent until the vertical blank has copied the last text into it. */
+      if (!box_commit)
+      {
+         returnBoxMemory();
+      }
+      return 0;
+   }
+   if (!lendBoxMemory())
+   {
+      return 0;
+   }
+   if ((page_id == box_page) || box_commit)
+   {
+      return box_page != BOX_NO_PAGE;
+   }
+   if (page_id != box_target)
+   {
+      box_target = page_id;
+      box_step = 0;
+   }
+   page = boxFilePage(page_id, &frame);
+   if (!page)
+   {
+      goto failed;
+   }
+   if ((box_step == 0) && (page->template_id != staged_template))
+   {
+      /* the shown region keeps its own copy, so the staging copy can change under a shown box. */
+      staged_template = 255;
+      if (!amigaLz4Decode(box_file + frame->offset, frame->size, (DeceptusU8*)box_staging, BOX_REGION_BYTES))
+      {
+         goto failed;
+      }
+      staged_template = page->template_id;
+      box_step = 1;
+   }
+   else if (box_step < 2)
+   {
+      if (!amigaLz4Decode(box_file + page->offset, page->size, (DeceptusU8*)box_text, BOX_TEXT_MASK_BYTES))
+      {
+         goto failed;
+      }
+      composeBoxText(frame);
+      box_step = 2;
    }
    else
    {
-      memcpy(box_region + BOX_TEXT_OFFSET, box_compose, BOX_TEXT_BYTES);
+      placeBoxPage(frame, page->template_id);
+      box_palette = frame->palette;
+      box_page = page_id;
+      box_target = BOX_NO_PAGE;
    }
-   box_palette = frame->palette;
-   box_page = page_id;
-   return 1;
+   return box_page != BOX_NO_PAGE;
+failed:
+   box_target = BOX_NO_PAGE;
+   return box_page != BOX_NO_PAGE;
+}
+
+/* whether a box is wanted: shown, or being prepared (then the surface draws no box of its own). */
+static DeceptusU8 messageBoxWanted(void)
+{
+   return box_visible || (box_target != BOX_NO_PAGE);
 }
 
 /* mirrors which boxes amigaOpeningUiDrawSurface places; equal signatures mean equal box layout. */
@@ -4282,7 +4355,7 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    ui_camera_x[draw_buffer] = camera_x;
    ui_camera_y[draw_buffer] = camera_y;
    box_visible = prepareMessageBox(game);
-   amigaOpeningUiSetDialogueOverlay(box_visible);
+   amigaOpeningUiSetDialogueOverlay(messageBoxWanted());
    cached = prepareUiMask(game, signature);
    ui_counts[draw_buffer] = amigaOpeningUiDrawSurface(
       game, (DeceptusU8*)pages[draw_buffer], &surface, camera_x, camera_y, clearRectangle, !cached, previous_ui[draw_buffer]
