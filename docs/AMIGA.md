@@ -243,6 +243,13 @@ stored as LZ4 or raw; each offset table contains bank-count + 1 big-endian
 colour stream starts at zero; the mask stream starts at the end of the colour
 stream. A partial final bank contains only its remaining tiles.
 
+The A1200 keeps the open room's whole static scenery as one picture in Chip RAM
+(`src/platform/amiga/video/roomimage.c`), laid out like the display pages. It is
+filled cell by cell at the room's first draw, while the screen is black, and
+scrolling then copies whole stretches of a cell row with one blit instead of
+composing and blitting each cell. The build sizes it for the largest room
+(`AMIGA_ROOM_IMAGE_BYTES`); the A500 has no memory for it and composes cells.
+
 Colour tiles hold 8 scanlines with one byte per plane (four planes); mask tiles
 hold 8 one-plane scanlines. `src/platform/amiga/video/tilearchive.c` validates
 dimensions, layout, every map and quad id and every bank boundary before

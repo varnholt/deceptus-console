@@ -204,6 +204,9 @@ def build_opening(sdk, data, output, reuse_assets=False, machine='a500'):
         sources = [ROOT / 'src/platform/amiga/mechanisms/rigidrope.c'
                    if source == ROOT / 'src/engine/mechanisms/grabropemotion.c' else source for source in sources]
     sources.extend(ROOT / name for name in OPENING_SOURCES)
+    if machine != 'a500':
+        # the room's whole scenery in Chip RAM: the A500 has no memory for it.
+        sources.append(ROOT / 'src/platform/amiga/video/roomimage.c')
     sources.append(generated / 'opening_content.c')
     sources.append(generated / 'amiga_native_assets.c')
     sources += compile_audio(data, generated)
