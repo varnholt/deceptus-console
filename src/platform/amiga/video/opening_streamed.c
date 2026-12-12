@@ -17,6 +17,11 @@
 #include "opening_video.h"
 #include "rooms.h"
 #include "scrollsurface.h"
+#ifndef AMIGA_A500
+#include "roomimage.h"
+/* the A1200 keeps the open room's whole scenery in Chip RAM (roomimage.h). */
+#define ROOM_IMAGE
+#endif
 
 #define SURFACE_COLUMNS 23
 /* the 224-line view plus one tile row of scroll margin; every line here costs both pages chip RAM. */
@@ -387,6 +392,10 @@ ROOM_CODE DeceptusU8 amigaOpeningVideoAllocate(void)
          return 0;
       }
    }
+#ifdef ROOM_IMAGE
+   /* optional: without it scrolling composes cells as on the A500. */
+   (void)amigaRoomImageAllocate();
+#endif
    return 1;
 }
 
@@ -398,6 +407,9 @@ ROOM_CODE void amigaOpeningVideoRelease(void)
       amigaSystemFree(pages[page], pages[page] ? PAGE_BYTES : 0);
       pages[page] = 0;
    }
+#ifdef ROOM_IMAGE
+   amigaRoomImageRelease();
+#endif
 }
 
 DeceptusU32 amigaOpeningVideoMessageBoxBytes(DeceptusU8 room)
@@ -825,6 +837,10 @@ static AmigaCellCache plain_cells = {0, 0, 0, 0, 0, CELL_WORDS};
 static AmigaCellCache masked_cells = {0, 0, 0, 0, 0, CELL_WORDS * 2};
 /* the cell the last started cell blit reads: the only blit that may still be running. */
 static const DeceptusU16* cell_blit_source;
+#ifdef ROOM_IMAGE
+/* the room image holds this room's scenery (filled at its first draw). */
+static DeceptusU8 room_image_ready;
+#endif
 
 static ROOM_CODE void resetCache(AmigaCellCache* cache, DeceptusU16 numbers)
 {
@@ -1127,6 +1143,113 @@ static DeceptusU8 paintTile(void* context, DeceptusI16 x, DeceptusI16 y)
    return markForegroundClip(x, y);
 }
 
+#ifdef ROOM_IMAGE
+/* copies cells first up to last (exclusive) of map row y from the room image to the page at offset:
+   one blit for the whole stretch. */
+static void copyImageCells(DeceptusI16 first, DeceptusI16 last, DeceptusI16 y, DeceptusU16 offset)
+{
+   DeceptusU16 width;
+   width = (DeceptusU16)(last - first);
+   waitBlitter();
+   hardware->bltcon0 = SRCA | DEST | A_TO_D;
+   hardware->bltcon1 = 0;
+   hardware->bltafwm = hardware->bltalwm = 65535U;
+   hardware->bltamod = (DeceptusU16)((tiles->columns - width) * 2);
+   hardware->bltdmod = (DeceptusU16)((SURFACE_COLUMNS - width) * 2);
+   hardware->bltapt = (APTR)amigaRoomImageCell((DeceptusU16)first, (DeceptusU16)y);
+   hardware->bltdpt = pages[draw_buffer] + offset;
+   hardware->bltsize = (CELL_WORDS << 6) | width;
+   blit_setup = 0;
+   cell_blit_source = 0;
+}
+
+/* paintRun for a run inside the map once the room image is filled: the static scenery is copied
+   in stretches that neither touch the fetch guard nor cross the ring's end (those cells blit one by
+   one), then the clips over covered cells are drawn as paintTile draws them. */
+static DeceptusU8 paintImageRun(DeceptusI16 left, DeceptusI16 right, DeceptusI16 y, DeceptusU8 covered)
+{
+   const DeceptusU8* cells[AMIGA_OPENING_CLIPS];
+   DeceptusU16 offset, start_offset, index, count;
+   DeceptusI16 x, start;
+   DeceptusU8 edge, hidden;
+   AMIGA_PERF(amiga_debug[23] += (DeceptusU16)(right - left);)
+   offset = start_offset = amigaScrollSurfaceOffset(&surface, left, y * 16, 0);
+   start = left;
+   for (x = left; x < right; ++x)
+   {
+      edge = (offset < FETCH_WORDS) || (offset >= SURFACE_WORDS - (CELL_WORDS - 1) * SURFACE_COLUMNS);
+      if (edge)
+      {
+         if (x > start)
+         {
+            copyImageCells(start, x, y, start_offset);
+         }
+         blitCell(x, y, plainCell(amigaTileArchiveCellId(tiles, (DeceptusU16)x, (DeceptusU16)y)), 0);
+         start = x + 1;
+      }
+      if (++offset == SURFACE_WORDS)
+      {
+         offset = 0;
+      }
+      if (edge)
+      {
+         start_offset = offset;
+      }
+   }
+   if (right > start)
+   {
+      copyImageCells(start, right, y, start_offset);
+   }
+   for (x = left; covered && (x < right); ++x)
+   {
+      count = backgroundClipCells(x, y, cells, &hidden);
+      for (index = 0; index < count; ++index)
+      {
+         clipTile(x, y, cells[index]);
+      }
+      if (!markForegroundClip(x, y))
+      {
+         return 0;
+      }
+   }
+   return !error;
+}
+
+/* the room's whole scenery into the room image, cell by cell through the cell cache; at the room's
+   first draw, while the screen is still black. */
+static LOADING_CODE void fillRoomImage(void)
+{
+   const DeceptusU16* pixels;
+   DeceptusU16 x, y;
+   room_image_ready = 0;
+   if (!amigaRoomImageBegin(tiles->columns, tiles->rows))
+   {
+      return;
+   }
+   for (y = 0; y < tiles->rows; ++y)
+   {
+      for (x = 0; x < tiles->columns; ++x)
+      {
+         pixels = plainCell(amigaTileArchiveCellId(tiles, x, y));
+         waitBlitter();
+         hardware->bltcon0 = SRCA | DEST | A_TO_D;
+         hardware->bltcon1 = 0;
+         hardware->bltafwm = hardware->bltalwm = 65535U;
+         hardware->bltamod = 0;
+         hardware->bltdmod = (DeceptusU16)((tiles->columns - 1) * 2);
+         hardware->bltapt = (APTR)pixels;
+         hardware->bltdpt = amigaRoomImageCell(x, y);
+         hardware->bltsize = (CELL_WORDS << 6) | 1;
+         cell_blit_source = pixels;
+      }
+   }
+   waitBlitter();
+   blit_setup = 0;
+   cell_blit_source = 0;
+   room_image_ready = !error;
+}
+#endif
+
 /* cells left up to right (exclusive) of map row y. each is one blit whose constant registers stay
    set for the whole run, with the ring offset stepped instead of recomputed. runs a clip may cover,
    and cells outside the map or across the ring's end, go through paintTile. */
@@ -1138,6 +1261,12 @@ static DeceptusU8 paintRun(void* context, DeceptusI16 left, DeceptusI16 right, D
    DeceptusU8 covered;
    covered = ((y >= cover_top[0]) && (y < cover_bottom[0]) && (left < cover_right[0]) && (right > cover_left[0])) ||
              ((y >= cover_top[1]) && (y < cover_bottom[1]) && (left < cover_right[1]) && (right > cover_left[1]));
+#ifdef ROOM_IMAGE
+   if (room_image_ready && (left >= 0) && (y >= 0) && (right <= (DeceptusI16)tiles->columns) && (y < (DeceptusI16)tiles->rows))
+   {
+      return paintImageRun(left, right, y, covered);
+   }
+#endif
    if ((left < 0) || (y < 0) || (right > (DeceptusI16)tiles->columns) || (y >= (DeceptusI16)tiles->rows) || covered)
    {
       for (x = left; x < right; ++x)
@@ -3250,6 +3379,9 @@ ROOM_CODE void amigaOpeningVideoReset(void)
 #if PAGE_COUNT > 2
    queued_buffer = -1;
 #endif
+#ifdef ROOM_IMAGE
+   room_image_ready = 0;
+#endif
    draw_buffer = 0;
    last_ticks = 65535U;
    spriteMirrorTable();
@@ -3928,6 +4060,12 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
       amigaSystemTakeDisplay(verticalBlank, blank_copper);
       active = 1;
       blit_setup = 0;
+#ifdef ROOM_IMAGE
+      if (!room_image_ready)
+      {
+         fillRoomImage();
+      }
+#endif
    }
    if (windows[draw_buffer].valid && game->campaign.mode != DECEPTUS_CAMPAIGN_PLAYING && last_ticks == game->campaign.engine.ticks &&
        last_mode == game->campaign.mode && last_selection == game->selection && last_page == game->page && last_flags == game->flags &&
@@ -3954,7 +4092,12 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    AMIGA_PERF(amigaPerfPhase(11);)
    /* touches no page: while the previous page still waits to be shown. */
    findKeptBobs(nextPage(draw_buffer));
+#ifdef ROOM_IMAGE
+   /* with the room image nothing needs composing ahead. */
+   if (!room_image_ready && nextPageBusy())
+#else
    if (nextPageBusy())
+#endif
    {
       AmigaScrollWindow ahead;
       ahead = windows[nextPage(draw_buffer)];

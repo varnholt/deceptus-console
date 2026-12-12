@@ -407,6 +407,19 @@ def _aligned(value):
     return (value + 3) & ~3
 
 
+def room_image_bytes(generated, report):
+    """the largest room's whole static scenery at PLANES bitplanes: map columns x rows of 16x16 cells,
+    read from the tile archive headers (an empty archive has no scenery)."""
+    largest = 0
+    for room in report['rooms']:
+        for variant in (room, room['sword']):
+            header = (generated / f"area{room['room']}" / (variant['basename'] + '.atg')).read_bytes()[:12]
+            if len(header) == 12:
+                columns, rows = struct.unpack_from('>2H', header, 8)
+                largest = max(largest, columns * rows * 16 * 16 * PLANES // 8)
+    return largest
+
+
 def prepare_native_assets(generated, report):
     from amiga_opening_assets import RESOURCE_NORMAL_BYTES as normal_bank
     generated = Path(generated)
@@ -485,6 +498,7 @@ def prepare_native_assets(generated, report):
     (generated / 'amiga_native_assets.h').write_text(
         '#include "amiga_opening_assets.h"\n'
         f'#define AMIGA_NATIVE_PLANES {PLANES}\n'
+        f'#define AMIGA_ROOM_IMAGE_BYTES {room_image_bytes(generated, report)}UL\n'
         'extern const DeceptusU32 amiga_streamed_sizes[AMIGA_OPENING_ROOMS][2][5];\n'
         'extern const DeceptusU16 amiga_native_font[95][18];\n')
     streamed_rows = ['   {{' + ','.join(map(str, normal)) + '},{' + ','.join(map(str, sword)) + '}},'
