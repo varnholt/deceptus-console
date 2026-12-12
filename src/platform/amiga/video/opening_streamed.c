@@ -1509,7 +1509,8 @@ static void updateClips(const DeceptusAdventure* game)
 #define A500_STILL_CELLS 64
 #define A500_THINNED_FRAMES 16
 #else
-#define ANIMATION_CELL_BUDGET 32
+/* per display frame, so 50 pictures a second paint as many cells a second as 25. */
+#define ANIMATION_CELL_BUDGET (16 * AMIGA_FRAMES_PER_PICTURE)
 #endif
 static DeceptusU16 animation_cells[TILE_CELLS];
 static DeceptusU8 animation_rotation;

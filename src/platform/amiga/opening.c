@@ -18,15 +18,11 @@ static const DeceptusVideoCaps video = {320, 224, DECEPTUS_DRAW_CAPACITY};
 #ifndef AMIGA_PACING_MAX_TICKS
 #define AMIGA_PACING_MAX_TICKS ((DECEPTUS_TICK_HZ + 19) / 20)
 #endif
-/* display frames per picture: an even 25 pictures per second on a PAL display, one tick each at the
-   Amiga's 25 Hz tick rate (tools/amiga_opening_assets.py), 30 on an NTSC one. each picture is drawn
-   for the frame it will show from and, where ticks and frames differ, placed between ticks for that
-   moment (include/deceptus/renderblend.h). on a PAL display every picture falls on a tick boundary
-   and is drawn at its tick without blending, which would only show the previous tick. a picture that
-   misses its frame restarts the rhythm. */
-#ifndef AMIGA_FRAMES_PER_PICTURE
-#define AMIGA_FRAMES_PER_PICTURE 2
-#endif
+/* pictures keep an even rhythm of AMIGA_FRAMES_PER_PICTURE display frames (video/opening_video.h).
+   each picture is drawn for the frame it will show from and, where ticks and frames differ, placed
+   between ticks for that moment (include/deceptus/renderblend.h). on a PAL display every picture
+   falls on a tick boundary and is drawn at its tick without blending, which would only show the
+   previous tick. a picture that misses its frame restarts the rhythm. */
 static DeceptusPacing pacing;
 static RenderBlend blend;
 volatile DeceptusU32 amiga_debug[32];

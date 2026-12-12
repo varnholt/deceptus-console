@@ -1,6 +1,7 @@
-/* the A500's grab rope: replaces src/engine/mechanisms/grabropemotion.c in the A500 build. the
+/* the Amiga's grab rope: replaces src/engine/mechanisms/grabropemotion.c in the Amiga builds. the
    engine's rope is a chain of points solved twice per tick against the walls; on a stock A500 that
-   cost a fifth of every picture in the rope room. here the rope is one straight line from the anchor:
+   cost a fifth of every picture in the rope room, and the A1200 at 50 ticks a second lost most of its
+   late pictures to it. here the rope is one straight line from the anchor:
    free, its end swings as a pendulum; held, it runs through the player's hand. at rest its points
    are exactly the engine's, so a hanging rope is grabbed the same way. it does not touch walls.
 

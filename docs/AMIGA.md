@@ -243,6 +243,12 @@ stored as LZ4 or raw; each offset table contains bank-count + 1 big-endian
 colour stream starts at zero; the mask stream starts at the end of the colour
 stream. A partial final bank contains only its remaining tiles.
 
+The A1200 runs the game at 50 ticks a second and draws a picture for every PAL
+frame; the A500 runs 25 ticks and shows each picture for two frames. The build
+takes the rate per machine (`MACHINE_TICK_HZ` in `tools/amiga_opening_assets.py`,
+`AMIGA_FRAMES_PER_PICTURE`), and the animation repaint budget is per display
+frame. Both machines use the straight rope (`mechanisms/rigidrope.c`).
+
 The A1200 keeps the open room's whole static scenery as one picture in Chip RAM
 (`src/platform/amiga/video/roomimage.c`), laid out like the display pages. It is
 filled cell by cell at the room's first draw, while the screen is black, and
