@@ -4,9 +4,13 @@
 
 /* one cell: 16 scanlines of one word per bitplane. */
 #define CELL_WORDS (16 * AMIGA_NATIVE_PLANES)
-/* what the image must leave of the largest Chip block: both room banks at their budget (on a machine
-   with Chip RAM only, the non-chip bank comes out of Chip RAM as well) and room to spare. */
-#define LEFT_FOR_BANKS (AMIGA_RESOURCE_CHIP_BYTES + 2 * AMIGA_RESOURCE_NORMAL_BYTES + 64UL * 1024)
+/* what the image must leave of the largest Chip block for the room banks (rooms.c): on a machine with
+   Chip RAM only the non-chip bank takes half of it first, so each half must hold the larger budget
+   with its reserve; plus room to spare. */
+#define LARGER_BANK                                                                                                  \
+   (AMIGA_RESOURCE_CHIP_BYTES + 16UL * 1024 > AMIGA_RESOURCE_NORMAL_BYTES + 24UL * 1024 ? AMIGA_RESOURCE_CHIP_BYTES + 16UL * 1024 \
+                                                                                        : AMIGA_RESOURCE_NORMAL_BYTES + 24UL * 1024)
+#define LEFT_FOR_BANKS (2 * LARGER_BANK + 32UL * 1024)
 
 static DeceptusU16* image;
 static DeceptusU16 image_columns;

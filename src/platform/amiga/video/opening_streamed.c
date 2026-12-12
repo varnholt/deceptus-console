@@ -1262,9 +1262,26 @@ static DeceptusU8 paintRun(void* context, DeceptusI16 left, DeceptusI16 right, D
    covered = ((y >= cover_top[0]) && (y < cover_bottom[0]) && (left < cover_right[0]) && (right > cover_left[0])) ||
              ((y >= cover_top[1]) && (y < cover_bottom[1]) && (left < cover_right[1]) && (right > cover_left[1]));
 #ifdef ROOM_IMAGE
-   if (room_image_ready && (left >= 0) && (y >= 0) && (right <= (DeceptusI16)tiles->columns) && (y < (DeceptusI16)tiles->rows))
+   if (room_image_ready && (y >= 0) && (y < (DeceptusI16)tiles->rows))
    {
-      return paintImageRun(left, right, y, covered);
+      /* cells beside the map (blank) go through paintTile, the rest comes from the image. */
+      for (x = left; (x < right) && (x < 0); ++x)
+      {
+         if (!paintTile(context, x, y))
+         {
+            return 0;
+         }
+      }
+      for (x = right; (x > left) && (x > (DeceptusI16)tiles->columns); --x)
+      {
+         if (!paintTile(context, x - 1, y))
+         {
+            return 0;
+         }
+      }
+      left = left < 0 ? 0 : left;
+      right = right > (DeceptusI16)tiles->columns ? (DeceptusI16)tiles->columns : right;
+      return (left >= right) || paintImageRun(left, right, y, covered);
    }
 #endif
    if ((left < 0) || (y < 0) || (right > (DeceptusI16)tiles->columns) || (y >= (DeceptusI16)tiles->rows) || covered)
