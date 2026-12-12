@@ -37,4 +37,14 @@ DeceptusU8 amigaOpeningUiDrawMask(
 );
 /* enabled = 1 leaves dialogue and notification boxes to the backend (a copper-fed bitplane region). */
 void amigaOpeningUiSetDialogueOverlay(DeceptusU8 enabled);
+
+/* the room name banner: black screen rows [0, AMIGA_UI_LABEL_ROWS) with the name in colour 15. */
+#define AMIGA_UI_LABEL_ROWS 24
+/* whether the ui shows the room name banner now. */
+DeceptusU8 amigaOpeningUiRoomLabelShown(const DeceptusAdventure* game);
+/* enabled = 1 leaves the banner to the backend, which shows it from its own picture. */
+void amigaOpeningUiSetRoomLabelOverlay(DeceptusU8 enabled);
+/* renders the banner's text into one zeroed plane of AMIGA_UI_LABEL_ROWS rows, row_bytes per row,
+   screen pixel x at bit x of the row. */
+void amigaOpeningUiDrawRoomLabel(const DeceptusAdventure* game, DeceptusU8* rows, DeceptusU16 row_bytes);
 #endif

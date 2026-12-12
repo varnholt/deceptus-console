@@ -28,6 +28,26 @@ void amigaOpeningUiSetDialogueOverlay(DeceptusU8 enabled)
    dialogue_overlay = enabled;
 }
 
+/* set while a backend shows the room name banner itself. */
+static DeceptusU8 label_overlay;
+
+void amigaOpeningUiSetRoomLabelOverlay(DeceptusU8 enabled)
+{
+   label_overlay = enabled;
+}
+
+/* the modes in which the ui shows gameplay elements (banner, prompt) rather than a box. */
+static DeceptusU8 gameplayMode(DeceptusU8 mode)
+{
+   return (mode != DECEPTUS_DIALOGUE) && (mode != DECEPTUS_NOTIFICATION) && (mode != DECEPTUS_CAMPAIGN_TITLE) &&
+          (mode < DECEPTUS_MENU_PAUSE);
+}
+
+DeceptusU8 amigaOpeningUiRoomLabelShown(const DeceptusAdventure* game)
+{
+   return (game->room_label_ticks != 0) && gameplayMode(game->campaign.mode);
+}
+
 static DeceptusU8* canvasAddress(const AmigaUiCanvas* canvas, DeceptusI16 column, DeceptusI16 y, DeceptusU8 plane)
 {
    DeceptusU8* address;
@@ -340,9 +360,9 @@ static DeceptusU8 drawUi(
    }
    else
    {
-      if (game->room_label_ticks)
+      if (game->room_label_ticks && !label_overlay)
       {
-         blackBox(&canvas, 0, 0, 320, 24, &rectangles[count++]);
+         blackBox(&canvas, 0, 0, 320, AMIGA_UI_LABEL_ROWS, &rectangles[count++]);
          text(&canvas, 8, 2, amiga_room_titles[game->campaign.room_index], 304, 1);
       }
       if (game->prompt < game->definition->rooms[game->campaign.room_index].interaction_count)
@@ -408,4 +428,22 @@ DeceptusU8 amigaOpeningUiDrawMask(
    canvas.top = top;
    canvas.bottom = bottom;
    return drawUi(&canvas, game, rows, row_bytes, 0, 0, 0, 0, 0, rectangles);
+}
+
+void amigaOpeningUiDrawRoomLabel(const DeceptusAdventure* game, DeceptusU8* rows, DeceptusU16 row_bytes)
+{
+   AmigaUiCanvas canvas;
+   canvas.pixels = rows;
+   canvas.stride = row_bytes;
+   canvas.plane_stride = 0;
+   canvas.origin_x = canvas.origin_y = 0;
+   canvas.surface = 0;
+   canvas.clear = 0;
+   canvas.plane_bytes = 0;
+   canvas.boxes = 0;
+   canvas.glyphs = 1;
+   canvas.planes = 1;
+   canvas.top = 0;
+   canvas.bottom = AMIGA_UI_LABEL_ROWS;
+   text(&canvas, 8, 2, amiga_room_titles[game->campaign.room_index], 304, 1);
 }

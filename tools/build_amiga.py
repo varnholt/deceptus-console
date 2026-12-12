@@ -91,7 +91,7 @@ def build_program(sdk, output, sources, report, generated, defines=(), cpu=('-m6
         source_flags = flags
         if source.name in ('amiga_assets.c', 'opening_content.c', 'amiga_native_assets.c'):
             source_flags = [flag for flag in flags if flag != '-flto']
-        if ((source.name in ('rooms.c', 'graphics.c', 'opening_ui.c', 'system.c') and 'amiga' in source.parts)
+        if ((source.name in ('rooms.c', 'graphics.c', 'opening_ui.c', 'roomlabel.c', 'system.c') and 'amiga' in source.parts)
                 or source.name in ('roomcontent.c', 'renderblend.c')):
             # bound resource/UI, room-load and once-per-picture blend code size so AmigaDOS can load the 1 MiB build.
             source_flags = [flag for flag in flags if flag != '-O3'] + ['-Os']
