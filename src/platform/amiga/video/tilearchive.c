@@ -149,7 +149,11 @@ void amigaTileArchiveMaskedQuarters(const AmigaTileArchive* archive, DeceptusU16
 {
    const DeceptusU16 *quads, *words;
    quads = (const DeceptusU16*)(archive->bytes + archive->masked_table) + (DeceptusU32)masked * 2;
-   amigaTileArchiveQuadColors(archive, quads[0], colors);
+   words = amigaTileArchiveQuadColors(archive, quads[0]);
+   colors[0] = words[0];
+   colors[1] = words[1];
+   colors[2] = words[2];
+   colors[3] = words[3];
    words = (const DeceptusU16*)(archive->bytes + archive->quad_table) + (DeceptusU32)quads[1] * 4;
    masks[0] = words[0];
    masks[1] = words[1];
@@ -157,14 +161,9 @@ void amigaTileArchiveMaskedQuarters(const AmigaTileArchive* archive, DeceptusU16
    masks[3] = words[3];
 }
 
-void amigaTileArchiveQuadColors(const AmigaTileArchive* archive, DeceptusU16 cell, DeceptusU16* colors)
+const DeceptusU16* amigaTileArchiveQuadColors(const AmigaTileArchive* archive, DeceptusU16 cell)
 {
-   const DeceptusU16* words;
-   words = (const DeceptusU16*)(archive->bytes + archive->cell_table) + (DeceptusU32)cell * 4;
-   colors[0] = words[0];
-   colors[1] = words[1];
-   colors[2] = words[2];
-   colors[3] = words[3];
+   return (const DeceptusU16*)(archive->bytes + archive->cell_table) + (DeceptusU32)cell * 4;
 }
 
 /* a bank stored with exactly its decoded size is raw and is read in place. */

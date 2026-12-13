@@ -26,8 +26,8 @@ typedef struct AmigaTileArchive
 DeceptusU8 amigaTileArchiveInit(AmigaTileArchive* archive, const DeceptusU8* bytes, DeceptusU32 size);
 /* the colour quad id of a 16x16 cell, below archive->cells; the caller checks the bounds. */
 DeceptusU16 amigaTileArchiveCellId(const AmigaTileArchive* archive, DeceptusU16 column, DeceptusU16 row);
-/* the four colour quarters of a colour quad, top-left first. */
-void amigaTileArchiveQuadColors(const AmigaTileArchive* archive, DeceptusU16 cell, DeceptusU16* colors);
+/* the four colour quarters of a colour quad, top-left first, read in place. */
+const DeceptusU16* amigaTileArchiveQuadColors(const AmigaTileArchive* archive, DeceptusU16 cell);
 /* the cell number of the static foreground of a 16x16 cell (see AMIGA_TILE_OPAQUE); 0 when the
    cell has no foreground. the caller checks the bounds. */
 DeceptusU16 amigaTileArchiveForegroundId(const AmigaTileArchive* archive, DeceptusU16 column, DeceptusU16 row);
