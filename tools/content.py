@@ -433,6 +433,7 @@ def depth_flag(z):
 FLOOR_SPIKE_LAYERS = {'toggle_spikes': 0, 'interval_spikes': _floor_spikes_define('FLOOR_SPIKES_INTERVAL'),
                       'trap_spikes': _floor_spikes_define('FLOOR_SPIKES_TRAP')}
 FLOOR_SPIKE_FRAMES = _floor_spikes_define('FLOOR_SPIKES_FRAMES')
+FLOOR_SPIKE_EXTENDED = _floor_spikes_define('FLOOR_SPIKES_EXTENDED')
 FLOOR_SPIKE_ROWS = _floor_spikes_define('FLOOR_SPIKES_ROWS')
 # the atlas holds the under-water frames beside the normal ones (FLOOR_SPIKES_ATLAS_COLUMNS).
 FLOOR_SPIKE_ATLAS_COLUMNS = 2 * FLOOR_SPIKE_FRAMES

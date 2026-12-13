@@ -12,6 +12,8 @@
 #define FLOOR_SPIKES_IMAGE_COUNT (FLOOR_SPIKES_FRAMES * FLOOR_SPIKES_ROWS)
 /* the source atlas row is this many tiles wide: the under-water frames follow the normal ones. */
 #define FLOOR_SPIKES_ATLAS_COLUMNS (2 * FLOOR_SPIKES_FRAMES)
+/* the frame of fully extended spikes. */
+#define FLOOR_SPIKES_EXTENDED 5
 /* the frame of a fully retracted spike, which shows nothing. */
 #define FLOOR_SPIKES_RETRACTED 14
 
