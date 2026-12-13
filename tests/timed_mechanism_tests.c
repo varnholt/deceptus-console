@@ -62,9 +62,12 @@ int main(void)
    CHECK(mechanisms.states[1].frame == 32);
    tickMany(4, &trap);
    CHECK(mechanisms.states[1].frame == 35 && mechanisms.event_count == 1);
+   /* the hit tests the frame shown before the tick's step: 35 still hurts while it steps to 36. */
+   tickMany(1, &trap);
+   CHECK(mechanisms.states[1].frame == 36 && mechanisms.event_count == 1);
    tickMany(1, &trap);
    CHECK(mechanisms.states[1].frame == 36 && mechanisms.event_count == 0);
-   tickMany(5, &away);
+   tickMany(4, &away);
    CHECK(mechanisms.states[1].frame == 0 && mechanisms.states[0].frame == 21);
    deceptusMechanismsTick(&mechanisms, &lever, 1);
    CHECK(!mechanisms.states[0].enabled);

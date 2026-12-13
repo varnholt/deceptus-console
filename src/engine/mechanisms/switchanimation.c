@@ -12,9 +12,11 @@ static void animateSwitch(DeceptusMechanismSet* set, DeceptusU16 index)
    end = set->definitions[index].kind == DECEPTUS_MECH_SPIKES ? 39 : 31;
    if (state->frame != state->target_frame)
    {
-      /* 40 frames per second; fraction counts frames times the tick rate. */
+      /* 40 frames per second; fraction counts frames times the tick rate. below 40 ticks per second a
+         tick takes more than one frame, as the source steps by the time passed; like the source at its
+         own frame rate, the animation stops on its target frame. */
       state->fraction += SWITCH_FRAMES_PER_SECOND;
-      if (state->fraction >= DECEPTUS_TICK_HZ)
+      while (state->fraction >= DECEPTUS_TICK_HZ)
       {
          state->fraction -= DECEPTUS_TICK_HZ;
          ++state->frame;
@@ -22,6 +24,10 @@ static void animateSwitch(DeceptusMechanismSet* set, DeceptusU16 index)
          {
             state->frame = 0;
             state->target_frame = 0;
+         }
+         if (state->frame == state->target_frame)
+         {
+            break;
          }
       }
    }

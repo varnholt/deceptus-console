@@ -45,13 +45,14 @@ static const DeceptusU16 frame_steps[FLOOR_SPIKES_FRAMES] = {
 #define PHASE_RETRACTING 0
 #define PHASE_EXTRACTING 1
 
-/* one tick of animation towards frame limit, which it does not pass. */
-static void advance(DeceptusMechanismState* state, DeceptusU8 limit)
+/* one tick of animation towards frame limit, which it does not pass. the source sizes the step by
+ * the frame shown when the tick began (shown), also on the tick it jumps to the first frame of an
+ * extension or retraction. */
+static void advance(DeceptusMechanismState* state, DeceptusU8 limit, DeceptusU8 shown)
 {
-   DeceptusU16 position, step;
+   DeceptusU16 position;
    position = (DeceptusU16)(state->frame * FRACTION_ONE + state->fraction);
-   step = frame_steps[state->frame];
-   position = (DeceptusU16)(position + step);
+   position = (DeceptusU16)(position + frame_steps[shown]);
    if (position > limit * FRACTION_ONE)
    {
       position = (DeceptusU16)(limit * FRACTION_ONE);
@@ -69,6 +70,8 @@ static void jumpTo(DeceptusMechanismState* state, DeceptusU8 frame)
 /* updateInterval: extend, wait on_ticks, retract, wait off_ticks. */
 static void intervalTick(DeceptusMechanismState* state, const DeceptusMechanismTiming* timing)
 {
+   DeceptusU8 shown;
+   shown = state->frame;
    ++state->timer;
    if ((state->frame == EXTRACT_END) && (state->phase == PHASE_EXTRACTING))
    {
@@ -98,13 +101,15 @@ static void intervalTick(DeceptusMechanismState* state, const DeceptusMechanismT
          jumpTo(state, EXTRACT_START);
       }
    }
-   advance(state, (state->phase == PHASE_EXTRACTING) ? EXTRACT_END : RETRACT_END);
+   advance(state, (state->phase == PHASE_EXTRACTING) ? EXTRACT_END : RETRACT_END, shown);
 }
 
 /* updateTrap: a body touching the retracted spikes makes them extend after the trap delay, stay up
  * for on_ticks and retract. triggered marks the running count. */
 static void trapTick(DeceptusMechanismState* state, const DeceptusMechanismTiming* timing, DeceptusU8 touched)
 {
+   DeceptusU8 shown;
+   shown = state->frame;
    if (state->triggered)
    {
       ++state->timer;
@@ -116,7 +121,7 @@ static void trapTick(DeceptusMechanismState* state, const DeceptusMechanismTimin
    }
    if (!state->triggered)
    {
-      advance(state, RETRACT_END);
+      advance(state, RETRACT_END, shown);
       return;
    }
    if ((state->timer > TRAP_DELAY_TICKS) && (state->phase != PHASE_EXTRACTING))
@@ -126,7 +131,7 @@ static void trapTick(DeceptusMechanismState* state, const DeceptusMechanismTimin
    }
    if (state->phase == PHASE_EXTRACTING)
    {
-      advance(state, EXTRACT_END);
+      advance(state, EXTRACT_END, shown);
    }
    if ((state->timer > TRAP_DELAY_TICKS) && (state->timer - TRAP_DELAY_TICKS > timing->on_ticks))
    {
@@ -201,7 +206,7 @@ DeceptusU16 floorSpikesTick(DeceptusMechanismSet* set, const DeceptusRect* bound
       }
       else
       {
-         advance(state, state->enabled ? (DeceptusU8)EXTRACT_END : (DeceptusU8)RETRACT_END);
+         advance(state, state->enabled ? (DeceptusU8)EXTRACT_END : (DeceptusU8)RETRACT_END, state->frame);
       }
       if (touched && (state->frame < DEADLY_BELOW))
       {
