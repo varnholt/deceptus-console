@@ -1682,11 +1682,16 @@ static DeceptusU8 requestBob(void* context, const DeceptusSpriteAppearance* appe
       return 1;
    }
    bob = &bobs[bob_count];
-   bob->resource = resource;
    bob->kept = 0;
-   if (!amigaGraphicsAcceptedSpriteInfo(graphics, resource, appearance->flip_x, &bob->graphic))
+   /* the slot most often held the same frame last picture: its frame record still serves (a room
+      start forgets them all). */
+   if ((bob->resource != resource) || (bob->graphic.flip != appearance->flip_x))
    {
-      return 0;
+      if (!amigaGraphicsAcceptedSpriteInfo(graphics, resource, appearance->flip_x, &bob->graphic))
+      {
+         return 0;
+      }
+      bob->resource = resource;
    }
    if (bob->graphic.hardware)
    {
@@ -3267,6 +3272,11 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    sprite_arena_bytes = NATIVE_SPRITE_BYTES + extra;
    sprite_entry_count = 0;
    measureReach();
+   /* the bob slots' frame records belonged to the last room's frame table. */
+   for (index = 0; index < BOB_CAPACITY; ++index)
+   {
+      bobs[index].resource = AMIGA_GRAPHICS_RESOURCES;
+   }
    sprite_arena_used = 0;
    /* a new room starts without a box; its file came with the room. */
    box_lent_from = 0;
@@ -3913,27 +3923,29 @@ static void releaseBob(DeceptusU8 page, AmigaNativeBob* bob)
    bob->kept = 0;
 }
 
-/* a kept bob must not overlap anything drawn or removed this picture: releasing one can expose another. */
-static KEPT_BOB_CODE DeceptusU8 overlapsChange(DeceptusU8 page, const DeceptusRect* bounds, DeceptusU16 count)
+/* what changes on the page this picture: its entries no bob stays in (removed, moved or drawn anew) and
+   the bobs drawn anew. a kept bob found to overlap one is drawn after all and joins both lists. */
+typedef struct AmigaBobChanges
 {
-   const AmigaSavedBob* saved;
+   DeceptusU8 gone[BOB_CAPACITY], drawn[BOB_CAPACITY];
+   DeceptusU16 gone_count, drawn_count;
+} AmigaBobChanges;
+
+/* a kept bob must not overlap anything drawn or removed this picture: releasing one can expose another. */
+static KEPT_BOB_CODE DeceptusU8 overlapsChange(DeceptusU8 page, const DeceptusRect* bounds, const AmigaBobChanges* changes)
+{
    DeceptusRect other;
    DeceptusU16 index;
-   for (index = 0; index < count; ++index)
+   for (index = 0; index < changes->gone_count; ++index)
    {
-      saved = &saved_bobs[page][index];
-      if (!(saved->flags & SAVED_MATCHED) && rectanglesOverlap(bounds, &saved->bounds))
+      if (rectanglesOverlap(bounds, &saved_bobs[page][changes->gone[index]].bounds))
       {
          return 1;
       }
    }
-   for (index = 0; index < bob_count; ++index)
+   for (index = 0; index < changes->drawn_count; ++index)
    {
-      if (bobs[index].kept)
-      {
-         continue;
-      }
-      bobBounds(&bobs[index], &other);
+      bobBounds(&bobs[changes->drawn[index]], &other);
       if (rectanglesOverlap(bounds, &other))
       {
          return 1;
@@ -3973,6 +3985,7 @@ static KEPT_BOB_CODE DeceptusU8 matchInRun(DeceptusU8 page, DeceptusU16* cursor,
 /* for page, the page drawn next. */
 static KEPT_BOB_CODE void findKeptBobs(DeceptusU8 page)
 {
+   AmigaBobChanges changes;
    AmigaSavedBob* saved;
    DeceptusRect bounds;
    DeceptusU16 entry, index, count, in_place, in_place_cursor, drawn_cursor;
@@ -4001,6 +4014,21 @@ static KEPT_BOB_CODE void findKeptBobs(DeceptusU8 page)
          (void)matchInRun(page, &drawn_cursor, count, (DeceptusU16)(index - 1));
       }
    }
+   changes.gone_count = changes.drawn_count = 0;
+   for (entry = 0; entry < count; ++entry)
+   {
+      if (!(saved_bobs[page][entry].flags & SAVED_MATCHED))
+      {
+         changes.gone[changes.gone_count++] = (DeceptusU8)entry;
+      }
+   }
+   for (index = 0; index < bob_count; ++index)
+   {
+      if (!bobs[index].kept)
+      {
+         changes.drawn[changes.drawn_count++] = (DeceptusU8)index;
+      }
+   }
    do
    {
       released = 0;
@@ -4011,8 +4039,10 @@ static KEPT_BOB_CODE void findKeptBobs(DeceptusU8 page)
             continue;
          }
          bobBounds(&bobs[index], &bounds);
-         if (overlapsChange(page, &bounds, count))
+         if (overlapsChange(page, &bounds, &changes))
          {
+            changes.gone[changes.gone_count++] = (DeceptusU8)(bobs[index].kept - 1);
+            changes.drawn[changes.drawn_count++] = (DeceptusU8)index;
             releaseBob(page, &bobs[index]);
             released = 1;
          }

@@ -119,6 +119,11 @@ static DeceptusU8 mechanismIndexSprites(const DeceptusEngine* engine, DeceptusAp
 {
    MechanismPart piece;
    DeceptusU8 part, parts;
+   parts = mechanismSinglePart(engine, index, &piece);
+   if (parts != MECHANISM_NOT_SINGLE_PART)
+   {
+      return (parts == 0) || addSprite(output, piece.family, piece.image, piece.x - engine->camera_x, piece.y - engine->camera_y, 0);
+   }
    parts = mechanismPartCount(engine, index);
    for (part = 0; part < parts; ++part)
    {
