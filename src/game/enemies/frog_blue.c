@@ -32,7 +32,7 @@ static DeceptusI16 frogBlueSine(DeceptusU16 phase)
 static void frogBlueClearOrb(DeceptusEngine* engine, DeceptusU8 owner)
 {
    DeceptusU16 index;
-   for (index = 0; index < DECEPTUS_PROJECTILE_CAPACITY; ++index)
+   for (index = 0; index < engine->projectile_end; ++index)
    {
       if (engine->projectiles[index].kind == DECEPTUS_BLUE_FIREBALL && engine->projectiles[index].owner == owner)
       {
@@ -43,28 +43,23 @@ static void frogBlueClearOrb(DeceptusEngine* engine, DeceptusU8 owner)
 
 static void frogBlueFire(DeceptusEngine* engine, DeceptusU8 owner, const DeceptusEnemyDef* definition)
 {
-   DeceptusU16 index;
    DeceptusProjectile* orb;
-   for (index = 0; index < DECEPTUS_PROJECTILE_CAPACITY; ++index)
+   orb = claimProjectile(engine);
+   if (!orb)
    {
-      orb = &engine->projectiles[index];
-      if (!orb->active)
-      {
-         orb->active = 1;
-         orb->kind = DECEPTUS_BLUE_FIREBALL;
-         orb->owner = owner;
-         orb->phase = 0;
-         orb->age = 0;
-         orb->alignment = definition->alignment;
-         orb->gravity = 0;
-         orb->velocity_x = definition->alignment ? definition->speed : -definition->speed;
-         orb->velocity_y = 0;
-         orb->damage = definition->damage;
-         ++engine->projectiles_fired;
-         return;
-      }
+      engine->content_error = 6;
+      return;
    }
-   engine->content_error = 6;
+   orb->kind = DECEPTUS_BLUE_FIREBALL;
+   orb->owner = owner;
+   orb->phase = 0;
+   orb->age = 0;
+   orb->alignment = definition->alignment;
+   orb->gravity = 0;
+   orb->velocity_x = definition->alignment ? definition->speed : -definition->speed;
+   orb->velocity_y = 0;
+   orb->damage = definition->damage;
+   ++engine->projectiles_fired;
 }
 
 /* the fireball sprite loops every 1333 ms; a stomped frog takes 1900 ms to vanish. */

@@ -6,31 +6,25 @@
 
 static void cannon2Fire(DeceptusEngine* engine, const DeceptusEntity* cannon, const DeceptusEnemyDef* definition)
 {
-   DeceptusU16 index;
    DeceptusProjectile* ball;
-   for (index = 0; index < DECEPTUS_PROJECTILE_CAPACITY; ++index)
+   ball = claimProjectile(engine);
+   if (!ball)
    {
-      ball = &engine->projectiles[index];
-      if (ball->active)
-      {
-         continue;
-      }
-      ball->active = 1;
-      ball->kind = DECEPTUS_CANNONBALL;
-      ball->owner = 0;
-      ball->phase = 0;
-      ball->alignment = definition->alignment;
-      ball->age = 0;
-      ball->gravity = 0;
-      ball->damage = definition->damage;
-      ball->x = cannon->x + DECEPTUS_FIXED(definition->alignment ? 32 : -32);
-      ball->y = cannon->y + DECEPTUS_FIXED(24);
-      ball->velocity_x = definition->alignment ? definition->speed : -definition->speed;
-      ball->velocity_y = 0;
-      ++engine->projectiles_fired;
+      engine->content_error = 6;
       return;
    }
-   engine->content_error = 6;
+   ball->kind = DECEPTUS_CANNONBALL;
+   ball->owner = 0;
+   ball->phase = 0;
+   ball->alignment = definition->alignment;
+   ball->age = 0;
+   ball->gravity = 0;
+   ball->damage = definition->damage;
+   ball->x = cannon->x + DECEPTUS_FIXED(definition->alignment ? 32 : -32);
+   ball->y = cannon->y + DECEPTUS_FIXED(24);
+   ball->velocity_x = definition->alignment ? definition->speed : -definition->speed;
+   ball->velocity_y = 0;
+   ++engine->projectiles_fired;
 }
 
 static void cannon2Tick(DeceptusEngine* engine, DeceptusEntity* cannon, const DeceptusEnemyDef* definition)
