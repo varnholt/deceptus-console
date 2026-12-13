@@ -277,6 +277,14 @@ void deceptusMechanismsTick(DeceptusMechanismSet* set, const DeceptusRect* playe
                deceptusMechanismEnable(set, definition->source_id, !state->enabled);
             }
          }
+         if (definition->kind == DECEPTUS_MECH_SPIKES)
+         {
+            /* spikeblock.cpp tests the frame shown before this tick's animation step. */
+            if (inside)
+            {
+               spikeBlockContact(set, index);
+            }
+         }
          if (definition->kind == DECEPTUS_MECH_COLLAPSING && state->enabled)
          {
             collapseTick(set, index, player);
@@ -301,7 +309,7 @@ void deceptusMechanismsTick(DeceptusMechanismSet* set, const DeceptusRect* playe
             continue;
          }
       }
-      else if (state->enabled || (definition->kind == DECEPTUS_MECH_SPIKES && set->timings))
+      else if (state->enabled && ((definition->kind != DECEPTUS_MECH_SPIKES) || !set->timings))
       {
          if (definition->kind == DECEPTUS_MECH_CHECKPOINT)
          {
