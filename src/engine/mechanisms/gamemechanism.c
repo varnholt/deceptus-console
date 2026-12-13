@@ -155,10 +155,8 @@ DeceptusU8 deceptusMechanismsInit(
          case DECEPTUS_MECH_DESTRUCTIBLE:
          case DECEPTUS_MECH_CANNON_BODY:
          case DECEPTUS_MECH_BOX_COLLIDER:
-            bindSolidMechanism(set, index, 0);
-            break;
          case DECEPTUS_MECH_MOVEABLE_BOX:
-            bindSolidMechanism(set, index, 1);
+            bindSolidMechanism(set, index);
             break;
          default:
             break;

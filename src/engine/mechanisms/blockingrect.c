@@ -18,35 +18,53 @@
 #define DECEPTUS_SOLID_QUERY_BOX 3
 #define SOLID_QUERY_WALL 4
 
-/* a moving solid stays a candidate for every query: its bins would change as it moves. */
-static void bindSolidMechanism(DeceptusMechanismSet* set, DeceptusU16 index, DeceptusU8 moving)
+/* flips the mechanism's mask bit in the bins bounds cover: a solid's bit is set in exactly the bins of
+   its bounds, so flipping those of its old bounds and then its new ones moves it. unusual coordinates
+   remain candidates for every query. */
+static void toggleSolidBins(DeceptusMechanismSet* set, DeceptusU32 mask, const DeceptusRect* bounds)
 {
-   const DeceptusRect* bounds;
    DeceptusI32 right, bottom;
    DeceptusU16 bin, last;
-   DeceptusU32 mask;
-   bounds = &set->definitions[index].bounds;
-   mask = set->solid_mask + 1;
-   set->solid_indices[set->solid_count++] = (DeceptusU8)index;
-   set->solid_mask |= mask;
    right = (DeceptusI32)bounds->x + bounds->width;
    bottom = (DeceptusI32)bounds->y + bounds->height;
-   if (moving || bounds->x < 0 || bounds->y < 0 || bounds->width <= 0 || bounds->height <= 0 ||
+   if (bounds->x < 0 || bounds->y < 0 || bounds->width <= 0 || bounds->height <= 0 ||
        right > DECEPTUS_SOLID_BIN_COUNT * DECEPTUS_SOLID_BIN_SIZE || bottom > DECEPTUS_SOLID_BIN_COUNT * DECEPTUS_SOLID_BIN_SIZE)
    {
-      /* unusual coordinates remain candidates for every query. */
-      set->solid_outside |= mask;
+      set->solid_outside ^= mask;
       return;
    }
    last = (DeceptusU16)((DeceptusU32)(right - 1) >> DECEPTUS_SOLID_BIN_SHIFT);
    for (bin = (DeceptusU16)((DeceptusU16)bounds->x >> DECEPTUS_SOLID_BIN_SHIFT); bin <= last; ++bin)
    {
-      set->solid_columns[bin] |= mask;
+      set->solid_columns[bin] ^= mask;
    }
    last = (DeceptusU16)((DeceptusU32)(bottom - 1) >> DECEPTUS_SOLID_BIN_SHIFT);
    for (bin = (DeceptusU16)((DeceptusU16)bounds->y >> DECEPTUS_SOLID_BIN_SHIFT); bin <= last; ++bin)
    {
-      set->solid_rows[bin] |= mask;
+      set->solid_rows[bin] ^= mask;
+   }
+}
+
+static void bindSolidMechanism(DeceptusMechanismSet* set, DeceptusU16 index)
+{
+   DeceptusU32 mask;
+   mask = set->solid_mask + 1;
+   set->solid_indices[set->solid_count++] = (DeceptusU8)index;
+   set->solid_mask |= mask;
+   toggleSolidBins(set, mask, &set->definitions[index].bounds);
+}
+
+void solidMechanismMoved(DeceptusMechanismSet* set, DeceptusU16 index, const DeceptusRect* previous, const DeceptusRect* current)
+{
+   DeceptusU8 candidate;
+   for (candidate = 0; candidate < set->solid_count; ++candidate)
+   {
+      if (set->solid_indices[candidate] == index)
+      {
+         toggleSolidBins(set, (DeceptusU32)1 << candidate, previous);
+         toggleSolidBins(set, (DeceptusU32)1 << candidate, current);
+         return;
+      }
    }
 }
 

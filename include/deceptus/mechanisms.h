@@ -128,6 +128,9 @@ typedef struct DeceptusMoveableBox
    DeceptusRect bounds;
    DeceptusFixed x, y, velocity_y;
    DeceptusU8 mechanism_index, gravity_fraction;
+   /* set when the room's collision cells stopped the box falling: they never change, so it stays at
+      rest until it moves (moveablebox.c). */
+   DeceptusU8 resting_on_cells;
 } DeceptusMoveableBox;
 
 /* a swinging spike ball: where its ball is now and was a tick ago, relative to its anchor in 1/256 px. */
@@ -196,6 +199,9 @@ DeceptusU8 deceptusMechanismsInit(
 );
 void deceptusMechanismsConfigure(DeceptusMechanismSet* set, const DeceptusMechanismTiming* timings);
 DeceptusI16 deceptusMechanismFind(const DeceptusMechanismSet* set, DeceptusU16 source_id);
+/* a solid mechanism that moves (a moveable box) went from previous to current bounds: the grid of
+ * solid candidates the collision queries look up follows it. */
+void solidMechanismMoved(DeceptusMechanismSet* set, DeceptusU16 index, const DeceptusRect* previous, const DeceptusRect* current);
 /* where the mechanism at index is now: a moveable box leaves its definition bounds. */
 const DeceptusRect* deceptusMechanismBounds(const DeceptusMechanismSet* set, DeceptusU16 index);
 DeceptusU8 deceptusMechanismEnable(DeceptusMechanismSet* set, DeceptusU16 source_id, DeceptusU8 enabled);
