@@ -2,6 +2,7 @@
  * pushes; here it moves pixel by pixel through the collision cells, the solid mechanisms, the other
  * boxes and the box colliders, which stop boxes only. */
 #include "deceptus/moveablebox.h"
+#include "arith.h"
 #include "deceptus/physics.h"
 #include "deceptus/tickrate.h"
 
@@ -57,24 +58,37 @@ static DeceptusU8 boxStop(
 )
 {
    DeceptusRect bounds;
-   DeceptusI16 column, row, left, right, top, bottom;
-   DeceptusU8 cell;
+   const DeceptusRoom* room;
+   const DeceptusU8* cells;
+   DeceptusI16 column, row, left, right, top, bottom, last;
+   room = engine->room;
    left = deceptusPositionCell(DECEPTUS_FIXED(x));
    right = deceptusPositionCell(DECEPTUS_FIXED(x + box->bounds.width - 1));
    top = deceptusPositionCell(DECEPTUS_FIXED(y));
    bottom = deceptusPositionCell(DECEPTUS_FIXED(y + box->bounds.height - 1));
-   for (row = top; row <= bottom; ++row)
+   /* cells beyond the room's sides and top are solid, those below it empty (roomCellReference). the
+      rows inside are stepped by the room's width: one multiply for the whole box. */
+   if ((left < 0) || (right >= room->columns) || (top < 0))
    {
-      for (column = left; column <= right; ++column)
+      return STOPPED_BY_CELLS;
+   }
+   last = (bottom < room->rows) ? bottom : (DeceptusI16)(room->rows - 1);
+   if (top <= last)
+   {
+      cells = room->collision + arithMulU16((DeceptusU16)top, (DeceptusU16)room->columns);
+      for (row = top; row <= last; ++row, cells += room->columns)
       {
-         cell = deceptusCell(engine->room, column, row);
-         if ((cell & DECEPTUS_SOLID) != 0)
+         for (column = left; column <= right; ++column)
          {
-            return STOPPED_BY_CELLS;
-         }
-         if (moving_down && ((cell & DECEPTUS_ONE_WAY) != 0) && (row == bottom) && (y - 1 + box->bounds.height <= row * DECEPTUS_CELL_SIZE))
-         {
-            return STOPPED_BY_CELLS;
+            if ((cells[column] & DECEPTUS_SOLID) != 0)
+            {
+               return STOPPED_BY_CELLS;
+            }
+            if (moving_down && ((cells[column] & DECEPTUS_ONE_WAY) != 0) && (row == bottom) &&
+                (y - 1 + box->bounds.height <= row * DECEPTUS_CELL_SIZE))
+            {
+               return STOPPED_BY_CELLS;
+            }
          }
       }
    }
