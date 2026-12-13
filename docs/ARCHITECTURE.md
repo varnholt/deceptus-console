@@ -341,10 +341,21 @@ plays after a tick (sample, start offset, frequency in 1/256 Hz, volume); a
 platform turns that into sound. `songAdvance` steps the song for one display frame
 at the display's real rate, so a platform calls it from a timer or scanline
 interrupt and the music keeps time however long the game takes for a frame.
-Envelope interpolation uses the `arith.h` primitives, so a 68000 divides with its
-own instruction instead of a library call; `tools/song_assets.py` rejects envelopes
-whose ticks do not ascend below 32768, which keeps that division exact. The Amiga
-driver keeps each channel's Paula period until the song changes its frequency.
+The converter interpolates each volume envelope once, into a curve of one value
+per tick up to its last point (`SongEnvelope.curve`), so the player looks the value
+up instead of dividing on every tick; it rejects envelopes whose ticks do not
+ascend below 32768. Only a point left behind by another instrument's envelope still
+needs the division, with the `arith.h` primitives. The player looks a channel's
+frequency up only when its period changes, and the Amiga driver keeps each
+channel's Paula period until the song changes its frequency.
+
+The Amiga builds the player from `src/platform/amiga/audio/song.S`, a 68000
+assembler version of `song.c` that leaves every field of the player as the C does;
+`song.c` stays the reference. FastTracker 2's constants and tables
+(`src/audio/songrules.h`) and the frequency table (`src/audio/songfrequencies.h`)
+are plain `#define` lists both include, and `tools/build_amiga_opening.py` writes
+the structure offsets the assembler uses (`songlayout.h`) from
+`src/platform/amiga/audio/songlayout.c`, as the compiler lays out `song.h`.
 Unlike a tracker, the player never stops: past the last order, or where the last order
 jumps to itself to hold a fading ending, the song starts over at its restart order
 with its starting volume and tempo.

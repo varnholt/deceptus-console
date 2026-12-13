@@ -6,6 +6,7 @@
 #include <hardware/custom.h>
 #include <hardware/dmabits.h>
 #include "amiga_sounds.h"
+#include "arith.h"
 
 #define CHIP __attribute__((section(".MEMF_CHIP")))
 #define CHANNELS 4
@@ -19,6 +20,9 @@
 #define FRAME_RATE (amigaSystemIsPal() ? FRAME_RATE_PAL : FRAME_RATE_NTSC)
 /* the shortest period Paula's DMA keeps up with. */
 #define PERIOD_MIN 124
+/* the highest frequencies (in 1/256 Hz) that still get a period of PERIOD_MIN or more. */
+#define FASTEST_PAL ((PAULA_CLOCK_PAL << SONG_FREQUENCY_SHIFT) / PERIOD_MIN)
+#define FASTEST_NTSC ((PAULA_CLOCK_NTSC << SONG_FREQUENCY_SHIFT) / PERIOD_MIN)
 /* the period of frequency 0: too slow to hear. */
 #define PERIOD_SILENT 0xffff
 /* the cues are resampled to PAULA_CLOCK / CUE_PERIOD (tools/build_amiga_opening.py). */
@@ -114,19 +118,55 @@ static void advanceChannels(void)
    }
 }
 
+/* floor(numerator / frequency) for a quotient below 65536, with the 68000's 16-bit divide: the
+ * library's 32-bit division takes about twice as long. a frequency of 16 bits or more is cut to 15
+ * bits for the divide, plus one so the estimate never exceeds the quotient; it is then at most a few
+ * short, which the remainder settles. */
+static DeceptusU16 periodQuotient(DeceptusU32 numerator, DeceptusU32 frequency)
+{
+   DeceptusU32 remainder;
+   DeceptusU16 high, quotient;
+   DeceptusU8 shift;
+   high = (DeceptusU16)(frequency >> 16);
+   if (high == 0)
+   {
+      return (DeceptusU16)arithDivU32U16(numerator, (DeceptusU16)frequency);
+   }
+   /* one bit more than the high word holds keeps the divisor plus one within 16 bits. */
+   shift = 1;
+   while (high)
+   {
+      high = (DeceptusU16)(high >> 1);
+      ++shift;
+   }
+   quotient = (DeceptusU16)arithDivU32U16(numerator >> shift, (DeceptusU16)((frequency >> shift) + 1));
+   remainder = numerator - (arithMulU16(quotient, (DeceptusU16)frequency) + (arithMulU16(quotient, (DeceptusU16)(frequency >> 16)) << 16));
+   while (remainder >= frequency)
+   {
+      remainder -= frequency;
+      ++quotient;
+   }
+   return quotient;
+}
+
 static DeceptusU16 period(DeceptusU32 frequency)
 {
-   DeceptusU32 value;
+   DeceptusU32 numerator;
    if (frequency == 0)
    {
       return PERIOD_SILENT;
    }
-   value = (PAULA_CLOCK << SONG_FREQUENCY_SHIFT) / frequency;
-   if (value < PERIOD_MIN)
+   numerator = PAULA_CLOCK << SONG_FREQUENCY_SHIFT;
+   /* past either end the quotient would not fit the divide: the period is clamped there anyway. */
+   if (frequency <= (numerator >> 16))
+   {
+      return 0xffff;
+   }
+   if (frequency > (amigaSystemIsPal() ? FASTEST_PAL : FASTEST_NTSC))
    {
       return PERIOD_MIN;
    }
-   return value > 0xffffUL ? 0xffff : (DeceptusU16)value;
+   return periodQuotient(numerator, frequency);
 }
 
 /* a note keeps its frequency over many blanks; the division in period() is a slow library call on
