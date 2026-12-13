@@ -99,6 +99,9 @@ def build_program(sdk, output, sources, report, generated, defines=(), cpu=('-m6
             # the largest code: -O2 is nearly as fast (about 0.1 fps over the A500 route) and saves the
             # startup memory the A500 lacks.
             source_flags = [flag for flag in flags if flag != '-O3'] + ['-O2']
+        if source.name == 'world.c':
+            # -O3 clones the body movement for each caller's body size: one copy is as fast.
+            source_flags = flags + ['-fno-ipa-cp-clone']
         if source.name == 'grabrope.c':
             # grab rope setup runs at room start (its per-tick motion is grabropemotion.c): small, not fast.
             source_flags = [flag for flag in flags if flag != '-O3'] + ['-Os']
