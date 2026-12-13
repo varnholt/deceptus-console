@@ -771,25 +771,23 @@ static void clearRectangle(const DeceptusRect* rectangle)
    waitBlitter();
 }
 
-/* byte pointers to a cell's four colour quarters; a failed decode paints colour 0. */
-static void quarterColors(const DeceptusU16* ids, const DeceptusU8** quarters)
+/* the bytes of colour quarter id; a failed decode paints colour 0. */
+static const DeceptusU8* colorQuarter(DeceptusU16 id)
 {
-   DeceptusU8 quarter;
    const DeceptusU8* raw;
-   for (quarter = 0; quarter < 4; ++quarter)
+   if (id >= tiles->colors)
    {
-      if (ids[quarter] >= tiles->colors)
-      {
-         quarters[quarter] = blank_quarter;
-         continue;
-      }
-      raw = raw_colors[ids[quarter] / AMIGA_NATIVE_TILES_PER_BANK];
-      if (!raw)
-      {
-         raw = (const DeceptusU8*)bankSlot(&color_cache, 0, ids[quarter] / AMIGA_NATIVE_TILES_PER_BANK, AMIGA_NATIVE_BANK_BYTES / 2);
-      }
-      quarters[quarter] = raw ? raw + (ids[quarter] % AMIGA_NATIVE_TILES_PER_BANK) * AMIGA_NATIVE_TILE_BYTES : blank_quarter;
+      return blank_quarter;
    }
+   /* 16-bit offsets: ids stay below 65536, so the bank's pointer lies below 8192 bytes into the
+      table and the tile below 1024 bytes into its bank. */
+   raw =
+      *(const DeceptusU8* const*)((const DeceptusU8*)raw_colors + (DeceptusI16)(id / AMIGA_NATIVE_TILES_PER_BANK * sizeof(raw_colors[0])));
+   if (!raw)
+   {
+      raw = (const DeceptusU8*)bankSlot(&color_cache, 0, id / AMIGA_NATIVE_TILES_PER_BANK, AMIGA_NATIVE_BANK_BYTES / 2);
+   }
+   return raw ? raw + (DeceptusI16)(id % AMIGA_NATIVE_TILES_PER_BANK * AMIGA_NATIVE_TILE_BYTES) : blank_quarter;
 }
 
 /* returns 0 when all four quarters use the empty mask (id 0), so the cell needs no work. */
@@ -897,23 +895,20 @@ static DeceptusU16* claimSlot(AmigaCellCache* cache, DeceptusU16 number)
    return pixels;
 }
 
-static void composeColors(DeceptusU16* slot, const DeceptusU8** colors);
+static void composeColors(DeceptusU16* slot, const DeceptusU16* ids);
 static void composeMask(DeceptusU16* slot, const DeceptusU8** masks);
 
 /* the composed cell of colour quad number cell. */
 static const DeceptusU16* plainCell(DeceptusU16 cell)
 {
-   DeceptusU16 slot, colors[4], *pixels;
-   const DeceptusU8* quarters[4];
+   DeceptusU16 slot, *pixels;
    slot = plain_cells.slot_of[cell];
    if (slot)
    {
       return plain_cells.pixels + (DeceptusU32)slot * CELL_WORDS;
    }
    pixels = claimSlot(&plain_cells, cell);
-   amigaTileArchiveQuadColors(tiles, cell, colors);
-   quarterColors(colors, quarters);
-   composeColors(pixels, quarters);
+   composeColors(pixels, amigaTileArchiveQuadColors(tiles, cell));
    return pixels;
 }
 
@@ -921,7 +916,7 @@ static const DeceptusU16* plainCell(DeceptusU16 cell)
 static const DeceptusU16* maskedCell(DeceptusU16 masked)
 {
    DeceptusU16 slot, colors[4], masks[4], *pixels;
-   const DeceptusU8 *color_quarters[4], *mask_quarters[4];
+   const DeceptusU8* mask_quarters[4];
    slot = masked_cells.slot_of[masked];
    if (slot)
    {
@@ -930,49 +925,44 @@ static const DeceptusU16* maskedCell(DeceptusU16 masked)
    pixels = claimSlot(&masked_cells, masked);
    amigaTileArchiveMaskedQuarters(tiles, masked, colors, masks);
    quarterMasks(masks, mask_quarters);
-   quarterColors(colors, color_quarters);
    composeMask(pixels, mask_quarters);
-   composeColors(pixels + CELL_WORDS, color_quarters);
+   composeColors(pixels + CELL_WORDS, colors);
    return pixels;
 }
 
-/* dictionary rows are already scanline-major with one byte per plane, the slot's own word order. */
-static void composeColors(DeceptusU16* slot, const DeceptusU8** colors)
+/* dictionary rows are already scanline-major with one byte per plane, the slot's own word order:
+   the left quarter of each half gives the high bytes, the right one the low bytes. */
+static void composeColors(DeceptusU16* slot, const DeceptusU16* ids)
 {
    const DeceptusU8 *left, *right;
    DeceptusU8 half, count;
-#if defined(__mc68000__) && (8 * PLANES) % 4 == 0
-   DeceptusU16 steps;
-   /* movep scatters a long's four bytes to every other address: left quarter bytes land in the even
-      (high) bytes of four slot words, right quarter bytes in the odd ones. about a third of the byte
-      loop's cycles; quarters at odd addresses keep the byte loop. */
-   if (!(((ULONG)colors[0] | (ULONG)colors[1] | (ULONG)colors[2] | (ULONG)colors[3]) & 1))
+   for (half = 0; half < 4; half += 2)
    {
-      for (half = 0; half < 4; half += 2)
+      left = colorQuarter(ids[half]);
+      right = colorQuarter(ids[half + 1]);
+#if defined(__mc68000__) && PLANES == 4
+      /* movep scatters a long's four bytes to every other address: left bytes land in the even
+         (high) bytes of four slot words, right bytes in the odd ones. unrolled, the eight rows of a
+         half cost no loop counting; quarters at odd addresses keep the byte loop. */
+      if (!(((ULONG)left | (ULONG)right) & 1))
       {
-         left = colors[half];
-         right = colors[half + 1];
-         steps = 8 * PLANES / 4 - 1;
          __asm__ volatile(
-            "1:\n\t"
+            ".set composeRow,0\n\t"
+            ".rept 8\n\t"
             "move.l (%1)+,%%d0\n\t"
-            "movep.l %%d0,0(%0)\n\t"
+            "movep.l %%d0,composeRow(%0)\n\t"
             "move.l (%2)+,%%d0\n\t"
-            "movep.l %%d0,1(%0)\n\t"
-            "addq.l #8,%0\n\t"
-            "dbra %3,1b"
-            : "+a"(slot), "+a"(left), "+a"(right), "+d"(steps)
+            "movep.l %%d0,composeRow+1(%0)\n\t"
+            ".set composeRow,composeRow+8\n\t"
+            ".endr\n\t"
+            "lea 64(%0),%0"
+            : "+a"(slot), "+a"(left), "+a"(right)
             :
             : "d0", "memory", "cc"
          );
+         continue;
       }
-      return;
-   }
 #endif
-   for (half = 0; half < 4; half += 2)
-   {
-      left = colors[half];
-      right = colors[half + 1];
       for (count = 0; count < 8 * PLANES; ++count)
       {
          *slot++ = ((DeceptusU16)*left++ << 8) | *right++;
