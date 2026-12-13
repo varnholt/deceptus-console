@@ -18,5 +18,10 @@ typedef DeceptusI16 DeceptusFixed;
 
 /* floor division, including negative coordinates at room boundaries. */
 DeceptusI16 deceptusFloor(DeceptusFixed value);
+#if defined(__GNUC__) && (DECEPTUS_ONE == 16)
+/* gcc defines >> of a negative value as an arithmetic shift, which is that floor: one instruction in
+   place of a call at each of the many positions converted per tick. */
+#define deceptusFloor(value) ((DeceptusI16)((DeceptusFixed)(value) >> 4))
+#endif
 
 #endif

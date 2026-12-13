@@ -5,6 +5,10 @@
 
 /* signed room-local fixed position to collision-cell coordinate. */
 DeceptusI16 deceptusPositionCell(DeceptusFixed position);
+#if defined(__GNUC__) && (DECEPTUS_ONE * DECEPTUS_CELL_SIZE == 128)
+/* the floor by the cell size in fixed units, as an arithmetic shift (deceptusFloor, deceptus/types.h). */
+#define deceptusPositionCell(position) ((DeceptusI16)((DeceptusFixed)(position) >> 7))
+#endif
 DeceptusU8 deceptusBodyClear(
    const DeceptusRoom* room,
    const DeceptusMechanismSet* mechanisms,
