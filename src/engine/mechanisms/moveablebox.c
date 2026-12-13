@@ -2,6 +2,7 @@
  * pushes; here it moves pixel by pixel through the collision cells, the solid mechanisms, the other
  * boxes and the box colliders, which stop boxes only. */
 #include "deceptus/moveablebox.h"
+#include "arith.h"
 #include "deceptus/physics.h"
 #include "deceptus/tickrate.h"
 
@@ -11,6 +12,9 @@
 /* a box moves at this fraction of the pushing body's speed. the source has no fixed ratio: its Box2D
  * contact depends on the box's density and friction, so this is the console engine's choice. */
 #define BOX_PUSH_DIVISOR 2
+/* what stops a box: the room's collision cells, which never change, or a solid mechanism. */
+#define STOPPED_BY_CELLS 1
+#define STOPPED_BY_MECHANISM 2
 
 DeceptusU8 deceptusMoveableBoxesInit(DeceptusEngine* engine)
 {
@@ -38,13 +42,14 @@ DeceptusU8 deceptusMoveableBoxesInit(DeceptusEngine* engine)
       box->velocity_y = 0;
       box->gravity_fraction = 0;
       box->mechanism_index = index;
+      box->resting_on_cells = 0;
    }
    return 1;
 }
 
-/* whether the box fits with its top left corner at x, y. a box moving down lands on a one-way cell
- * whose top its bottom edge had reached, as the player does. */
-static DeceptusU8 boxFits(
+/* what stops the box with its top left corner at x, y, zero when it fits there. a box moving down
+ * lands on a one-way cell whose top its bottom edge had reached, as the player does. */
+static DeceptusU8 boxStop(
    const DeceptusEngine* engine,
    const DeceptusMoveableBox* box,
    DeceptusI16 x,
@@ -53,24 +58,37 @@ static DeceptusU8 boxFits(
 )
 {
    DeceptusRect bounds;
-   DeceptusI16 column, row, left, right, top, bottom;
-   DeceptusU8 cell;
+   const DeceptusRoom* room;
+   const DeceptusU8* cells;
+   DeceptusI16 column, row, left, right, top, bottom, last;
+   room = engine->room;
    left = deceptusPositionCell(DECEPTUS_FIXED(x));
    right = deceptusPositionCell(DECEPTUS_FIXED(x + box->bounds.width - 1));
    top = deceptusPositionCell(DECEPTUS_FIXED(y));
    bottom = deceptusPositionCell(DECEPTUS_FIXED(y + box->bounds.height - 1));
-   for (row = top; row <= bottom; ++row)
+   /* cells beyond the room's sides and top are solid, those below it empty (roomCellReference). the
+      rows inside are stepped by the room's width: one multiply for the whole box. */
+   if ((left < 0) || (right >= room->columns) || (top < 0))
    {
-      for (column = left; column <= right; ++column)
+      return STOPPED_BY_CELLS;
+   }
+   last = (bottom < room->rows) ? bottom : (DeceptusI16)(room->rows - 1);
+   if (top <= last)
+   {
+      cells = room->collision + arithMulU16((DeceptusU16)top, (DeceptusU16)room->columns);
+      for (row = top; row <= last; ++row, cells += room->columns)
       {
-         cell = deceptusCell(engine->room, column, row);
-         if ((cell & DECEPTUS_SOLID) != 0)
+         for (column = left; column <= right; ++column)
          {
-            return 0;
-         }
-         if (moving_down && ((cell & DECEPTUS_ONE_WAY) != 0) && (row == bottom) && (y - 1 + box->bounds.height <= row * DECEPTUS_CELL_SIZE))
-         {
-            return 0;
+            if ((cells[column] & DECEPTUS_SOLID) != 0)
+            {
+               return STOPPED_BY_CELLS;
+            }
+            if (moving_down && ((cells[column] & DECEPTUS_ONE_WAY) != 0) && (row == bottom) &&
+                (y - 1 + box->bounds.height <= row * DECEPTUS_CELL_SIZE))
+            {
+               return STOPPED_BY_CELLS;
+            }
          }
       }
    }
@@ -78,32 +96,33 @@ static DeceptusU8 boxFits(
    bounds.y = y;
    bounds.width = box->bounds.width;
    bounds.height = box->bounds.height;
-   return deceptusMechanismBoxSolid(&engine->mechanisms, &bounds, box->mechanism_index) == 0;
+   return deceptusMechanismBoxSolid(&engine->mechanisms, &bounds, box->mechanism_index) ? STOPPED_BY_MECHANISM : 0;
 }
 
-/* moves the box by distance along one axis, a pixel at a time; zero when something stopped it, which
- * leaves it where it last fitted. */
-static DeceptusU8 moveBox(const DeceptusEngine* engine, DeceptusMoveableBox* box, DeceptusFixed distance, DeceptusU8 vertical)
+/* moves the box by distance along one axis, a pixel at a time; what stopped it, which leaves it where
+ * it last fitted, or zero. */
+static DeceptusU8 moveBox(DeceptusEngine* engine, DeceptusMoveableBox* box, DeceptusFixed distance, DeceptusU8 vertical)
 {
+   DeceptusRect previous;
    DeceptusFixed* position;
    DeceptusI16 pixel, target, step;
+   DeceptusU8 stop;
    position = vertical ? &box->y : &box->x;
    pixel = deceptusFloor(*position);
    target = deceptusFloor(*position + distance);
    step = (target > pixel) ? 1 : -1;
+   previous = box->bounds;
+   stop = 0;
    while (pixel != target)
    {
-      if (!boxFits(
-             engine,
-             box,
-             vertical ? box->bounds.x : pixel + step,
-             vertical ? pixel + step : box->bounds.y,
-             (DeceptusU8)(vertical && (step > 0))
-          ))
+      stop = boxStop(
+         engine, box, vertical ? box->bounds.x : pixel + step, vertical ? pixel + step : box->bounds.y, (DeceptusU8)(vertical && (step > 0))
+      );
+      if (stop)
       {
          /* only whole pixels moved: the fraction stays, so a body against the box stays outside it. */
          *position = (step > 0) ? DECEPTUS_FIXED(pixel + 1) - 1 : DECEPTUS_FIXED(pixel);
-         return 0;
+         break;
       }
       pixel += step;
       if (vertical)
@@ -114,15 +133,23 @@ static DeceptusU8 moveBox(const DeceptusEngine* engine, DeceptusMoveableBox* box
       {
          box->bounds.x = pixel;
       }
+      box->resting_on_cells = 0;
    }
-   *position += distance;
-   return 1;
+   if (!stop)
+   {
+      *position += distance;
+   }
+   if ((previous.x != box->bounds.x) || (previous.y != box->bounds.y))
+   {
+      solidMechanismMoved(&engine->mechanisms, box->mechanism_index, &previous, &box->bounds);
+   }
+   return stop;
 }
 
 void deceptusMoveableBoxesFall(DeceptusEngine* engine)
 {
    DeceptusMoveableBox* box;
-   DeceptusU8 index;
+   DeceptusU8 index, stop;
    for (index = 0; index < engine->mechanisms.box_count; ++index)
    {
       box = &engine->mechanisms.boxes[index];
@@ -131,9 +158,18 @@ void deceptusMoveableBoxesFall(DeceptusEngine* engine)
       {
          box->velocity_y = BOX_MAX_FALL;
       }
-      if (!moveBox(engine, box, box->velocity_y, 1))
+      /* a box the cells stopped from falling stays stopped until it moves: it would only test the same
+         cells again, from the last fraction of its pixel, as moveBox leaves it. */
+      if (box->resting_on_cells && (deceptusFloor(box->y + box->velocity_y) != box->bounds.y))
       {
          box->velocity_y = 0;
+         continue;
+      }
+      stop = moveBox(engine, box, box->velocity_y, 1);
+      if (stop)
+      {
+         box->velocity_y = 0;
+         box->resting_on_cells = stop == STOPPED_BY_CELLS;
       }
    }
 }

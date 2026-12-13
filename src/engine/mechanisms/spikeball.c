@@ -76,9 +76,21 @@ static DeceptusI32 timesChainLength(DeceptusU32 magnitude)
    return (DeceptusI32)(magnitude * (DeceptusU32)CHAIN_LENGTH);
 }
 
+/* value * CHAIN_LENGTH / length, truncated toward zero. a quotient of a 16-bit length that fits 16 bits,
+ * as every one near the chain does, takes the cpu's own divide where c would call a 32-bit routine. */
 static DeceptusI32 scaleToChain(DeceptusI32 value, DeceptusI32 length)
 {
-   return (value < 0) ? -(timesChainLength(magnitudeOf(value)) / length) : (timesChainLength(magnitudeOf(value)) / length);
+   DeceptusI32 product, quotient;
+   product = timesChainLength(magnitudeOf(value));
+   if ((product >= 0) && (length <= (DeceptusI32)LARGEST_16_BIT_FACTOR))
+   {
+      quotient = (DeceptusI32)arithDivU32U16((DeceptusU32)product, (DeceptusU16)length);
+   }
+   else
+   {
+      quotient = product / length;
+   }
+   return (value < 0) ? -quotient : quotient;
 }
 
 static void swing(SpikeBall* ball)

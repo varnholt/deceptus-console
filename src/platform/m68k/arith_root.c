@@ -1,5 +1,6 @@
 /* the 68000's floor(sqrt(v)) for include/arith.h: the 16-bit range from a table and at most a few
-   multiplies; larger values take the portable digit-by-digit root. */
+   multiplies; larger values from the root of their upper 16 bits, one newton step and a few
+   multiplies, where the portable digit-by-digit root takes sixteen rounds of 32-bit arithmetic. */
 #include "arith.h"
 
 /* floor(sqrt(high * 256 + 255)): the root of the largest value with this upper byte, an upper bound
@@ -23,14 +24,42 @@ static const DeceptusU8 root_upper_bounds[256] = {
    248, 248, 249, 249, 250, 250, 251, 251, 252, 252, 253, 253, 254, 254, 255, 255,
 };
 
-DeceptusU16 m68kRootU32(DeceptusU32 value)
+/* floor(sqrt(value)) for value <= 65535, and its square in square. */
+static DeceptusU16 rootU16(DeceptusU16 value, DeceptusU32* square)
 {
    DeceptusU16 root;
-   if (value > 65535UL)
+   root = root_upper_bounds[value >> 8];
+   while ((*square = arithSquareU16(root)) > value)
    {
-      return arithRootU32Reference(value);
+      --root;
    }
-   root = root_upper_bounds[(DeceptusU16)value >> 8];
+   return root;
+}
+
+/* kept out of line: every caller inlining its own copy costs startup memory the A500 lacks. */
+__attribute__((noinline)) DeceptusU16 m68kRootU32(DeceptusU32 value)
+{
+   DeceptusU32 square, rest;
+   DeceptusU16 upper, guess, root;
+   DeceptusU8 shift;
+   if (value <= 65535UL)
+   {
+      return rootU16((DeceptusU16)value, &square);
+   }
+   /* an even shift that leaves 15 or 16 significant bits: their root has 8 bits, so the guess below
+      is within 1/128 of the value's root. */
+   shift = 16;
+   while ((value >> shift) < 16384UL)
+   {
+      shift -= 2;
+   }
+   upper = rootU16((DeceptusU16)(value >> shift), &square);
+   guess = (DeceptusU16)(upper << (shift / 2));
+   /* one newton step never lands below the root, and from this guess at most a few above it: the
+      quotient fits the 16-bit divide, since value lies below (upper + 1)^2 << shift. */
+   rest = value - (square << shift);
+   rest = (DeceptusU32)guess + (arithDivU32U16(rest, guess) >> 1);
+   root = (rest > 65535UL) ? 65535U : (DeceptusU16)rest;
    while (arithSquareU16(root) > value)
    {
       --root;
