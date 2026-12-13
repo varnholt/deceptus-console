@@ -2,6 +2,7 @@
  * and toggle_spikes layers. spikes placed as tiles have no properties, so the source's defaults hold:
  * 2 s up and down (the room's timings), 250 ms trap delay, animation speed 35, damage 100. */
 #include "deceptus/floorspikes.h"
+#include <string.h>
 #include "deceptus/tickrate.h"
 
 /* spikes.cpp frames: 0 unused, 1..5 extend, 6..14 retract; below frame 10 they hurt. */
@@ -147,17 +148,70 @@ static DeceptusU8 touches(const DeceptusRect* tile, const DeceptusRect* body)
           (body->y < tile->y + TILE - TOLERANCE) && (body->y + body->height > tile->y + TOLERANCE);
 }
 
+/* whether a spike tile without an interval timer has nothing to do until the player touches it: a
+ * trap that waits fully retracted, or toggled spikes that have reached the end their enabled state
+ * asks for. */
+static DeceptusU8 resting(const DeceptusMechanismDef* definition, const DeceptusMechanismState* state)
+{
+   DeceptusU8 end;
+   if (state->fraction != 0)
+   {
+      return 0;
+   }
+   if (definition->flags & FLOOR_SPIKES_TRAP)
+   {
+      return (!state->triggered) && (state->frame == RETRACT_END);
+   }
+   end = state->enabled ? (DeceptusU8)EXTRACT_END : (DeceptusU8)RETRACT_END;
+   return state->frame == end;
+}
+
+/* grows area by the part of the spike tile at x, y that hurts. */
+static void growArea(DeceptusRect* area, DeceptusI16 x, DeceptusI16 y)
+{
+   DeceptusI16 left, top, right, bottom;
+   left = (DeceptusI16)(x + TOLERANCE);
+   top = (DeceptusI16)(y + TOLERANCE);
+   right = (DeceptusI16)(x + TILE - TOLERANCE);
+   bottom = (DeceptusI16)(y + TILE - TOLERANCE);
+   if (area->width != 0)
+   {
+      left = (area->x < left) ? area->x : left;
+      top = (area->y < top) ? area->y : top;
+      right = (area->x + area->width > right) ? (DeceptusI16)(area->x + area->width) : right;
+      bottom = (area->y + area->height > bottom) ? (DeceptusI16)(area->y + area->height) : bottom;
+   }
+   area->x = left;
+   area->y = top;
+   area->width = (DeceptusI16)(right - left);
+   area->height = (DeceptusI16)(bottom - top);
+}
+
 void floorSpikesInit(DeceptusMechanismSet* set)
 {
    const DeceptusMechanismDef* definition;
    DeceptusMechanismState* state;
    DeceptusU16 index;
+   set->floor_spike_first = set->count;
+   set->floor_spike_end = 0;
+   set->floor_spike_rest = MECHANISM_SPIKES_MOVING;
+   memset(&set->floor_spike_area, 0, sizeof(set->floor_spike_area));
    for (index = 0; index < set->count; ++index)
    {
       definition = &set->definitions[index];
       if (definition->kind != MECHANISM_FLOOR_SPIKES)
       {
          continue;
+      }
+      if (set->floor_spike_first > index)
+      {
+         set->floor_spike_first = (DeceptusU8)index;
+      }
+      set->floor_spike_end = (DeceptusU8)(index + 1);
+      growArea(&set->floor_spike_area, definition->bounds.x, definition->bounds.y);
+      if (definition->flags & FLOOR_SPIKES_INTERVAL)
+      {
+         set->floor_spike_rest = MECHANISM_SPIKES_TIMED;
       }
       state = &set->states[index];
       /* trap spikes wait fully retracted; the others start at the frame their tile shows. */
@@ -172,12 +226,19 @@ void floorSpikesInit(DeceptusMechanismSet* set)
    }
 }
 
+static DeceptusU8 overlapsArea(const DeceptusRect* area, const DeceptusRect* body)
+{
+   return (body->x < area->x + area->width) && (body->x + body->width > area->x) && (body->y < area->y + area->height) &&
+          (body->y + body->height > area->y);
+}
+
 DeceptusU16 floorSpikesTick(DeceptusMechanismSet* set, const DeceptusRect* bounds)
 {
    const DeceptusMechanismDef* definition;
    DeceptusMechanismState* state;
    DeceptusU16 index, damage;
-   DeceptusU8 touched;
+   const DeceptusMechanismTiming* timing;
+   DeceptusU8 near, touched, all_resting;
    damage = 0;
    if (set->timings == 0)
    {
@@ -187,22 +248,31 @@ DeceptusU16 floorSpikesTick(DeceptusMechanismSet* set, const DeceptusRect* bound
    {
       return 0;
    }
-   for (index = 0; index < set->count; ++index)
+   /* no spike tile can touch a body outside the area they hurt in together. */
+   near = overlapsArea(&set->floor_spike_area, bounds);
+   if ((set->floor_spike_rest == MECHANISM_SPIKES_RESTING) && !near)
    {
-      definition = &set->definitions[index];
+      return 0;
+   }
+   all_resting = 1;
+   /* pointers step through the tiles: indexing costs a multiplication per array on a 68000. */
+   definition = &set->definitions[set->floor_spike_first];
+   state = &set->states[set->floor_spike_first];
+   timing = &set->timings[set->floor_spike_first];
+   for (index = set->floor_spike_first; index < set->floor_spike_end; ++index, ++definition, ++state, ++timing)
+   {
       if (definition->kind != MECHANISM_FLOOR_SPIKES)
       {
          continue;
       }
-      state = &set->states[index];
-      touched = touches(&definition->bounds, bounds);
+      touched = near && touches(&definition->bounds, bounds);
       if (definition->flags & FLOOR_SPIKES_INTERVAL)
       {
-         intervalTick(state, &set->timings[index]);
+         intervalTick(state, timing);
       }
       else if (definition->flags & FLOOR_SPIKES_TRAP)
       {
-         trapTick(state, &set->timings[index], touched);
+         trapTick(state, timing, touched);
       }
       else
       {
@@ -212,6 +282,14 @@ DeceptusU16 floorSpikesTick(DeceptusMechanismSet* set, const DeceptusRect* bound
       {
          damage = SPIKE_DAMAGE;
       }
+      if (set->floor_spike_rest != MECHANISM_SPIKES_TIMED)
+      {
+         all_resting &= resting(definition, state);
+      }
+   }
+   if (set->floor_spike_rest != MECHANISM_SPIKES_TIMED)
+   {
+      set->floor_spike_rest = all_resting ? MECHANISM_SPIKES_RESTING : MECHANISM_SPIKES_MOVING;
    }
    return damage;
 }

@@ -208,6 +208,13 @@ the kinds a room holds lets the clock, crusher and floor-spike ticks return at o
 in rooms without them. Both lists change no behaviour; they spare the 16-bit CPUs
 a visit per mechanism and tick.
 
+Spikes rest whenever they can. A run of consecutive spike blocks is one list entry,
+and floor spikes keep the index range of their tiles. Each family also keeps the
+rectangle it covers (floor spikes: the part that hurts). While no spike of a family
+animates, waits for a queued switch or runs an interval timer, and the player is
+outside that rectangle, the family costs one rectangle test per tick. A switch sets
+them moving again; the next tick that finds them all resting lets them rest.
+
 Use matching source basenames for future enemy ports, such as `blob_2.c` for
 `blob_2.lua`. Keep source object ids, properties and state meanings. The C90,
 fixed-point and fixed-capacity constraints can change representation, but should
