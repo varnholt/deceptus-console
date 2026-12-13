@@ -20,5 +20,11 @@ DeceptusU8 isAreaOnScreen(const DeceptusEngine* engine, DeceptusI32 left, Decept
 DeceptusU8 mechanismPartCount(const DeceptusEngine* engine, DeceptusU16 index);
 /* one of those parts, part < mechanismPartCount. */
 void mechanismPart(const DeceptusEngine* engine, DeceptusU16 index, DeceptusU8 part, MechanismPart* result);
+/* mechanismSinglePart for the kinds that do not show one frame at their bounds. */
+#define MECHANISM_NOT_SINGLE_PART 255
+/* spike blocks and floor spikes, the most numerous mechanisms of a room, show at most one frame at their
+ * bounds: how many parts they show (0 or 1), with that part, in one step instead of mechanismPartCount and
+ * mechanismPart; MECHANISM_NOT_SINGLE_PART for the other kinds. */
+DeceptusU8 mechanismSinglePart(const DeceptusEngine* engine, DeceptusU16 index, MechanismPart* result);
 
 #endif

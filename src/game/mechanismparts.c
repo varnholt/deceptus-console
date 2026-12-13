@@ -45,8 +45,39 @@ static DeceptusU8 isSpikeBallOnScreen(const DeceptusEngine* engine, DeceptusU16 
    return isAreaOnScreen(engine, area.x, area.y, (DeceptusI32)area.x + area.width, (DeceptusI32)area.y + area.height);
 }
 
+DeceptusU8 mechanismSinglePart(const DeceptusEngine* engine, DeceptusU16 index, MechanismPart* result)
+{
+   const DeceptusMechanismDef* definition;
+   const DeceptusMechanismState* state;
+   definition = &engine->mechanisms.definitions[index];
+   state = &engine->mechanisms.states[index];
+   if (definition->kind == DECEPTUS_MECH_SPIKES)
+   {
+      result->family = DECEPTUS_SPRITE_SPIKES;
+      result->image = state->frame;
+   }
+   else if (definition->kind == MECHANISM_FLOOR_SPIKES)
+   {
+      result->family = SPRITE_FLOOR_SPIKES;
+      result->image = floorSpikesImage(&engine->mechanisms, index);
+   }
+   else
+   {
+      return MECHANISM_NOT_SINGLE_PART;
+   }
+   result->x = definition->bounds.x;
+   result->y = definition->bounds.y;
+   if (!state->visible)
+   {
+      return 0;
+   }
+   /* fully retracted floor spikes show nothing. */
+   return ((definition->kind != MECHANISM_FLOOR_SPIKES) || (state->frame != FLOOR_SPIKES_RETRACTED)) ? 1 : 0;
+}
+
 DeceptusU8 mechanismPartCount(const DeceptusEngine* engine, DeceptusU16 index)
 {
+   MechanismPart unused;
    const DeceptusMechanismDef* definition;
    const DeceptusMechanismState* state;
    definition = &engine->mechanisms.definitions[index];
@@ -57,8 +88,10 @@ DeceptusU8 mechanismPartCount(const DeceptusEngine* engine, DeceptusU16 index)
    }
    switch (definition->kind)
    {
-      case DECEPTUS_MECH_LEVER:
       case DECEPTUS_MECH_SPIKES:
+      case MECHANISM_FLOOR_SPIKES:
+         return mechanismSinglePart(engine, index, &unused);
+      case DECEPTUS_MECH_LEVER:
       case DECEPTUS_MECH_DOOR:
       case DECEPTUS_MECH_DESTRUCTIBLE:
       case DECEPTUS_MECH_MOVEABLE_BOX:
@@ -70,9 +103,6 @@ DeceptusU8 mechanismPartCount(const DeceptusEngine* engine, DeceptusU16 index)
          return isCollapsedOrFallen(state) ? 0 : (DeceptusU8)(definition->bounds.width / SOURCE_TILE);
       case MECHANISM_CRUSHER:
          return crusherPartCount(&engine->mechanisms, index);
-      case MECHANISM_FLOOR_SPIKES:
-         /* fully retracted spikes show nothing. */
-         return (state->frame == FLOOR_SPIKES_RETRACTED) ? 0 : 1;
       case MECHANISM_SPIKE_BALL:
          return isSpikeBallOnScreen(engine, index) ? SPIKE_BALL_PART_COUNT : 0;
       case DECEPTUS_MECH_CHECKPOINT:
@@ -104,7 +134,8 @@ void mechanismPart(const DeceptusEngine* engine, DeceptusU16 index, DeceptusU8 p
          result->family = DECEPTUS_SPRITE_BLOCK;
          break;
       case DECEPTUS_MECH_SPIKES:
-         result->family = DECEPTUS_SPRITE_SPIKES;
+      case MECHANISM_FLOOR_SPIKES:
+         (void)mechanismSinglePart(engine, index, result);
          break;
       case DECEPTUS_MECH_COLLAPSING:
          result->family = DECEPTUS_SPRITE_COLLAPSING;
@@ -139,10 +170,6 @@ void mechanismPart(const DeceptusEngine* engine, DeceptusU16 index, DeceptusU8 p
          result->family = DECEPTUS_SPRITE_MOVEABLE_BOX;
          result->image = 0;
          result->y -= SOURCE_TILE;
-         break;
-      case MECHANISM_FLOOR_SPIKES:
-         result->family = SPRITE_FLOOR_SPIKES;
-         result->image = floorSpikesImage(&engine->mechanisms, index);
          break;
       case MECHANISM_CRUSHER:
          result->family = SPRITE_CRUSHER;
