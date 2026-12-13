@@ -183,6 +183,11 @@ typedef struct DeceptusEngine
    DeceptusU8 content_error;
    DeceptusI16 camera_y;
    DeceptusProjectile projectiles[DECEPTUS_PROJECTILE_CAPACITY];
+   /* one past the highest projectile slot that may be active: the slots from here on are free. */
+   DeceptusU8 projectile_end;
+   /* one past the last enemy's entity slot. enemies are spawned only with the room
+    * (deceptusEnemiesInit), so no later slot holds one. */
+   DeceptusU8 enemy_end;
    DeceptusU16 deaths, projectiles_fired;
    DeceptusI16 splash_x, splash_y;
    DeceptusU8 splash_active, splash_frame, splash_elapsed;

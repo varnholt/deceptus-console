@@ -170,6 +170,7 @@ static void projectileStart(DeceptusI16 x, DeceptusI16 y, DeceptusFixed velocity
    reset(&trap);
    engine.entities[1].active = 0;
    engine.projectiles[0].active = 1;
+   engine.projectile_end = 1;
    engine.projectiles[0].x = DECEPTUS_FIXED(x);
    engine.projectiles[0].y = DECEPTUS_FIXED(y);
    engine.projectiles[0].velocity_x = velocity_x;
@@ -339,6 +340,7 @@ static void cannonTests(void)
    reset(&cannon);
    engine.projectiles[0].kind = DECEPTUS_CANNONBALL;
    engine.projectiles[0].active = 1;
+   engine.projectile_end = 1;
    engine.projectiles[0].x = DECEPTUS_FIXED(100);
    engine.projectiles[0].y = DECEPTUS_FIXED(100);
    engine.projectiles[0].velocity_x = -102;
@@ -527,6 +529,7 @@ static void sealedEnemyTests(void)
 #endif
    engine.entities[1].state = 1;
    engine.projectiles[0].active = 1;
+   engine.projectile_end = 1;
    engine.projectiles[0].kind = DECEPTUS_BLUE_FIREBALL;
    engine.projectiles[0].owner = 1;
    engine.projectiles[0].age = 7;

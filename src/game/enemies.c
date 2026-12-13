@@ -32,6 +32,25 @@ static DeceptusFixed approach(DeceptusFixed current, DeceptusFixed target, Decep
 /* a trap shoots 200 ms after its muzzle starts opening. */
 #define ARROW_TRAP_SHOT_TICKS DECEPTUS_TICKS_MS(200)
 
+/* the first free projectile slot, now active, or 0 when every slot is in use. */
+static DeceptusProjectile* claimProjectile(DeceptusEngine* engine)
+{
+   DeceptusU8 index;
+   for (index = 0; index < DECEPTUS_PROJECTILE_CAPACITY; ++index)
+   {
+      if (!engine->projectiles[index].active)
+      {
+         if (index >= engine->projectile_end)
+         {
+            engine->projectile_end = (DeceptusU8)(index + 1);
+         }
+         engine->projectiles[index].active = 1;
+         return &engine->projectiles[index];
+      }
+   }
+   return 0;
+}
+
 #include "enemies/blob_2.c"
 #include "enemies/cannon_2.c"
 #include "enemies/frog_blue.c"
@@ -132,6 +151,10 @@ void deceptusEnemiesInit(DeceptusEngine* engine)
       {
          engine->content_error = 6;
          return;
+      }
+      if (entity - engine->entities >= engine->enemy_end)
+      {
+         engine->enemy_end = (DeceptusU8)(entity - engine->entities + 1);
       }
       entity->definition = (DeceptusU8)index;
       entity->random_seed = definition->source_id;
@@ -262,42 +285,36 @@ static void ratTick(DeceptusEngine* engine, DeceptusEntity* rat, const DeceptusE
 
 static void fireArrow(DeceptusEngine* engine, const DeceptusEntity* trap, const DeceptusEnemyDef* definition, DeceptusU8 muzzle)
 {
-   DeceptusU16 index;
    DeceptusProjectile* arrow;
-   for (index = 0; index < DECEPTUS_PROJECTILE_CAPACITY; ++index)
+   arrow = claimProjectile(engine);
+   if (!arrow)
    {
-      arrow = &engine->projectiles[index];
-      if (arrow->active)
-      {
-         continue;
-      }
-      arrow->active = 1;
-      arrow->kind = DECEPTUS_ARROW;
-      arrow->owner = 0;
-      arrow->phase = 0;
-      arrow->alignment = definition->alignment;
-      arrow->age = 0;
-      arrow->gravity = 0;
-      arrow->damage = definition->damage;
-      arrow->velocity_x = 0;
-      arrow->velocity_y = 0;
-      arrow->x = trap->x;
-      arrow->y = trap->y;
-      if (definition->alignment < 2)
-      {
-         arrow->x += DECEPTUS_FIXED(definition->alignment ? 36 : -16);
-         arrow->y += DECEPTUS_FIXED(3 + muzzle * 8);
-         arrow->velocity_x = definition->alignment ? definition->speed : -definition->speed;
-      }
-      else
-      {
-         arrow->x += DECEPTUS_FIXED(4 + muzzle * 8);
-         arrow->y += DECEPTUS_FIXED(definition->alignment == 2 ? 40 : -16);
-         arrow->velocity_y = definition->alignment == 2 ? definition->speed : -definition->speed;
-      }
-      ++engine->projectiles_fired;
       return;
    }
+   arrow->kind = DECEPTUS_ARROW;
+   arrow->owner = 0;
+   arrow->phase = 0;
+   arrow->alignment = definition->alignment;
+   arrow->age = 0;
+   arrow->gravity = 0;
+   arrow->damage = definition->damage;
+   arrow->velocity_x = 0;
+   arrow->velocity_y = 0;
+   arrow->x = trap->x;
+   arrow->y = trap->y;
+   if (definition->alignment < 2)
+   {
+      arrow->x += DECEPTUS_FIXED(definition->alignment ? 36 : -16);
+      arrow->y += DECEPTUS_FIXED(3 + muzzle * 8);
+      arrow->velocity_x = definition->alignment ? definition->speed : -definition->speed;
+   }
+   else
+   {
+      arrow->x += DECEPTUS_FIXED(4 + muzzle * 8);
+      arrow->y += DECEPTUS_FIXED(definition->alignment == 2 ? 40 : -16);
+      arrow->velocity_y = definition->alignment == 2 ? definition->speed : -definition->speed;
+   }
+   ++engine->projectiles_fired;
 }
 
 /* 1 when a projectile occupying area would stop: outside the room, in a mechanism solid to
@@ -411,7 +428,7 @@ DeceptusU16 deceptusEnemiesTick(DeceptusEngine* engine)
    DeceptusProjectile* arrow;
    const DeceptusEnemyDef* definition;
    damage = 0;
-   for (index = 1; index < DECEPTUS_ENTITY_CAPACITY; ++index)
+   for (index = 1; index < engine->enemy_end; ++index)
    {
       enemy = &engine->entities[index];
       if (!enemy->active || (enemy->kind != DECEPTUS_RAT && enemy->kind != DECEPTUS_ARROW_TRAP && enemy->kind != DECEPTUS_BLOB_2 &&
@@ -486,7 +503,7 @@ DeceptusU16 deceptusEnemiesTick(DeceptusEngine* engine)
          enemy->frame = definition->alignment;
       }
    }
-   for (index = 0; index < DECEPTUS_PROJECTILE_CAPACITY; ++index)
+   for (index = 0; index < engine->projectile_end; ++index)
    {
       arrow = &engine->projectiles[index];
       if (!arrow->active)
@@ -539,6 +556,10 @@ DeceptusU16 deceptusEnemiesTick(DeceptusEngine* engine)
          arrow->active = 0;
       }
    }
+   while (engine->projectile_end && !engine->projectiles[engine->projectile_end - 1].active)
+   {
+      --engine->projectile_end;
+   }
    return damage;
 }
 
@@ -570,14 +591,29 @@ static void drawEnemy(
    draw->flip_x = 0;
 }
 
+/* the first tick on which a 20 fps animation shows `frame`: DECEPTUS_CLOCK_FRAME(ticks, 20, 1) >= frame
+ * exactly when ticks * 20 >= frame * rate. */
+#define MUZZLE_FRAME_TICKS(frame) ((DeceptusU16)(((frame) * (long)DECEPTUS_TICK_HZ + 19L) / 20L))
+
+/* the muzzle animation's frame after `ticks` ticks at 20 fps, held at `last`; once it holds there
+ * it needs no division. */
+static DeceptusU16 muzzleFrame(DeceptusU16 ticks, DeceptusU16 last)
+{
+   if (ticks >= MUZZLE_FRAME_TICKS(last + 1))
+   {
+      return last;
+   }
+   return DECEPTUS_CLOCK_FRAME(ticks, 20, 1);
+}
+
 void deceptusEnemiesRender(const DeceptusEngine* engine, DeceptusFrame* frame)
 {
-   DeceptusU16 index, muzzle, image, elapsed;
+   DeceptusU16 index, muzzle, image, elapsed, drawn;
    DeceptusI16 x, y;
    const DeceptusEntity* enemy;
    const DeceptusEnemyDef* definition;
    const DeceptusProjectile* arrow;
-   for (index = 0; index < DECEPTUS_PROJECTILE_CAPACITY; ++index)
+   for (index = 0; index < engine->projectile_end; ++index)
    {
       arrow = &engine->projectiles[index];
       if (arrow->active)
@@ -626,7 +662,7 @@ void deceptusEnemiesRender(const DeceptusEngine* engine, DeceptusFrame* frame)
          }
       }
    }
-   for (index = 1; index < DECEPTUS_ENTITY_CAPACITY; ++index)
+   for (index = 1; index < engine->enemy_end; ++index)
    {
       enemy = &engine->entities[index];
       if (!enemy->active)
@@ -665,26 +701,24 @@ void deceptusEnemiesRender(const DeceptusEngine* engine, DeceptusFrame* frame)
       else if (enemy->kind == DECEPTUS_ARROW_TRAP)
       {
          definition = &engine->room->enemy_definitions[enemy->definition];
+         drawn = frame->count;
          drawEnemy(engine, frame, DECEPTUS_ARROW_TRAP, definition->alignment, x - 24, y - 24, 80, 80);
+         /* the muzzles lie inside the trap's 80 x 80 square: when the trap is off screen or the list
+          * is full, none of them would be drawn either. */
+         if (frame->count == drawn)
+         {
+            continue;
+         }
          for (muzzle = 0; muzzle < 3; ++muzzle)
          {
             elapsed = enemy->timer;
             if (elapsed <= definition->delays[muzzle])
             {
-               image = DECEPTUS_CLOCK_FRAME(elapsed, 20, 1);
-               if (image > 5)
-               {
-                  image = 5;
-               }
+               image = muzzleFrame(elapsed, 5);
             }
             else
             {
-               elapsed = (DeceptusU16)(elapsed - definition->delays[muzzle]);
-               image = 5 + DECEPTUS_CLOCK_FRAME(elapsed, 20, 1);
-               if (image > 9)
-               {
-                  image = 9;
-               }
+               image = 5 + muzzleFrame((DeceptusU16)(elapsed - definition->delays[muzzle]), 4);
             }
             drawEnemy(
                engine,
