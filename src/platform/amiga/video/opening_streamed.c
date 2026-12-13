@@ -1048,17 +1048,17 @@ static void numberedTile(DeceptusI16 column, DeceptusI16 row, DeceptusU16 number
 
 static const DeceptusU8* clipCell(const AmigaTileClip* clip, DeceptusI16 x, DeceptusI16 y, DeceptusU16 frame)
 {
-   DeceptusU32 index;
-   x -= clip->column;
-   y -= clip->row;
-   if (x < 0 || y < 0 || x >= clip->columns || y >= clip->rows)
+   DeceptusU16 column, row;
+   /* one unsigned compare per axis also rejects cells before the clip. */
+   column = (DeceptusU16)(x - clip->column);
+   row = (DeceptusU16)(y - clip->row);
+   if ((column >= clip->columns) || (row >= clip->rows))
    {
       return 0;
    }
    /* frames x rows x columns of one clip stay below 65536 cells (checked at reset): two
       16x16 multiplies instead of 32-bit library calls on every painted cell. */
-   index = (DeceptusU32)(DeceptusU16)((DeceptusU16)frame * clip->rows + (DeceptusU16)y) * clip->columns + (DeceptusU16)x;
-   return clip->cells + index * CLIP_CELL_BYTES;
+   return clip->cells + ((DeceptusU32)(DeceptusU16)(frame * clip->rows + row) * clip->columns + column) * CLIP_CELL_BYTES;
 }
 
 static void clipTile(DeceptusI16 x, DeceptusI16 y, const DeceptusU8* cell)
@@ -1101,15 +1101,22 @@ static DeceptusU8 markForegroundClip(DeceptusI16 x, DeceptusI16 y)
    clip cell hides the static cell (hidden is set) and every clip cell before it. returns how many. */
 static DeceptusU16 backgroundClipCells(DeceptusI16 x, DeceptusI16 y, const DeceptusU8** cells, DeceptusU8* hidden)
 {
+   const AmigaTileClip *clip, *end;
    const DeceptusU8* cell;
-   DeceptusU16 index, count;
+   DeceptusU16 count;
    count = 0;
    *hidden = 0;
-   for (index = 0; clipCovered(0, x, y) && (index < graphics->clip_count); ++index)
+   if (!clipCovered(0, x, y))
    {
-      if (clips[index].enabled && !clips[index].clip.plane)
+      return 0;
+   }
+   /* walked by pointer: indexing the clip array cost a multiply per clip and cell. */
+   end = clips + graphics->clip_count;
+   for (clip = clips; clip != end; ++clip)
+   {
+      if (clip->enabled && !clip->clip.plane)
       {
-         cell = clipCell(&clips[index], x, y, clips[index].frame);
+         cell = clipCell(clip, x, y, clip->frame);
          if (cell && (readWord(cell) & AMIGA_TILE_OPAQUE))
          {
             count = 0;
@@ -1539,9 +1546,9 @@ static DeceptusU8 animation_rotation;
 
 static void markAnimatedCells(void)
 {
-   DeceptusU16 index, turn, count, used, cell;
+   DeceptusU16 index, turn, count, used, cell, row_cell, stride;
    DeceptusI16 x, y, left, top, right, bottom;
-   const DeceptusU8 *before, *after;
+   const DeceptusU8 *before, *after, *before_row, *after_row;
    AmigaTileClip* clip;
    AmigaScrollWindow* window;
    window = &windows[draw_buffer];
@@ -1583,26 +1590,40 @@ static void markAnimatedCells(void)
       bottom =
          clip->row + (DeceptusI16)clip->rows < window->row + TILE_ROWS ? clip->row + (DeceptusI16)clip->rows : window->row + TILE_ROWS;
       count = 0;
-      for (y = top; y < bottom; ++y)
+      /* records of one clip row are consecutive, and its rows follow each other: both frames are
+         stepped through by pointer. */
+      before_row = previous_enabled[draw_buffer][index] && left < right && top < bottom
+                      ? clipCell(clip, left, top, previous_frames[draw_buffer][index])
+                      : 0;
+      after_row = clip->enabled && left < right && top < bottom ? clipCell(clip, left, top, clip->frame) : 0;
+      stride = (DeceptusU16)(clip->columns * CLIP_CELL_BYTES);
+      row_cell = (DeceptusU16)((top - window->row) * SURFACE_COLUMNS + left - window->column);
+      for (y = top; y < bottom; ++y, row_cell += SURFACE_COLUMNS)
       {
-         /* records of one clip row are consecutive: step through both frames' rows by pointer. */
-         before = previous_enabled[draw_buffer][index] && left < right ? clipCell(clip, left, y, previous_frames[draw_buffer][index]) : 0;
-         after = clip->enabled && left < right ? clipCell(clip, left, y, clip->frame) : 0;
-         cell = (DeceptusU16)((y - window->row) * SURFACE_COLUMNS + left - window->column);
-         for (x = left; x < right; ++x, ++cell)
+         before = before_row;
+         after = after_row;
+         cell = row_cell;
+         if (before && after)
          {
-            if ((before || after) && (!before || !after || !sameClipCell(before, after)))
+            for (x = left; x < right; ++x, ++cell, before += CLIP_CELL_BYTES, after += CLIP_CELL_BYTES)
             {
-               animation_cells[count++] = cell;
+               if (!sameClipCell(before, after))
+               {
+                  animation_cells[count++] = cell;
+               }
             }
-            if (before)
+            before_row += stride;
+            after_row += stride;
+         }
+         else if (before || after)
+         {
+            /* the clip shows or hides here: every cell changes. */
+            for (x = left; x < right; ++x)
             {
-               before += CLIP_CELL_BYTES;
+               animation_cells[count++] = cell++;
             }
-            if (after)
-            {
-               after += CLIP_CELL_BYTES;
-            }
+            before_row = before ? before_row + stride : 0;
+            after_row = after ? after_row + stride : 0;
          }
       }
       if (turn && used + count > ANIMATION_CELL_BUDGET)
@@ -4113,30 +4134,38 @@ static KEPT_BOB_CODE void releaseDirtyKeptBobs(void)
 /* the static foreground and the foreground clips over the cells the picture listed. */
 static void paintForegroundList(void)
 {
-   DeceptusU16 count, index, clip;
-   DeceptusI16 x, y;
+   DeceptusU16 count, index;
+   DeceptusI16 x, y, column, row;
+   const AmigaTileClip *clip, *end;
    const DeceptusU8* cell;
+   column = windows[draw_buffer].column;
+   row = windows[draw_buffer].row;
+   end = clips + graphics->clip_count;
    for (count = 0; count < foreground_count; ++count)
    {
       index = foreground_list[count];
       y = (DeceptusI16)(index / SURFACE_COLUMNS);
       x = (DeceptusI16)(index - y * SURFACE_COLUMNS);
-      x += windows[draw_buffer].column;
-      y += windows[draw_buffer].row;
+      x += column;
+      y += row;
       if ((foreground_dirty[index] == 2) && (x >= 0) && (y >= 0) && (x < (DeceptusI16)tiles->columns) && (y < (DeceptusI16)tiles->rows))
       {
          numberedTile(x, y, amigaTileArchiveForegroundId(tiles, (DeceptusU16)x, (DeceptusU16)y));
       }
-      for (clip = 0; clipCovered(1, x, y) && clip < graphics->clip_count; ++clip)
+      if (!clipCovered(1, x, y))
       {
-         if (!clips[clip].enabled || !clips[clip].clip.plane)
+         continue;
+      }
+      /* walked by pointer: indexing the clip array cost a multiply per clip and cell. */
+      for (clip = clips; clip != end; ++clip)
+      {
+         if (clip->enabled && clip->clip.plane)
          {
-            continue;
-         }
-         cell = clipCell(&clips[clip], x, y, clips[clip].frame);
-         if (cell)
-         {
-            clipTile(x, y, cell);
+            cell = clipCell(clip, x, y, clip->frame);
+            if (cell)
+            {
+               clipTile(x, y, cell);
+            }
          }
       }
    }
