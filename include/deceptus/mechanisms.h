@@ -47,9 +47,19 @@
 /* never changes its picture and is drawn as part of the room's scenery by the port that set it: it
  * shows no sprite (and so never carries MECHANISM_IN_FRONT). */
 #define MECHANISM_IN_SCENERY 128
-/* a tick entry's flag above every mechanism index (DECEPTUS_MECHANISM_CAPACITY is 32). */
+/* a tick entry's flags above every mechanism index (DECEPTUS_MECHANISM_CAPACITY is 32). */
 #define MECHANISM_TICK_SWITCH_ONLY 128
-#define MECHANISM_TICK_INDEX 127
+/* the entry stands for the run of spike blocks that starts at its index. */
+#define MECHANISM_TICK_SPIKE_BLOCKS 64
+#define MECHANISM_TICK_INDEX 63
+/* whether a family of spikes has work away from the player: MECHANISM_SPIKES_MOVING until a tick has
+   found them all resting (MECHANISM_SPIKES_CHECKING during that tick), MECHANISM_SPIKES_RESTING while
+   none animates or waits for anything but a touch, MECHANISM_SPIKES_TIMED for good when one of them
+   runs on an interval timer. */
+#define MECHANISM_SPIKES_MOVING 0
+#define MECHANISM_SPIKES_RESTING 1
+#define MECHANISM_SPIKES_TIMED 2
+#define MECHANISM_SPIKES_CHECKING 3
 #define DECEPTUS_MECH_ENTER 1
 #define DECEPTUS_MECH_LEAVE 2
 #define DECEPTUS_MECH_ENABLED 3
@@ -158,6 +168,14 @@ typedef struct DeceptusMechanismSet
    DeceptusU32 kinds;
    DeceptusU8 tick_count;
    DeceptusU8 tick_entries[DECEPTUS_MECHANISM_CAPACITY];
+   /* spike blocks: the area they cover together and MECHANISM_SPIKES_* for all of them. resting
+      spike blocks need a tick only while the player is inside that area. */
+   DeceptusRect spike_block_area;
+   DeceptusU8 spike_block_rest;
+   /* floor spikes (floorspikes.h): their indices lie in [floor_spike_first, floor_spike_end), the
+      area they hurt in together, and MECHANISM_SPIKES_* for all of them. */
+   DeceptusU8 floor_spike_first, floor_spike_end, floor_spike_rest;
+   DeceptusRect floor_spike_area;
    DeceptusU32 solid_mask, solid_outside;
    DeceptusU32 solid_columns[DECEPTUS_SOLID_BIN_COUNT];
    DeceptusU32 solid_rows[DECEPTUS_SOLID_BIN_COUNT];

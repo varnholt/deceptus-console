@@ -46,8 +46,9 @@ static void emit(DeceptusMechanismSet* set, DeceptusU16 source_id, DeceptusU8 ki
 /* lists the mechanisms deceptusMechanismsTick visits. the others would only record whether the
    player overlaps them, which only checkpoints and sensors read. a switch whose only work is its
    animation is marked, so the tick can pass it while it is settled; a moving one takes the full
-   visit, whose overlap record nothing reads. kinds and timings stay fixed
-   until the next init or configure, which list again. */
+   visit, whose overlap record nothing reads. each run of consecutive spike blocks is one entry at
+   its first index, so resting ones away from the player cost one test together. kinds and timings
+   stay fixed until the next init or configure, which list again. */
 static void listTickMechanisms(DeceptusMechanismSet* set)
 {
    DeceptusU8 index, kind, timed;
@@ -56,7 +57,14 @@ static void listTickMechanisms(DeceptusMechanismSet* set)
    {
       kind = set->definitions[index].kind;
       timed = (set->timings != 0) ? (DeceptusU8)(set->timings[index].flags & (DECEPTUS_TIMED_ANIMATION | DECEPTUS_TIMED_INTERVAL)) : 0;
-      if (((TICKING_KINDS & KIND_BIT(kind)) != 0) || ((set->timings != 0) && (kind == DECEPTUS_MECH_COLLAPSING)))
+      if (kind == DECEPTUS_MECH_SPIKES)
+      {
+         if ((index == 0) || (set->definitions[index - 1].kind != DECEPTUS_MECH_SPIKES))
+         {
+            set->tick_entries[set->tick_count++] = (DeceptusU8)(index | MECHANISM_TICK_SPIKE_BLOCKS);
+         }
+      }
+      else if (((TICKING_KINDS & KIND_BIT(kind)) != 0) || ((set->timings != 0) && (kind == DECEPTUS_MECH_COLLAPSING)))
       {
          set->tick_entries[set->tick_count++] = index;
       }
@@ -66,6 +74,7 @@ static void listTickMechanisms(DeceptusMechanismSet* set)
             (DeceptusU8)((timed == DECEPTUS_TIMED_ANIMATION) ? (index | MECHANISM_TICK_SWITCH_ONLY) : index);
       }
    }
+   spikeBlocksSurvey(set);
 }
 
 DeceptusI16 deceptusMechanismFind(const DeceptusMechanismSet* set, DeceptusU16 source_id)
@@ -231,11 +240,63 @@ DeceptusU8 deceptusMechanismEnable(DeceptusMechanismSet* set, DeceptusU16 source
             set->states[index].pending |= (DeceptusU8)(1U << set->states[index].pending_count);
          }
          ++set->states[index].pending_count;
+         if ((set->definitions[index].kind == DECEPTUS_MECH_SPIKES) && (set->spike_block_rest != MECHANISM_SPIKES_TIMED))
+         {
+            set->spike_block_rest = MECHANISM_SPIKES_MOVING;
+         }
+      }
+      else if ((set->definitions[index].kind == MECHANISM_FLOOR_SPIKES) && (set->floor_spike_rest == MECHANISM_SPIKES_RESTING))
+      {
+         /* toggled floor spikes follow their enabled state. */
+         set->floor_spike_rest = MECHANISM_SPIKES_MOVING;
       }
       set->states[index].enabled = enabled;
       emit(set, source_id, DECEPTUS_MECH_ENABLED, enabled);
    }
    return 1;
+}
+
+/* one tick of the spike blocks from index first on, in index order like every other mechanism; whether
+   all of them rest afterwards. spikeblock.cpp runs its interval timer, then tests the frame shown
+   for damage, then animates. */
+static DeceptusU8 spikeBlocksTick(DeceptusMechanismSet* set, DeceptusU16 first, const DeceptusRect* player)
+{
+   DeceptusU16 index;
+   DeceptusU8 resting;
+   DeceptusMechanismState* state;
+   const DeceptusMechanismDef* definition;
+   resting = 1;
+   definition = &set->definitions[first];
+   state = &set->states[first];
+   for (index = first; (index < set->count) && (definition->kind == DECEPTUS_MECH_SPIKES); ++index, ++definition, ++state)
+   {
+      if (set->timings == 0)
+      {
+         if (state->enabled && overlaps(player, &definition->bounds))
+         {
+            spikeBlockContact(set, index);
+         }
+         continue;
+      }
+      if (set->timings[index].flags & DECEPTUS_TIMED_INTERVAL)
+      {
+         if (++state->timer >= (state->enabled ? set->timings[index].on_ticks : set->timings[index].off_ticks))
+         {
+            state->timer = 0;
+            deceptusMechanismEnable(set, definition->source_id, !state->enabled);
+         }
+      }
+      if (overlaps(player, &definition->bounds))
+      {
+         spikeBlockContact(set, index);
+      }
+      if (set->timings[index].flags & DECEPTUS_TIMED_ANIMATION)
+      {
+         animateSwitch(set, index);
+      }
+      resting &= spikeBlockResting(state);
+   }
+   return resting;
 }
 
 void deceptusMechanismsTick(DeceptusMechanismSet* set, const DeceptusRect* player, DeceptusU8 interact_pressed)
@@ -244,11 +305,25 @@ void deceptusMechanismsTick(DeceptusMechanismSet* set, const DeceptusRect* playe
    DeceptusU8 entry, inside, entering;
    DeceptusMechanismState* state;
    const DeceptusMechanismDef* definition;
+   DeceptusU8 spike_blocks_resting;
    set->event_count = 0;
    set->overflow = 0;
+   spike_blocks_resting = 1;
+   if (set->spike_block_rest == MECHANISM_SPIKES_MOVING)
+   {
+      set->spike_block_rest = MECHANISM_SPIKES_CHECKING;
+   }
    for (entry = 0; entry < set->tick_count; ++entry)
    {
       index = (DeceptusU16)(set->tick_entries[entry] & MECHANISM_TICK_INDEX);
+      if (set->tick_entries[entry] & MECHANISM_TICK_SPIKE_BLOCKS)
+      {
+         if ((set->spike_block_rest != MECHANISM_SPIKES_RESTING) || overlaps(player, &set->spike_block_area))
+         {
+            spike_blocks_resting &= spikeBlocksTick(set, index, player);
+         }
+         continue;
+      }
       definition = &set->definitions[index];
       state = &set->states[index];
       /* animateSwitch, all a switch-only visit does, changes nothing on a settled switch without a
@@ -277,14 +352,6 @@ void deceptusMechanismsTick(DeceptusMechanismSet* set, const DeceptusRect* playe
                deceptusMechanismEnable(set, definition->source_id, !state->enabled);
             }
          }
-         if (definition->kind == DECEPTUS_MECH_SPIKES)
-         {
-            /* spikeblock.cpp tests the frame shown before this tick's animation step. */
-            if (inside)
-            {
-               spikeBlockContact(set, index);
-            }
-         }
          if (definition->kind == DECEPTUS_MECH_COLLAPSING && state->enabled)
          {
             collapseTick(set, index, player);
@@ -309,7 +376,7 @@ void deceptusMechanismsTick(DeceptusMechanismSet* set, const DeceptusRect* playe
             continue;
          }
       }
-      else if (state->enabled && ((definition->kind != DECEPTUS_MECH_SPIKES) || !set->timings))
+      else if (state->enabled)
       {
          if (definition->kind == DECEPTUS_MECH_CHECKPOINT)
          {
@@ -329,12 +396,13 @@ void deceptusMechanismsTick(DeceptusMechanismSet* set, const DeceptusRect* playe
             {
                damageRectContact(set, index);
             }
-            else if (definition->kind == DECEPTUS_MECH_SPIKES)
-            {
-               spikeBlockContact(set, index);
-            }
          }
       }
       state->inside = inside;
+   }
+   /* a switch during this tick has set them moving again. */
+   if (set->spike_block_rest == MECHANISM_SPIKES_CHECKING)
+   {
+      set->spike_block_rest = spike_blocks_resting ? MECHANISM_SPIKES_RESTING : MECHANISM_SPIKES_MOVING;
    }
 }
