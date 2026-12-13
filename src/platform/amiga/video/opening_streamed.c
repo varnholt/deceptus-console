@@ -2153,16 +2153,25 @@ static DeceptusI16 mirrorPadding(const AmigaGraphicsSprite* graphic)
 static void mirrorSpriteChannels(const DeceptusU16* frame, DeceptusU16* output, DeceptusU16 height, DeceptusU16 pairs)
 {
    const DeceptusU16* source;
-   DeceptusU16 channel, count, word;
+   DeceptusU32 high, low;
+   DeceptusU16 channel, count;
    for (channel = 0; channel < pairs * 2; ++channel)
    {
       /* attached pairs keep their order: the even channel shows planes 0-1, the odd one planes 2-3. */
       source = frame + (DeceptusU32)((pairs - 1 - (channel >> 1)) * 2 + (channel & 1)) * height * 2;
-      for (count = (DeceptusU16)(height * 2); count; --count)
-      {
-         word = *source++;
-         *output++ = (DeceptusU16)(((DeceptusU16)sprite_mirror[word & 255] << 8) | sprite_mirror[word >> 8]);
-      }
+      /* byte by byte, a reversed word is its reversed bytes swapped. the table indexes stay clear
+         above their low byte. */
+      high = low = 0;
+      count = (DeceptusU16)(height * 2 - 1);
+      __asm__ volatile("1:\n\t"
+                       "move.b (%0)+,%2\n\t"
+                       "move.b (%0)+,%3\n\t"
+                       "move.b (%5,%3.w),(%1)+\n\t"
+                       "move.b (%5,%2.w),(%1)+\n\t"
+                       "dbra %4,1b"
+                       : "+a"(source), "+a"(output), "+d"(high), "+d"(low), "+d"(count)
+                       : "a"(sprite_mirror)
+                       : "cc", "memory");
    }
 }
 
@@ -2403,7 +2412,7 @@ static void spriteOverlay(
 
 /* the static foreground mask of the 16x16 map cell at column, row, one word per scanline (set bits
    cover what is behind them); returns 0 when the cell has no foreground. */
-static DeceptusU8 foregroundCellMask(DeceptusI16 column, DeceptusI16 row, DeceptusU16* scanlines)
+static __attribute__((noinline)) DeceptusU8 foregroundCellMask(DeceptusI16 column, DeceptusI16 row, DeceptusU16* scanlines)
 {
    DeceptusU16 color_ids[4], mask_ids[4], masked;
    const DeceptusU8* masks[4];
@@ -2482,30 +2491,35 @@ static const AmigaForegroundCell* foregroundCell(DeceptusI16 column, DeceptusI16
    return cell;
 }
 
-/* clears the pixels under mask in one line of both channels of a sprite pair. */
-static void clearSpriteLine(DeceptusU16* low, DeceptusU16* high, DeceptusU16 mask)
+/* the channels of a pair lie one after the other: a line's words in the odd channel follow its words
+   in the even one by a whole channel. */
+#define SPRITE_CHANNEL_WORDS ((SPRITE_LINES + 2) * 2)
+
+/* clears the pixels under mask in one line of both channels of a sprite pair, given by its words in
+   the even channel. */
+static void clearSpriteLine(DeceptusU16* line, DeceptusU16 mask)
 {
    mask = (DeceptusU16)~mask;
-   low[0] &= mask;
-   low[1] &= mask;
-   high[0] &= mask;
-   high[1] &= mask;
+   line[0] &= mask;
+   line[1] &= mask;
+   line[SPRITE_CHANNEL_WORDS] &= mask;
+   line[SPRITE_CHANNEL_WORDS + 1] &= mask;
 }
 
-/* clears the pixels under mask in one line of a pair of the player's sprite channels. */
-static void clearSpritePixels(DeceptusU16 line, DeceptusU16 pair, DeceptusU16 mask)
+/* the words of a line of a pair of the player's sprite channels, in the even channel. */
+static DeceptusU16* spritePairLine(DeceptusU16 pair, DeceptusU16 line)
 {
-   clearSpriteLine(sprite_dma[draw_buffer][pair * 2] + 2 + line * 2, sprite_dma[draw_buffer][pair * 2 + 1] + 2 + line * 2, mask);
+   return sprite_dma[draw_buffer][pair * 2] + 2 + line * 2;
 }
 
 /* the player's hardware sprite is drawn in front of the whole playfield, so foreground tiles cannot
    cover him by priority: clear his pixels wherever the static foreground is set instead. lines of
    the sprite start at screen row y; its pairs of channels cover 16 columns each from screen column x. */
-static void hideSpriteBehindForeground(DeceptusI16 x, DeceptusI16 y, DeceptusU16 lines, DeceptusU16 pairs)
+static __attribute__((noinline)) void hideSpriteBehindForeground(DeceptusI16 x, DeceptusI16 y, DeceptusU16 lines, DeceptusU16 pairs)
 {
    const AmigaForegroundCell* cells[SPRITE_PAIRS + 1];
    const DeceptusU16 *left, *right;
-   DeceptusU16 *low, *high;
+   DeceptusU16* output;
    DeceptusU16 line, band, step, pair, mask, shift, back;
    DeceptusI16 world_x, world_y, column, row;
    DeceptusU8 scan, covered, waited;
@@ -2544,80 +2558,39 @@ static void hideSpriteBehindForeground(DeceptusI16 x, DeceptusI16 y, DeceptusU16
          waitBlitter();
          waited = 1;
       }
-      /* a sprite column takes the cell under it shifted left and the next cell's start; columns
-         over two cells without foreground are skipped whole. */
+      /* a sprite column takes the cell under it shifted left and the next cell's start; a cell
+         without foreground reads as empty lines, and columns over two such cells are skipped. */
       for (pair = 0; pair < pairs; ++pair)
       {
-         left = cells[pair]->present ? cells[pair]->scanlines + scan : 0;
-         right = (shift && cells[pair + 1]->present) ? cells[pair + 1]->scanlines + scan : 0;
-         low = sprite_dma[draw_buffer][pair * 2] + 2 + line * 2;
-         high = sprite_dma[draw_buffer][pair * 2 + 1] + 2 + line * 2;
-         /* one loop per case keeps the tests out of the per-line work. */
-         if (left && right)
+         left = cells[pair]->present ? cells[pair]->scanlines + scan : (const DeceptusU16*)blank_quarter;
+         right = (shift && cells[pair + 1]->present) ? cells[pair + 1]->scanlines + scan : (const DeceptusU16*)blank_quarter;
+         if (left == right)
          {
-            for (step = 0; step < band; ++step, low += 2, high += 2)
-            {
-               mask = (DeceptusU16)((DeceptusU16)(left[step] << shift) | (right[step] >> back));
-               if (mask)
-               {
-                  clearSpriteLine(low, high, mask);
-               }
-            }
+            continue;
          }
-         else if (left)
+         output = spritePairLine(pair, line);
+         for (step = band; step; --step, output += 2)
          {
-            for (step = 0; step < band; ++step, low += 2, high += 2)
+            mask = (DeceptusU16)((DeceptusU16)(*left++ << shift) | (*right++ >> back));
+            if (mask)
             {
-               mask = (DeceptusU16)(left[step] << shift);
-               if (mask)
-               {
-                  clearSpriteLine(low, high, mask);
-               }
-            }
-         }
-         else if (right)
-         {
-            for (step = 0; step < band; ++step, low += 2, high += 2)
-            {
-               mask = (DeceptusU16)(right[step] >> back);
-               if (mask)
-               {
-                  clearSpriteLine(low, high, mask);
-               }
+               clearSpriteLine(output, mask);
             }
          }
       }
    }
 }
 
-/* 16 mask bits of a bob's row from column on; columns outside the row are clear. */
-static DeceptusU16 bobMaskBits(const DeceptusU16* row, DeceptusI16 words, DeceptusI16 column)
-{
-   DeceptusI16 word;
-   DeceptusU16 shift, bits;
-   word = (DeceptusI16)(column >> 4);
-   shift = (DeceptusU16)(column & 15);
-   bits = 0;
-   if ((word >= 0) && (word < words))
-   {
-      bits = (DeceptusU16)(row[word] << shift);
-   }
-   if (shift && (word + 1 >= 0) && (word + 1 < words))
-   {
-      bits |= (DeceptusU16)(row[word + 1] >> (16 - shift));
-   }
-   return bits;
-}
-
 /* the bobs requested before the player are drawn in front of him (sprites emitted earlier are in
    front), but his hardware sprite covers every bob: clear his pixels under their masks instead. */
-static void hideSpriteBehindBobs(DeceptusI16 x, DeceptusI16 y, DeceptusU16 lines, DeceptusU16 pairs)
+static __attribute__((noinline)) void hideSpriteBehindBobs(DeceptusI16 x, DeceptusI16 y, DeceptusU16 lines, DeceptusU16 pairs)
 {
    const AmigaNativeBob* bob;
    const DeceptusU16 *pixels, *row;
+   DeceptusU16* output;
    DeceptusU32 plane_words;
-   DeceptusI16 world_x, world_y, first, last, line, words;
-   DeceptusU16 index, pair, mask;
+   DeceptusI16 world_x, world_y, first, last, line, words, column, word;
+   DeceptusU16 index, pair, bits, shift, back, stride, low, high;
    world_x = (DeceptusI16)(camera_x + x);
    world_y = (DeceptusI16)(camera_y + y);
    for (index = 0; index < front_bob_count; ++index)
@@ -2641,17 +2614,32 @@ static void hideSpriteBehindBobs(DeceptusI16 x, DeceptusI16 y, DeceptusU16 lines
       /* bobPixels may wait for the blitter, but the sprite lines need it finished in any case. */
       waitBlitter();
       words = (DeceptusI16)(bob->graphic.row_bytes / 2);
+      stride = (DeceptusU16)(words * PLANES);
       plane_words = arithMulU16((DeceptusU16)words, (DeceptusU16)(bob->graphic.height * PLANES));
-      for (line = first; line < last; ++line)
+      for (pair = 0; pair < pairs; ++pair)
       {
-         /* the mask follows the colour planes, one row per plane: its first plane row serves. */
-         row = pixels + plane_words + arithMulU16((DeceptusU16)((world_y + line - bob->y) * PLANES), (DeceptusU16)words);
-         for (pair = 0; pair < pairs; ++pair)
+         /* the pair's 16 columns from the bob's column on: the mask word there and the next one's
+            start. a word outside the row is read but masked away: it lies in the frame's memory or
+            just before it. */
+         column = (DeceptusI16)(world_x + (DeceptusI16)pair * 16 - bob->x);
+         word = (DeceptusI16)(column >> 4);
+         shift = (DeceptusU16)(column & 15);
+         back = (DeceptusU16)(16 - shift);
+         low = (word >= 0) && (word < words) ? 65535U : 0;
+         high = shift && (word + 1 >= 0) && (word + 1 < words) ? 65535U : 0;
+         if (!(low | high))
          {
-            mask = bobMaskBits(row, words, (DeceptusI16)(world_x + pair * 16 - bob->x));
-            if (mask)
+            continue;
+         }
+         /* the mask follows the colour planes, one row per plane: its first plane row serves. */
+         row = pixels + plane_words + arithMulU16((DeceptusU16)(world_y + first - bob->y), stride) + word;
+         output = spritePairLine(pair, (DeceptusU16)first);
+         for (line = first; line < last; ++line, row += stride, output += 2)
+         {
+            bits = (DeceptusU16)((DeceptusU16)((row[0] & low) << shift) | ((row[1] & high) >> back));
+            if (bits)
             {
-               clearSpritePixels((DeceptusU16)line, pair, mask);
+               clearSpriteLine(output, bits);
             }
          }
       }
@@ -2873,6 +2861,8 @@ static void prepareSprites(void)
       return;
    }
    layoutSprite(bob, overlay, &layout);
+   /* before the blits start: the cpu writes Chip RAM faster while the blitter is idle. */
+   writeSpriteHeaders(&layout);
    if (overlay)
    {
       if (!composeSprite(bob, overlay, &layout))
@@ -2891,7 +2881,6 @@ static void prepareSprites(void)
       }
       blitPlayerLines(bob, frame, &layout, 0);
    }
-   writeSpriteHeaders(&layout);
    hideSpriteBehindForeground(layout.left, (DeceptusI16)(layout.top + layout.first), layout.lines, layout.pairs);
    hideSpriteBehindBobs(layout.left, (DeceptusI16)(layout.top + layout.first), layout.lines, layout.pairs);
    hardware_shown[draw_buffer] = (DeceptusU8)(layout.pairs * 2);
