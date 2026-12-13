@@ -5,25 +5,11 @@
 #include "deceptus/song.h"
 #include "arith.h"
 #include "songfrequencies.h"
+#include "songrules.h"
 
-/* XM's linear period of C-0 and of the note that plays at 8363 Hz (C-4), in 1/64 semitones. */
-#define PERIOD_C0 7680
-#define PERIOD_MIDDLE 4608
-#define SEMITONE 64
-/* periods outside this range would leave the frequency table's reach. */
-#define PERIOD_MIN 1
-#define PERIOD_MAX 7680
-#define FADEOUT_START 32768U
-/* the display frames and the song's ticks (bpm * 2 / 5 per second) meet on this common scale. */
-#define TICKS_PER_BEAT_NUMERATOR 2
-#define TICKS_PER_BEAT_DENOMINATOR 5
-
-/* a quarter sine wave of FT2's vibrato and tremolo, 0 .. 255. */
-static const DeceptusU8 sine[32] = {0,   24,  49,  74,  97,  120, 141, 161, 180, 197, 212, 224, 235, 244, 250, 253,
-                                    255, 253, 250, 244, 235, 224, 212, 197, 180, 161, 141, 120, 97,  74,  49,  24};
-
-/* the volume change of FT2's multi retrigger (Rxy) by x: a step, or for 6, 7, 14 and 15 a scale. */
-static const DeceptusI8 retrigger_steps[16] = {0, -1, -2, -4, -8, -16, 0, 0, 0, 1, 2, 4, 8, 16, 0, 0};
+static const DeceptusU8 sine[32] = {SONG_SINE_VALUES};
+static const DeceptusI8 retrigger_steps[16] = {SONG_RETRIGGER_STEPS};
+static const DeceptusU32 song_frequencies[SONG_OCTAVE_STEPS] = {SONG_FREQUENCY_VALUES};
 
 DeceptusU32 songFrequency(DeceptusI16 period)
 {
@@ -134,6 +120,8 @@ void songStart(SongPlayer* player, const Song* song)
       channel->period = PERIOD_C0;
       channel->target_period = PERIOD_C0;
       channel->vibrato_offset = 0;
+      /* no period: the first tick looks the frequency up. */
+      channel->output_period = 0;
       channel->tremolo_volume = 0;
       channel->porta_up = channel->porta_down = channel->porta_speed = channel->volume_slide = 0;
       channel->fine_porta_up = channel->fine_porta_down = channel->extra_fine_up = channel->extra_fine_down = 0;
@@ -605,13 +593,24 @@ static void tickEffect(SongPlayer* player, DeceptusU8 index)
    }
 }
 
+/* the value of the segment from point to point + 1 at a tick before the point: the rise over the
+   segment's ticks, scaled to the ticks elapsed (negative), truncated toward zero. */
+static DeceptusU8 envelopeBefore(const SongEnvelope* envelope, DeceptusU8 point, DeceptusU16 tick)
+{
+   DeceptusU16 start, end;
+   DeceptusI16 rise, elapsed;
+   start = envelope->ticks[point];
+   end = envelope->ticks[point + 1];
+   rise = (DeceptusI16)(envelope->curve[end] - envelope->curve[start]);
+   elapsed = (DeceptusI16)(tick - start);
+   return (DeceptusU8)(envelope->curve[start] + arithDivS32U16(arithMulS16(rise, elapsed), (DeceptusU16)(end - start)));
+}
+
 /* the envelope value now, 0 .. SONG_VOLUME_MAX, and one tick further along it. */
 static DeceptusU8 envelopeStep(SongChannel* channel)
 {
    const SongEnvelope* envelope;
    DeceptusU8 point, value;
-   DeceptusU16 start, end;
-   DeceptusI16 rise, elapsed;
    envelope = &channel->instrument->volume;
    point = channel->envelope_point;
    while ((point + 1 < envelope->count) && (channel->envelope_tick >= envelope->ticks[point + 1]))
@@ -621,17 +620,19 @@ static DeceptusU8 envelopeStep(SongChannel* channel)
    channel->envelope_point = point;
    if (point + 1 >= envelope->count)
    {
-      value = envelope->values[envelope->count - 1];
+      /* past the last point the value stays the last point's, even once the tick count wraps. */
+      value = envelope->curve[envelope->ticks[envelope->count - 1]];
+   }
+   else if (channel->envelope_tick >= envelope->ticks[point])
+   {
+      /* between two points the converter's curve holds the interpolated value. */
+      value = envelope->curve[channel->envelope_tick];
    }
    else
    {
-      start = envelope->ticks[point];
-      end = envelope->ticks[point + 1];
-      /* the ticks ascend below 32768 (tools/song_assets.py): end - start is positive and the quotient
-         lies between the two values, which the hardware divide of a 16-bit cpu reaches exactly. */
-      rise = (DeceptusI16)(envelope->values[point + 1] - envelope->values[point]);
-      elapsed = (DeceptusI16)(channel->envelope_tick - start);
-      value = (DeceptusU8)(envelope->values[point] + arithDivS32U16(arithMulS16(rise, elapsed), (DeceptusU16)(end - start)));
+      /* a point left behind by another instrument's envelope, or ticks before the first point: the
+         point's segment reaches back to the tick, while the curve holds each tick's own segment. */
+      value = envelopeBefore(envelope, point, channel->envelope_tick);
    }
    if (channel->key_on && (envelope->flags & SONG_ENVELOPE_SUSTAIN) && (channel->envelope_tick == envelope->ticks[envelope->sustain]))
    {
@@ -669,7 +670,13 @@ static void updateOutput(SongPlayer* player, DeceptusU8 index)
       }
       period = (DeceptusI16)(period - semitones * SEMITONE);
    }
-   output->frequency = songFrequency(clampPeriod(period));
+   /* a note mostly keeps its period from tick to tick: the frequency is looked up only when it changes. */
+   period = clampPeriod(period);
+   if (period != channel->output_period)
+   {
+      channel->output_period = period;
+      output->frequency = songFrequency(period);
+   }
    volume = channel->volume;
    if (channel->effect == 0x7)
    {

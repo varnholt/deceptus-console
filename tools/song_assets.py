@@ -13,7 +13,7 @@ KEYS = 96
 NO_SAMPLE = 255
 ENVELOPE_SUSTAIN, ENVELOPE_LOOP = 1, 2
 XM_ENVELOPE_ON, XM_ENVELOPE_SUSTAIN, XM_ENVELOPE_LOOP = 1, 2, 4
-# the player interpolates envelopes in signed 16-bit arithmetic (src/audio/song.c).
+# the player counts envelope ticks in signed 16-bit arithmetic (src/audio/song.c), and a curve holds a byte per tick.
 ENVELOPE_TICK_MAX = 32767
 LOOP_FORWARD, LOOP_PINGPONG = 1, 2
 SAMPLE_16_BIT = 16
@@ -83,7 +83,7 @@ def parse_xm(data):
             point_count = min(point_count, 12)
             ticks = [points[index * 2] for index in range(point_count)]
             if any(later <= earlier for earlier, later in zip(ticks, ticks[1:])) or ticks[-1] > ENVELOPE_TICK_MAX:
-                # the player divides by the distance of two points, in 16-bit arithmetic.
+                # each point's segment needs a length, and the curve its ticks (envelope_curve).
                 raise ValueError(f'instrument {len(instruments)}: volume envelope ticks must ascend below 32768: {ticks}')
             instrument['envelope'] = dict(
                 ticks=ticks,
@@ -128,6 +128,27 @@ def _array(kind, name, values, per_line=16, attribute=''):
     return [f'static const {kind} {name}[]{attribute} = {{'] + ['   ' + row + ',' for row in rows] + ['};']
 
 
+def envelope_curve(envelope):
+    """The envelope's value at every tick from 0 to its last point's, as the player interpolated it: the
+    point's value plus the rise to the next point times the ticks elapsed over their distance, the
+    quotient truncated toward zero, as a byte. ticks before the first point extend its first segment."""
+    ticks, values = envelope['ticks'], envelope['values']
+    curve = []
+    for tick in range(ticks[-1] + 1):
+        point = 0
+        while point + 1 < len(ticks) and tick >= ticks[point + 1]:
+            point += 1
+        if point + 1 >= len(ticks):
+            value = values[-1]
+        else:
+            product = (values[point + 1] - values[point]) * (tick - ticks[point])
+            distance = ticks[point + 1] - ticks[point]
+            quotient = abs(product) // distance
+            value = values[point] + (quotient if product >= 0 else -quotient)
+        curve.append(value & 0xff)
+    return curve
+
+
 def padded_values(sample, tail):
     """The sample's values followed by tail more: its loop continued, or silence after a one-shot. a
     mixer that checks the end only now and then reads them instead of whatever follows."""
@@ -160,8 +181,8 @@ def song_source(song, name, sample_attribute='', tail=0):
         envelope = instrument['envelope']
         if envelope:
             lines += _array('DeceptusU16', f'{name}_envelope_ticks{index}', envelope['ticks'])
-            lines += _array('DeceptusU8', f'{name}_envelope_values{index}', envelope['values'])
-            volume = (f'{{{name}_envelope_ticks{index}, {name}_envelope_values{index}, {len(envelope["ticks"])}, '
+            lines += _array('DeceptusU8', f'{name}_envelope_curve{index}', envelope_curve(envelope))
+            volume = (f'{{{name}_envelope_ticks{index}, {name}_envelope_curve{index}, {len(envelope["ticks"])}, '
                       f'{envelope["sustain"]}, {envelope["loop_start"]}, {envelope["loop_end"]}, {envelope["flags"]}}}')
         else:
             volume = '{0, 0, 0, 0, 0, 0, 0}'

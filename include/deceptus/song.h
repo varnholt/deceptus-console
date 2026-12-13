@@ -26,9 +26,11 @@ typedef struct SongSample
 
 typedef struct SongEnvelope
 {
-   /* point ticks and values (0 .. SONG_VOLUME_MAX); count 0 means no envelope. */
+   /* point ticks; count 0 means no envelope. */
    const DeceptusU16* ticks;
-   const DeceptusU8* values;
+   /* the envelope's value (0 .. SONG_VOLUME_MAX) at every tick up to the last point's, worked out by the
+      converter: the player looks it up instead of interpolating between points. */
+   const DeceptusU8* curve;
    DeceptusU8 count, sustain, loop_start, loop_end;
    /* SONG_ENVELOPE_SUSTAIN and SONG_ENVELOPE_LOOP. */
    DeceptusU8 flags;
@@ -74,6 +76,8 @@ typedef struct SongChannel
    const SongSample* sample;
    DeceptusU8 note, cell_note, cell_instrument, cell_volume, effect, parameter;
    DeceptusI16 period, target_period, vibrato_offset;
+   /* the clamped period the output's frequency was looked up for. */
+   DeceptusI16 output_period;
    DeceptusU8 volume, key_on, tremolo_volume;
    DeceptusU16 envelope_tick, fadeout;
    DeceptusU8 envelope_point;

@@ -87,6 +87,9 @@ def build_program(sdk, output, sources, report, generated, defines=(), cpu=('-m6
     for source in sources:
         target = objects_dir / (source.stem + '.o')
         platform_flags = ['-Wno-volatile-register-var'] if 'platform' in source.parts else []
+        if source.suffix == '.S':
+            # 68000 assembler with bare register names (d0, a5), preprocessed for the #defines it shares with C.
+            platform_flags = ['-Wa,--register-prefix-optional']
         # keep read-only graphics outside LTO's writable Chip RAM section.
         source_flags = flags
         if source.name in ('amiga_assets.c', 'opening_content.c', 'amiga_native_assets.c'):
