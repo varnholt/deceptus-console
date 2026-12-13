@@ -155,7 +155,8 @@ static DeceptusU8 backMechanismSprites(const DeceptusEngine* engine, DeceptusApp
    definition = engine->mechanisms.definitions;
    for (index = 0; index < engine->mechanisms.count; ++index, ++definition)
    {
-      if (definition->flags & MECHANISM_IN_FRONT)
+      /* front mechanisms came before the player; scenery shows no sprite. */
+      if (definition->flags & (MECHANISM_IN_FRONT | MECHANISM_IN_SCENERY))
       {
          continue;
       }

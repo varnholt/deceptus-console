@@ -13,14 +13,15 @@ from PIL import Image
 from amiga_palette import color_error, fit_palette, map_image
 import storm_sky
 from assets import ROOT
-from content import CHECKPOINT_HIDDEN
+from content import CHECKPOINT_HIDDEN, FLOOR_SPIKE_ATLAS_COLUMNS, FLOOR_SPIKE_EXTENDED, FLOOR_SPIKE_FRAMES
 from gba_assets import sword_frames
 from rle import packbits
 from lz4_block import encode_block
-from room_content import compile_rooms
+from room_content import compile_rooms, scenery_spikes
 from snes_tutorial_assets import ensure_original_imports, source_clips
 from source_sprites import source_sprites, sprite_families
 from tick_rate import clip_timing
+from world_export import platform_mechanism
 
 
 # guaranteed room banks, allocated at startup from the memory the program leaves free on a stock
@@ -45,8 +46,32 @@ AMIGA_TICK_HZ = MACHINE_TICK_HZ['a500']
 
 def amiga_recipes(recipes, tick_hz=AMIGA_TICK_HZ):
     """Room recipes with the Amiga's content limits applied."""
-    return [(dict(recipe, rope_segments_max=AMIGA_ROPE_SEGMENTS, tick_hz=tick_hz), source)
+    return [(dict(recipe, rope_segments_max=AMIGA_ROPE_SEGMENTS, tick_hz=tick_hz, scenery_spikes=True), source)
             for recipe, source in recipes]
+
+
+def foreground_with_spikes(foreground, source, recipe, images, records, families):
+    """The room's foreground with its unchanging front spikes drawn under it (room_content.scenery_spikes):
+    pixel for pixel what their sprites showed between the player and the foreground, at no cost per picture."""
+    mechanisms = json.loads((source / 'mechanisms.json').read_text())
+    definitions = mechanisms['definitions']
+    first = next(family['first'] for family in families if family['name'] == 'FLOOR_SPIKES')
+    spikes = Image.new('RGBA', foreground.size)
+    for index in scenery_spikes(definitions, mechanisms['targets']):
+        definition = definitions[index]
+        (x, y, _, _), _ = platform_mechanism(definition, recipe)
+        # floorSpikesImage: the tile's orientation row at the extended frame.
+        resource = first + definition['value'] // FLOOR_SPIKE_ATLAS_COLUMNS * FLOOR_SPIKE_FRAMES + FLOOR_SPIKE_EXTENDED
+        trim_x, trim_y = records[resource].get('trim_offset', [0, 0])
+        sprite = images[resource].convert('RGBA')
+        layer = Image.new('RGBA', foreground.size)
+        layer.paste(sprite, (x + trim_x, y + trim_y))
+        # a sprite drawn earlier is in front: the first spike's pixels win where two overlap.
+        shown = np.asarray(spikes)[:, :, 3] >= 128
+        spikes = Image.fromarray(np.where(shown[:, :, None], np.asarray(spikes), np.asarray(layer)))
+    front = np.asarray(foreground)
+    covered = front[:, :, 3] >= 128
+    return Image.fromarray(np.where(covered[:, :, None], front, np.asarray(spikes)))
 
 
 class Archive:
@@ -123,7 +148,8 @@ def room_families(source, recipe, sword):
 
 def pack_room(data, recipe, source, images, records, families, output, sword=False, tick_hz=AMIGA_TICK_HZ):
     image = Image.open(source / 'catacombs.png').convert('RGB')
-    foreground = Image.open(source / 'foreground.png').convert('RGBA')
+    foreground = foreground_with_spikes(Image.open(source / 'foreground.png').convert('RGBA'), source, recipe,
+                                        images, records, families)
     clips = source_clips(data, recipe, image)
     selected = room_families(source, recipe, sword)
     basename = 'graphics-sword' if sword else 'graphics'

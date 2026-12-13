@@ -6,7 +6,7 @@
 
 /* spikes.cpp frames: 0 unused, 1..5 extend, 6..14 retract; below frame 10 they hurt. */
 #define EXTRACT_START 1
-#define EXTRACT_END 5
+#define EXTRACT_END FLOOR_SPIKES_EXTENDED
 #define RETRACT_START 6
 #define RETRACT_END FLOOR_SPIKES_RETRACTED
 #define DEADLY_BELOW (FLOOR_SPIKES_FRAMES - 5)

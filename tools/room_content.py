@@ -20,11 +20,30 @@ MECHANISM_BYTES = struct.calcsize('>H4h3H3B') + struct.calcsize(TIMING_FORMAT)
 
 def _constants():
     result = {}
-    for filename in ('mechanisms.h', 'enemies.h'):
+    for filename in ('mechanisms.h', 'enemies.h', 'floorspikes.h'):
         source = (ROOT / 'include/deceptus' / filename).read_text()
         for name, value in re.findall(r'^#define ([A-Z][A-Z0-9_]*) (\d+)$', source, re.M):
             result[name] = int(value)
     return result
+
+
+def scenery_spikes(definitions, targets):
+    """The indices of the floor spikes that never change their picture and are drawn in front of the
+    player: toggle spikes (neither interval nor trap) that start enabled at their fully extended frame
+    and that no mechanism switches. spike tiles carry no properties, so nothing else refers to them."""
+    constants = _constants()
+    moving = constants['FLOOR_SPIKES_INTERVAL'] | constants['FLOOR_SPIKES_TRAP']
+    switched = set(targets)
+    return [index for index, mechanism in enumerate(definitions)
+            if mechanism['kind'] == 'MECHANISM_FLOOR_SPIKES' and mechanism['enabled']
+            and not mechanism['flags'] & moving and mechanism['flags'] & constants['MECHANISM_IN_FRONT']
+            and mechanism['value'] % (2 * constants['FLOOR_SPIKES_FRAMES']) == constants['FLOOR_SPIKES_EXTENDED']
+            and mechanism['source_id'] not in switched]
+
+
+def scenery_flags(flags, constants):
+    """scenery spikes leave the list of sprites drawn in front of the player: they show none."""
+    return (flags & ~constants['MECHANISM_IN_FRONT']) | constants['MECHANISM_IN_SCENERY']
 
 
 def encode_room(source, recipe):
@@ -47,14 +66,16 @@ def encode_room(source, recipe):
         len(definitions), len(targets), len(actors), len(paths),
         *player, bool(water)))
     payload.extend(collision)
-    for mechanism in definitions:
+    # a port that draws these spikes into its scenery asks for the flag (recipe scenery_spikes).
+    scenery = set(scenery_spikes(definitions, targets)) if recipe.get('scenery_spikes') else set()
+    for index, mechanism in enumerate(definitions):
         kind = mechanism['kind']
         values = [mechanism[name] for name in ('target_first', 'target_count', 'value')]
         bounds, values[2] = platform_mechanism(mechanism, recipe)
+        flags = scenery_flags(mechanism['flags'], constants) if index in scenery else mechanism['flags']
         payload.extend(struct.pack(
             '>H4h3H3B', mechanism['source_id'], *bounds, *values,
-            constants[kind] if isinstance(kind, str) else kind,
-            mechanism['enabled'], mechanism['flags']))
+            constants[kind] if isinstance(kind, str) else kind, mechanism['enabled'], flags))
         payload.extend(struct.pack(TIMING_FORMAT, *mechanism_timing(mechanism, recipe_tick_hz(recipe))))
     payload.extend(struct.pack(f'>{len(targets)}H', *targets))
     for actor in actors:

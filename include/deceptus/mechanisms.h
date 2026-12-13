@@ -44,6 +44,9 @@
 #define DECEPTUS_MECH_RIGHT_ALIGNED 8
 /* drawn in front of the player: the source draws mechanisms above the player's depth (20) after her. */
 #define MECHANISM_IN_FRONT 64
+/* never changes its picture and is drawn as part of the room's scenery by the port that set it: it
+ * shows no sprite (and so never carries MECHANISM_IN_FRONT). */
+#define MECHANISM_IN_SCENERY 128
 /* a tick entry's flag above every mechanism index (DECEPTUS_MECHANISM_CAPACITY is 32). */
 #define MECHANISM_TICK_SWITCH_ONLY 128
 #define MECHANISM_TICK_INDEX 127
