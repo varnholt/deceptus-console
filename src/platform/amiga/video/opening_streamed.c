@@ -1949,11 +1949,10 @@ static DeceptusU8 decodeBobFrame(const AmigaGraphicsSprite* graphic, DeceptusU16
    return 1;
 }
 
-static const DeceptusU16* bobPixels(const AmigaGraphicsSprite* graphic)
+/* the frame's decoded pixels when the arena holds them, else 0. */
+static const DeceptusU16* residentBobPixels(const AmigaGraphicsSprite* graphic)
 {
    DeceptusU16 index;
-   DeceptusU32 size;
-   DeceptusU16* pixels;
    for (index = 0; index < sprite_entry_count; ++index)
    {
       if (sprite_entries[index].offset == graphic->offset && sprite_entries[index].flip == graphic->flip)
@@ -1961,7 +1960,26 @@ static const DeceptusU16* bobPixels(const AmigaGraphicsSprite* graphic)
          return sprite_entries[index].pixels;
       }
    }
-   size = ((DeceptusU32)graphic->row_bytes * graphic->height * PLANES * 2 + 3) & ~3UL;
+   return 0;
+}
+
+static DeceptusU32 bobFrameBytes(const AmigaGraphicsSprite* graphic)
+{
+   return ((DeceptusU32)graphic->row_bytes * graphic->height * PLANES * 2 + 3) & ~3UL;
+}
+
+static const DeceptusU16* bobPixels(const AmigaGraphicsSprite* graphic)
+{
+   DeceptusU16 index;
+   DeceptusU32 size;
+   DeceptusU16* pixels;
+   const DeceptusU16* resident;
+   resident = residentBobPixels(graphic);
+   if (resident)
+   {
+      return resident;
+   }
+   size = bobFrameBytes(graphic);
    if (size > NATIVE_SPRITE_BYTES)
    {
       return 0;
@@ -4171,29 +4189,65 @@ static void paintForegroundList(void)
    }
 }
 
-/* while a room loads the screen stays black: the room's bob frames are decoded now, unmirrored first,
-   as far as the arena holds them without evicting one. decoding a frame on first sight cost a shown
-   picture up to 3000 lines (lz4, widening and mirroring a large frame). */
+static DeceptusU16 familyEnd(DeceptusU16 family)
+{
+   return family + 1 < DECEPTUS_SPRITE_FAMILY_COUNT ? amiga_sprite_families[family + 1] : AMIGA_GRAPHICS_RESOURCES;
+}
+
+/* while a room loads the screen stays black: the room's bob frames are decoded now, as far as the
+   arena holds them without evicting one. decoding a frame on first sight cost a shown picture up to
+   3000 lines (lz4, widening and mirroring a large frame). a room's frames often fill the arena several
+   times over, so every family's first frames are chosen before any family's later ones (an animation's
+   resting loop comes first; in resource order one family could fill the arena alone), unmirrored
+   before mirrored. they are decoded in reverse, so the ring, which evicts from its start, gives up
+   the later choices first. */
 static LOADING_CODE void decodeRoomFramesWhileLoading(void)
 {
    AmigaGraphicsSprite graphic;
-   DeceptusU32 size;
-   DeceptusU16 resource;
+   DeceptusU16 chosen[SPRITE_ENTRIES];
+   DeceptusU32 size, used;
+   DeceptusU16 count, entries, step, steps, family, resource;
    DeceptusU8 flip;
+   steps = 0;
+   for (family = 0; family < DECEPTUS_SPRITE_FAMILY_COUNT; ++family)
+   {
+      if (familyEnd(family) - amiga_sprite_families[family] > steps)
+      {
+         steps = familyEnd(family) - amiga_sprite_families[family];
+      }
+   }
+   used = sprite_arena_used;
+   entries = sprite_entry_count;
+   count = 0;
    for (flip = 0; flip < 2; ++flip)
    {
-      for (resource = 0; resource < AMIGA_GRAPHICS_RESOURCES; ++resource)
+      for (step = 0; step < steps; ++step)
       {
-         if (!amigaGraphicsAcceptedSpriteInfo(graphics, resource, flip, &graphic) || graphic.hardware)
+         for (family = 0; family < DECEPTUS_SPRITE_FAMILY_COUNT; ++family)
          {
-            continue;
+            resource = amiga_sprite_families[family] + step;
+            if ((resource >= familyEnd(family)) || !amigaGraphicsAcceptedSpriteInfo(graphics, resource, flip, &graphic) ||
+                graphic.hardware)
+            {
+               continue;
+            }
+            size = bobFrameBytes(&graphic);
+            if ((size > NATIVE_SPRITE_BYTES) || (entries + 1 >= SPRITE_ENTRIES) || (used + size > sprite_arena_bytes) ||
+                residentBobPixels(&graphic))
+            {
+               continue;
+            }
+            chosen[count++] = (DeceptusU16)(resource | (flip ? 0x8000U : 0));
+            used += size;
+            ++entries;
          }
-         size = ((DeceptusU32)graphic.row_bytes * graphic.height * PLANES * 2 + 3) & ~3UL;
-         if ((size > NATIVE_SPRITE_BYTES) || (sprite_entry_count + 1 >= SPRITE_ENTRIES) ||
-             (sprite_arena_used + size > sprite_arena_bytes))
-         {
-            continue;
-         }
+      }
+   }
+   while (count)
+   {
+      resource = chosen[--count];
+      if (amigaGraphicsAcceptedSpriteInfo(graphics, resource & 0x7fffU, (DeceptusU8)(resource >> 15), &graphic))
+      {
          (void)bobPixels(&graphic);
       }
    }
