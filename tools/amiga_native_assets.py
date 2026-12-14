@@ -227,6 +227,8 @@ def compact_world(world):
 HARDWARE_SPRITE_FAMILIES = (0, 9, 12, 17, 23)
 HARDWARE_SPRITE_WIDTH = 48
 HARDWARE_SPRITE_FLAG = 1
+# a blitter frame without a visible pixel: drawing it changes nothing, so the renderer skips it.
+EMPTY_SPRITE_FLAG = 2
 # light effects (the headtorch beam) become a checkerboard of the playfield's white inside their
 # shape: it reads as light on any room palette, the way older hardware showed it.
 DITHERED_FAMILIES = (18,)
@@ -360,6 +362,7 @@ def native_sprites(metadata, sprites, mapping=None, sprite_mapping=None, hardwar
     channel_spans = []
     flags = []
     encoded = {}
+    empty = {}
     for index, (offset, size) in enumerate(spans):
         width, height = struct.unpack_from('>2H', metadata, table + index * 28 + 8)
         row_bytes = ((width + 15) // 16 + 1) * 2
@@ -382,6 +385,7 @@ def native_sprites(metadata, sprites, mapping=None, sprite_mapping=None, hardwar
                 colors = pixels[:PLANES, :, :-2].transpose(1, 0, 2).tobytes()
                 masks = pixels[5, :, :-2].tobytes()
                 encoded[key] = encode_block(colors + masks)
+                empty[key] = not pixels[5].any()
         block = encoded[key]
         if sprite:
             channel_spans.append((len(channels), len(block)))
@@ -389,15 +393,16 @@ def native_sprites(metadata, sprites, mapping=None, sprite_mapping=None, hardwar
         else:
             native_spans.append((len(native), len(block)))
             native.extend(block)
-        flags.append(HARDWARE_SPRITE_FLAG if sprite else 0)
+        flags.append(HARDWARE_SPRITE_FLAG if sprite else (EMPTY_SPRITE_FLAG if empty[key] else 0))
     payload, relocated = pack_resources(native, native_spans) if native_spans else (b'', [])
     hardware_payload, hardware_relocated = pack_resources(channels, channel_spans) if channel_spans else (b'', [])
     result = bytearray(metadata)
     result[:4] = b'AN03'
     relocated, hardware_relocated = iter(relocated), iter(hardware_relocated)
     for index, flag in enumerate(flags):
-        # the third word marks frames drawn by sprite DMA; their offset is into the hardware payload.
-        offset, size = next(hardware_relocated if flag else relocated)
+        # the third word marks frames drawn by sprite DMA, whose offset is into the hardware payload,
+        # and empty blitter frames.
+        offset, size = next(hardware_relocated if flag & HARDWARE_SPRITE_FLAG else relocated)
         struct.pack_into('>4I', result, table + index * 28 + 12, offset, size, flag, 0)
     struct.pack_into('>I', result, 44, len(payload))
     return bytes(result), payload, hardware_payload

@@ -122,7 +122,9 @@ sprite frames (`.ahs`) the game reads, and the game reads no other archive versi
 player's hardware sprite frames (player, swim, rope, headtorch) are stored uncompressed in
 the order sprite DMA shows them, loaded into Chip RAM with the room and shown in place when
 facing right; left-facing frames are mirrored once into a small cache. lz4 gained nothing on
-them, so the stored size is unchanged. Rebuild assets after a format/converter
+them, so the stored size is unchanged. A blitter frame without a visible pixel (an
+arrow trap's muzzle between shots) is marked empty in its record, and the renderer
+skips it instead of saving, blitting and restoring nothing. Rebuild assets after a format/converter
 change; `--reuse-assets` rejects stale converter identities and altered files.
 
 The 48-byte big-endian header retains room dimensions/counts and the palette,

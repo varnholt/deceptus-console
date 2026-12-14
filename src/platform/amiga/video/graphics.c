@@ -3,8 +3,9 @@
 #include "../system/lz4.h"
 #include "amiga_native_assets.h"
 
-/* the only flag a frame record carries (HARDWARE_SPRITE_FLAG, tools/amiga_native_assets.py). */
+/* the flags a frame record carries (HARDWARE_SPRITE_FLAG and EMPTY_SPRITE_FLAG, tools/amiga_native_assets.py). */
 #define SPRITE_HARDWARE_FLAG 1UL
+#define SPRITE_EMPTY_FLAG 2UL
 /* a frame record: 14 big-endian words, read in place (the table starts at an even address). */
 #define SPRITE_RECORD_BYTES 28
 #define RECORD_TRIM_X 1
@@ -138,6 +139,7 @@ static void decodeSpriteRecord(const DeceptusU16* record, DeceptusU8 flip, Amiga
    sprite->offset = *(const DeceptusU32*)(record + RECORD_OFFSET);
    sprite->bytes = *(const DeceptusU32*)(record + RECORD_BYTES);
    sprite->hardware = (DeceptusU8)((*(const DeceptusU32*)(record + RECORD_FLAGS) & SPRITE_HARDWARE_FLAG) != 0);
+   sprite->empty = (DeceptusU8)((*(const DeceptusU32*)(record + RECORD_FLAGS) & SPRITE_EMPTY_FLAG) != 0);
    sprite->flip = flip;
 }
 
@@ -159,7 +161,7 @@ DeceptusU8 amigaGraphicsSpriteInfo(const AmigaGraphics* graphics, DeceptusU16 re
    record = spriteRecord(graphics, index);
    /* frames are stored unmirrored and mirrored when cached; the third word holds flags instead. */
    if ((*(const DeceptusU32*)(record + RECORD_UNUSED) != 0) ||
-       ((*(const DeceptusU32*)(record + RECORD_FLAGS) & ~SPRITE_HARDWARE_FLAG) != 0))
+       ((*(const DeceptusU32*)(record + RECORD_FLAGS) & ~(SPRITE_HARDWARE_FLAG | SPRITE_EMPTY_FLAG)) != 0))
    {
       return 0;
    }

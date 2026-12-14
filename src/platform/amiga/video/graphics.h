@@ -34,6 +34,8 @@ typedef struct AmigaGraphicsSprite
    DeceptusU8 flip;
    /* drawn by sprite DMA: pixels hold hardware sprite colours 1-15 (0 transparent). */
    DeceptusU8 hardware;
+   /* a blitter frame without a visible pixel. */
+   DeceptusU8 empty;
 } AmigaGraphicsSprite;
 
 /* where a room's frames were loaded: the blitter frames' first first_size bytes at sprites, the rest
