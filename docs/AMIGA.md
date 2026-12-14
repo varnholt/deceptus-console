@@ -257,6 +257,9 @@ filled cell by cell at the room's first draw, while the screen is black, and
 scrolling then copies whole stretches of a cell row with one blit instead of
 composing and blitting each cell. The build sizes it for the largest room
 (`AMIGA_ROOM_IMAGE_BYTES`); the A500 has no memory for it and composes cells.
+While a picture waits for the page swap, the A500 composes the cells its
+scroll paint will need, then the cells the next two pictures add if the
+camera keeps moving as it just did, so a jump finds most new cells cached.
 
 Colour tiles hold 8 scanlines with one byte per plane (four planes); mask tiles
 hold 8 one-plane scanlines. `src/platform/amiga/video/tilearchive.c` validates

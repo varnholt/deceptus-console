@@ -313,6 +313,10 @@ static DeceptusU8 storm_entries[32], storm_count, lit_level, copper_level[PAGE_C
 static DeceptusU8 last_mode, last_selection, last_page, last_prompt, last_label;
 static const DeceptusInteraction* last_dialogue;
 static DeceptusI16 camera_x, camera_y;
+#ifndef ROOM_IMAGE
+/* the camera's move since the previous picture, which the next picture likely repeats. */
+static DeceptusI16 camera_step_x, camera_step_y;
+#endif
 /* the camera's tile column and row, set once per draw. */
 static DeceptusI16 camera_column, camera_row;
 
@@ -1364,6 +1368,57 @@ static DeceptusU8 warmTile(void* context, DeceptusI16 x, DeceptusI16 y)
    }
    return !error;
 }
+
+#ifndef ROOM_IMAGE
+/* a larger camera step is a jump (a room entry, a teleport) that the next pictures do not repeat. */
+#define PREDICTED_STEP_MAX 32
+/* how many pictures ahead the cells are composed: after a late picture the catch-up ticks move the
+   camera further, and that picture has no time to wait. */
+#define PREDICTED_PICTURES 2
+
+static DeceptusU8 isPredictableStep(DeceptusI16 step)
+{
+   return (step >= -PREDICTED_STEP_MAX) && (step <= PREDICTED_STEP_MAX);
+}
+
+/* after the coming page's cells (window holds its window): the cells the windows of the next pictures
+   add if the camera moves on as it just did, so a burst of new cells finds them cached. stops at the
+   swap. */
+static void warmPredictedCells(AmigaScrollWindow* window)
+{
+   DeceptusI16 x, y;
+   DeceptusU8 picture;
+   if (((camera_step_x == 0) && (camera_step_y == 0)) || !isPredictableStep(camera_step_x) || !isPredictableStep(camera_step_y))
+   {
+      return;
+   }
+   x = camera_x;
+   y = camera_y;
+   for (picture = 0; picture < PREDICTED_PICTURES; ++picture)
+   {
+      x = (DeceptusI16)(x + camera_step_x);
+      y = (DeceptusI16)(y + camera_step_y);
+      if (!amigaScrollSurfaceVisit(&surface, window, x, y, warmTile, 0))
+      {
+         return;
+      }
+   }
+}
+
+/* while the previous page still waits to be shown: the cells the coming scroll paint needs, then the
+   predicted ones. out of line: inlined into the draw it took about a kilobyte more of the memory the
+   room data needs. */
+static __attribute__((noinline)) void warmScrollCells(void)
+{
+   AmigaScrollWindow window;
+   window = windows[nextPage(draw_buffer)];
+   /* on success the window is the coming one, from which the next pictures' cells follow. */
+   if (amigaScrollSurfaceVisit(&surface, &window, camera_x, camera_y, warmTile, 0))
+   {
+      warmPredictedCells(&window);
+   }
+}
+#endif
 
 /* foreground marks: 1 redraws foreground animations only (painted tiles already hold the static
    composite), 2 also restores the static foreground over a bob. */
@@ -4346,6 +4401,10 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    AMIGA_PERF(phase_mark = draw_started = beamStamp();)
    /* work that touches no page runs before waiting for the previous page to be shown: the
       camera, the animation clocks and the object list. */
+#ifndef ROOM_IMAGE
+   camera_step_x = (DeceptusI16)(frame->camera_x - camera_x);
+   camera_step_y = (DeceptusI16)(frame->camera_y - camera_y);
+#endif
    camera_x = frame->camera_x;
    camera_y = frame->camera_y;
    camera_column = tileFloor(camera_x);
@@ -4364,14 +4423,17 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
 #ifdef ROOM_IMAGE
    /* with the room image nothing needs composing ahead. */
    if (!room_image_ready && nextPageBusy())
-#else
-   if (nextPageBusy())
-#endif
    {
       AmigaScrollWindow ahead;
       ahead = windows[nextPage(draw_buffer)];
       (void)amigaScrollSurfaceVisit(&surface, &ahead, camera_x, camera_y, warmTile, 0);
    }
+#else
+   if (nextPageBusy())
+   {
+      warmScrollCells();
+   }
+#endif
    while (nextPageBusy())
    {
    }
