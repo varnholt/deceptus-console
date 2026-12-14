@@ -1730,6 +1730,11 @@ static DeceptusU8 requestBob(void* context, const DeceptusSpriteAppearance* appe
          a second object of these families stays hidden. */
       return 1;
    }
+   /* an empty frame (an arrow trap's muzzle between shots) would save, blit and restore nothing. */
+   if (bob->graphic.empty)
+   {
+      return 1;
+   }
    bob->x = appearance->x + (appearance->flip_x ? bob->graphic.flip_trim_x : bob->graphic.trim_x);
    bob->y = appearance->y + bob->graphic.trim_y;
    if (bob->x >= 320 || bob->y >= 224 || bob->x + bob->graphic.width <= 0 || bob->y + bob->graphic.height <= 0)
