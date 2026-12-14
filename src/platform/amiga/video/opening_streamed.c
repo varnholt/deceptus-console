@@ -1673,7 +1673,9 @@ static ROOM_CODE void measureReach(void)
 
 static DeceptusU8 requestBob(void* context, const DeceptusSpriteAppearance* appearance)
 {
-   AmigaNativeBob* bob;
+   AmigaNativeBob *bob, *target;
+   AmigaGraphicsSprite graphic;
+   const AmigaGraphicsSprite* frame;
    DeceptusU16 resource;
    (void)context;
    if (appearance->family >= DECEPTUS_SPRITE_FAMILY_COUNT)
@@ -1694,28 +1696,48 @@ static DeceptusU8 requestBob(void* context, const DeceptusSpriteAppearance* appe
    }
    bob = &bobs[bob_count];
    bob->kept = 0;
-   /* the slot most often held the same frame last picture: its frame record still serves (a room
-      start forgets them all). */
-   if ((bob->resource != resource) || (bob->graphic.flip != appearance->flip_x))
+   /* the player's object holds his last frame record, and each slot most often held the same frame
+      last picture: their records still serve (a room start forgets them all). the player's frames
+      stay out of the slots, so the bob after him keeps the record of its own. */
+   target = appearance->family == DECEPTUS_SPRITE_HEADTORCH ? &hardware_overlay : &hardware_bob;
+   if ((target->resource == resource) && (target->graphic.flip == appearance->flip_x))
    {
-      if (!amigaGraphicsAcceptedSpriteInfo(graphics, resource, appearance->flip_x, &bob->graphic))
+      frame = &target->graphic;
+   }
+   else if ((bob->resource == resource) && (bob->graphic.flip == appearance->flip_x))
+   {
+      frame = &bob->graphic;
+   }
+   else
+   {
+      if (!amigaGraphicsAcceptedSpriteInfo(graphics, resource, appearance->flip_x, &graphic))
       {
          return 0;
       }
-      bob->resource = resource;
+      if (!graphic.hardware)
+      {
+         bob->graphic = graphic;
+         bob->resource = resource;
+      }
+      frame = graphic.hardware ? &graphic : &bob->graphic;
    }
-   if (bob->graphic.hardware)
+   if (frame->hardware)
    {
       /* the player is one hardware sprite object in screen coordinates (no save, blit or re-mask);
          a worn item (the headtorch) is an overlay drawn into the player's sprite, in front of him. */
-      AmigaNativeBob* target;
-      target =
-         appearance->family == DECEPTUS_SPRITE_HEADTORCH ? (overlay_used ? 0 : &hardware_overlay) : (hardware_used ? 0 : &hardware_bob);
+      if ((target == &hardware_overlay) ? overlay_used : hardware_used)
+      {
+         target = 0;
+      }
       if (target)
       {
-         target->graphic = bob->graphic;
-         target->x = appearance->x + (appearance->flip_x ? bob->graphic.flip_trim_x : bob->graphic.trim_x);
-         target->y = appearance->y + bob->graphic.trim_y;
+         if (frame != &target->graphic)
+         {
+            target->graphic = *frame;
+            target->resource = resource;
+         }
+         target->x = appearance->x + (appearance->flip_x ? frame->flip_trim_x : frame->trim_x);
+         target->y = appearance->y + frame->trim_y;
          if (target == &hardware_overlay)
          {
             overlay_used = 1;
@@ -3300,6 +3322,7 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    {
       bobs[index].resource = AMIGA_GRAPHICS_RESOURCES;
    }
+   hardware_bob.resource = hardware_overlay.resource = AMIGA_GRAPHICS_RESOURCES;
    sprite_arena_used = 0;
    /* a new room starts without a box; its file came with the room. */
    box_lent_from = 0;

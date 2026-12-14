@@ -136,14 +136,46 @@ static DeceptusU8 mechanismIndexSprites(const DeceptusEngine* engine, DeceptusAp
    return 1;
 }
 
+/* spikes and blocks show one frame of one source tile at their position. */
+#define SOURCE_TILE 24
+#define TILE_FRAME_KINDS ((1UL << DECEPTUS_MECH_SPIKES) | (1UL << MECHANISM_FLOOR_SPIKES) | (1UL << DECEPTUS_MECH_BLOCK))
+
+/* whether the room holds mechanisms isTileFrameOffScreen can skip. */
+static DeceptusU8 hasTileFrames(const DeceptusEngine* engine)
+{
+   return (engine->mechanisms.kinds & TILE_FRAME_KINDS) != 0;
+}
+
+/* a mechanism showing one tile's frame at its position, wholly off screen: it shows nothing, so a room's
+ * many spikes and blocks skip working out their frame. */
+static DeceptusU8 isTileFrameOffScreen(const DeceptusEngine* engine, const DeceptusMechanismDef* definition)
+{
+   const DeceptusRect* bounds;
+   if ((definition->kind != DECEPTUS_MECH_SPIKES) && (definition->kind != MECHANISM_FLOOR_SPIKES) && (definition->kind != DECEPTUS_MECH_BLOCK))
+   {
+      return 0;
+   }
+   bounds = &definition->bounds;
+   return !isAreaOnScreen(
+      engine,
+      bounds->x,
+      bounds->y,
+      (DeceptusI32)bounds->x + (bounds->width > SOURCE_TILE ? bounds->width : SOURCE_TILE),
+      (DeceptusI32)bounds->y + (bounds->height > SOURCE_TILE ? bounds->height : SOURCE_TILE)
+   );
+}
+
 /* sprites emitted earlier are drawn in front of later ones: the mechanisms in front of the player
  * come before him, from the list the room start keeps of them. */
 static DeceptusU8 frontMechanismSprites(const DeceptusEngine* engine, DeceptusAppearanceOutput* output)
 {
-   DeceptusU8 front;
+   DeceptusU16 index;
+   DeceptusU8 front, tiles;
+   tiles = hasTileFrames(engine);
    for (front = 0; front < engine->mechanisms.front_count; ++front)
    {
-      if (!mechanismIndexSprites(engine, output, engine->mechanisms.front_indices[front]))
+      index = engine->mechanisms.front_indices[front];
+      if (!(tiles && isTileFrameOffScreen(engine, &engine->mechanisms.definitions[index])) && !mechanismIndexSprites(engine, output, index))
       {
          return 0;
       }
@@ -157,11 +189,13 @@ static DeceptusU8 backMechanismSprites(const DeceptusEngine* engine, DeceptusApp
 {
    const DeceptusMechanismDef* definition;
    DeceptusU16 index;
+   DeceptusU8 tiles;
+   tiles = hasTileFrames(engine);
    definition = engine->mechanisms.definitions;
    for (index = 0; index < engine->mechanisms.count; ++index, ++definition)
    {
       /* front mechanisms came before the player; scenery shows no sprite. */
-      if (definition->flags & (MECHANISM_IN_FRONT | MECHANISM_IN_SCENERY))
+      if ((definition->flags & (MECHANISM_IN_FRONT | MECHANISM_IN_SCENERY)) || (tiles && isTileFrameOffScreen(engine, definition)))
       {
          continue;
       }
