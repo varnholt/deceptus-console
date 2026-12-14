@@ -1634,9 +1634,10 @@ static void markAnimatedCells(void)
          continue;
       }
       used += count;
-      while (count)
+      /* in scan order: neighbours in a clip row follow each other in the dirty list and paint as one run. */
+      for (cell = 0; cell < count; ++cell)
       {
-         markDirty(animation_cells[--count]);
+         markDirty(animation_cells[cell]);
       }
       previous_frames[draw_buffer][index] = clip->frame;
       previous_enabled[draw_buffer][index] = clip->enabled;
@@ -4309,7 +4310,7 @@ static LOADING_CODE void paintOtherPageWhileLoading(void)
 
 DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFrame* frame)
 {
-   DeceptusU16 index, count, signature, run_end, run_cell;
+   DeceptusU16 index, count, signature, run_end;
 #ifdef AMIGA_PERFCOUNT
    DeceptusU32 draw_started;
 #endif
@@ -4442,16 +4443,10 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
            ++run_end)
       {
       }
+      /* paintRun marks the cells a foreground clip covers itself. */
       paintRun(
          0, windows[draw_buffer].column + x, windows[draw_buffer].column + x + (DeceptusI16)(run_end - count), windows[draw_buffer].row + y
       );
-      for (run_cell = count; run_cell < run_end; ++run_cell)
-      {
-         if (clipCovered(1, windows[draw_buffer].column + x + (DeceptusI16)(run_cell - count), windows[draw_buffer].row + y))
-         {
-            markForeground(dirty_list[run_cell], 1);
-         }
-      }
    }
    /* cpu-painted cells may touch the ring start; bob saves can read across the guard. */
    repairGuard(0, 0);
