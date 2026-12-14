@@ -2,26 +2,115 @@
 #include "deceptus/compression.h"
 
 /* tile banks, sprite frames and rasters decode on every cache miss; the portable decoder spends most
-   of its time on 32-bit bookkeeping per token. this one keeps the stream in address registers, checks
-   each copy once against both ends and copies through an unrolled byte loop entered Duff-style.
+   of its time on 32-bit bookkeeping per token. this one keeps the stream in address registers and
+   copies through unrolled byte moves entered Duff-style.
+   most sprite tokens carry at most 14 literals and a match of at most 18 bytes, and an average token
+   cost about 450 cycles of bookkeeping before any byte moved. while both cursors are far enough from
+   their ends (FAST_SOURCE, FAST_DESTINATION below) no single such token can run past either end, so
+   a fast loop checks the ends once per token and only the match offset inside it. a length nibble of
+   15, and every token near an end, take the careful path, which checks each copy against both ends.
+   long matches there copy whole longs, or fill longs for a one-byte run, when that is safe on the
+   68000 (even addresses, no overlap within a long).
    failure cases match the portable decoder: truncated lengths or offsets, a zero offset or one before
    the output start, a copy past either end, or a stream that does not end exactly after literals
    with a full destination. */
 DeceptusU8 amigaLz4DecodeBlock(const DeceptusU8* source, DeceptusU32 source_size, DeceptusU8* destination, DeceptusU32 destination_size);
 
+/* fast tokens read the token, up to 14 literals and two offset bytes (17), and write up to 14
+   literals and an 18-byte match (32). */
 __asm__(
+   "   .set FAST_SOURCE,17\n"
+   "   .set FAST_DESTINATION,32\n"
    "   .text\n"
    "   .even\n"
    "   .globl amigaLz4DecodeBlock\n"
    "amigaLz4DecodeBlock:\n"
-   "   movem.l %d2-%d5/%a2-%a4,-(%sp)\n"
-   "   move.l 32(%sp),%a0\n" /* source */
-   "   move.l 36(%sp),%d0\n"
-   "   lea (%a0,%d0.l),%a1\n" /* source end */
-   "   move.l 40(%sp),%a2\n"  /* destination cursor */
-   "   move.l %a2,%d5\n"      /* destination start */
+   "   movem.l %d2-%d5/%a2-%a6,-(%sp)\n"
+   "   move.l 40(%sp),%a0\n" /* source */
    "   move.l 44(%sp),%d0\n"
+   "   lea (%a0,%d0.l),%a1\n" /* source end */
+   "   move.l 48(%sp),%a2\n"  /* destination cursor */
+   "   move.l %a2,%d5\n"      /* destination start */
+   "   move.l 52(%sp),%d0\n"
    "   lea (%a2,%d0.l),%a3\n" /* destination end */
+   "   lea -FAST_SOURCE(%a1),%a5\n"
+   "   lea -FAST_DESTINATION(%a3),%a6\n"
+   /* d0 and d2 keep clear upper words: the careful path reads them as longs. */
+   "   moveq #0,%d0\n"
+   "   moveq #0,%d2\n"
+   "   bra.w .Llz4_fast_check\n"
+   /* one token without length bytes: literals, then a match, each entered at its count. */
+   ".Llz4_fast:\n"
+   "   move.b (%a0)+,%d0\n"
+   "   move.w %d0,%d1\n"
+   "   lsr.w #3,%d1\n"
+   "   and.w #0x1e,%d1\n"
+   "   neg.w %d1\n"
+   "   jmp .Llz4_fast_literals_end(%pc,%d1.w)\n"
+   "   bra.s .Llz4_fast_long_literals\n" /* literal nibble 15 enters here */
+   "   move.b (%a0)+,(%a2)+\n"
+   "   move.b (%a0)+,(%a2)+\n"
+   "   move.b (%a0)+,(%a2)+\n"
+   "   move.b (%a0)+,(%a2)+\n"
+   "   move.b (%a0)+,(%a2)+\n"
+   "   move.b (%a0)+,(%a2)+\n"
+   "   move.b (%a0)+,(%a2)+\n"
+   "   move.b (%a0)+,(%a2)+\n"
+   "   move.b (%a0)+,(%a2)+\n"
+   "   move.b (%a0)+,(%a2)+\n"
+   "   move.b (%a0)+,(%a2)+\n"
+   "   move.b (%a0)+,(%a2)+\n"
+   "   move.b (%a0)+,(%a2)+\n"
+   "   move.b (%a0)+,(%a2)+\n"
+   ".Llz4_fast_literals_end:\n"
+   /* the little-endian offset: the high byte goes through the stack's upper byte. */
+   "   move.b (%a0)+,%d3\n"
+   "   move.b (%a0)+,-(%sp)\n"
+   "   move.w (%sp)+,%d2\n"
+   "   move.b %d3,%d2\n"
+   "   move.l %a2,%a4\n"
+   "   suba.l %d2,%a4\n"
+   "   cmpa.l %d5,%a4\n"
+   "   bcs.w .Llz4_fail\n"
+   "   cmpa.l %a2,%a4\n" /* a zero offset, or one past address 0 */
+   "   bcc.w .Llz4_fail\n"
+   "   and.w #15,%d0\n"
+   "   add.w %d0,%d0\n"
+   "   neg.w %d0\n"
+   "   jmp .Llz4_fast_match_end-8(%pc,%d0.w)\n"
+   "   bra.s .Llz4_fast_long_match\n" /* match nibble 15 enters here */
+   "   move.b (%a4)+,(%a2)+\n"
+   "   move.b (%a4)+,(%a2)+\n"
+   "   move.b (%a4)+,(%a2)+\n"
+   "   move.b (%a4)+,(%a2)+\n"
+   "   move.b (%a4)+,(%a2)+\n"
+   "   move.b (%a4)+,(%a2)+\n"
+   "   move.b (%a4)+,(%a2)+\n"
+   "   move.b (%a4)+,(%a2)+\n"
+   "   move.b (%a4)+,(%a2)+\n"
+   "   move.b (%a4)+,(%a2)+\n"
+   "   move.b (%a4)+,(%a2)+\n"
+   "   move.b (%a4)+,(%a2)+\n"
+   "   move.b (%a4)+,(%a2)+\n"
+   "   move.b (%a4)+,(%a2)+\n"
+   "   move.b (%a4)+,(%a2)+\n"
+   "   move.b (%a4)+,(%a2)+\n"
+   "   move.b (%a4)+,(%a2)+\n"
+   "   move.b (%a4)+,(%a2)+\n"
+   ".Llz4_fast_match_end:\n"
+   ".Llz4_fast_check:\n"
+   "   cmpa.l %a5,%a0\n"
+   "   bhi.s .Llz4_token\n"
+   "   cmpa.l %a6,%a2\n"
+   "   bls.w .Llz4_fast\n"
+   "   bra.s .Llz4_token\n"
+   ".Llz4_fast_long_literals:\n"
+   "   moveq #15,%d1\n"
+   "   bra.s .Llz4_literal_length\n"
+   ".Llz4_fast_long_match:\n"
+   "   moveq #15,%d0\n"
+   "   bra.w .Llz4_match_length\n"
+   /* the careful path: one token with every copy checked. */
    ".Llz4_token:\n"
    "   cmpa.l %a1,%a0\n"
    "   bcc.w .Llz4_fail\n"
@@ -66,23 +155,23 @@ __asm__(
    "   dbra %d1,.Llz4_literal_body\n"
    ".Llz4_match:\n"
    "   cmpa.l %a1,%a0\n"
-   "   beq.s .Llz4_end\n"
+   "   beq.w .Llz4_end\n"
    "   lea 2(%a0),%a4\n"
    "   cmpa.l %a1,%a4\n"
-   "   bhi.s .Llz4_fail\n"
+   "   bhi.w .Llz4_fail\n"
    "   moveq #0,%d2\n"
    "   move.b (%a0)+,%d2\n"
    "   moveq #0,%d3\n"
    "   move.b (%a0)+,%d3\n"
    "   lsl.w #8,%d3\n"
    "   or.w %d3,%d2\n"
-   "   beq.s .Llz4_fail\n"
+   "   beq.w .Llz4_fail\n"
    "   and.w #15,%d0\n"
    "   cmp.w #15,%d0\n"
    "   bne.s .Llz4_match_copy\n"
    ".Llz4_match_length:\n"
    "   cmpa.l %a1,%a0\n"
-   "   bcc.s .Llz4_fail\n"
+   "   bcc.w .Llz4_fail\n"
    "   moveq #0,%d3\n"
    "   move.b (%a0)+,%d3\n"
    "   add.l %d3,%d0\n"
@@ -92,11 +181,32 @@ __asm__(
    "   addq.l #4,%d0\n"
    "   lea (%a2,%d0.l),%a4\n"
    "   cmpa.l %a3,%a4\n"
-   "   bhi.s .Llz4_fail\n"
+   "   bhi.w .Llz4_fail\n"
    "   move.l %a2,%a4\n"
    "   suba.l %d2,%a4\n"
    "   cmpa.l %d5,%a4\n"
-   "   bcs.s .Llz4_fail\n"
+   "   bcs.w .Llz4_fail\n"
+   "   cmpa.l %a2,%a4\n" /* an offset past address 0 */
+   "   bcc.w .Llz4_fail\n"
+   "   cmp.w #1,%d2\n"
+   "   beq.s .Llz4_match_run\n"
+   /* longs need an even offset of at least 4 and an even destination (then the source is even). */
+   "   cmp.w #4,%d2\n"
+   "   bcs.s .Llz4_match_bytes\n"
+   "   move.w %a2,%d4\n"
+   "   or.w %d2,%d4\n"
+   "   lsr.w #1,%d4\n"
+   "   bcs.s .Llz4_match_bytes\n"
+   "   moveq #3,%d4\n"
+   "   and.w %d0,%d4\n"
+   "   lsr.w #2,%d0\n"
+   "   bra.s .Llz4_match_long_loop\n"
+   ".Llz4_match_long_body:\n"
+   "   move.l (%a4)+,(%a2)+\n"
+   ".Llz4_match_long_loop:\n"
+   "   dbra %d0,.Llz4_match_long_body\n"
+   "   move.w %d4,%d0\n"
+   ".Llz4_match_bytes:\n"
    "   moveq #7,%d4\n"
    "   and.w %d0,%d4\n"
    "   lsr.w #3,%d0\n"
@@ -114,7 +224,36 @@ __asm__(
    "   move.b (%a4)+,(%a2)+\n"
    ".Llz4_match_loop:\n"
    "   dbra %d0,.Llz4_match_body\n"
-   "   bra.w .Llz4_token\n"
+   "   bra.w .Llz4_fast_check\n"
+   /* a one-byte run: align the destination, then fill longs and the last bytes. */
+   ".Llz4_match_run:\n"
+   "   move.b (%a4),%d3\n"
+   "   move.w %a2,%d4\n"
+   "   lsr.w #1,%d4\n"
+   "   bcc.s .Llz4_match_run_even\n"
+   "   move.b %d3,(%a2)+\n"
+   "   subq.w #1,%d0\n"
+   ".Llz4_match_run_even:\n"
+   "   move.b %d3,%d4\n"
+   "   lsl.w #8,%d4\n"
+   "   move.b %d3,%d4\n"
+   "   move.w %d4,%d3\n"
+   "   swap %d4\n"
+   "   move.w %d3,%d4\n"
+   "   moveq #3,%d3\n"
+   "   and.w %d0,%d3\n"
+   "   lsr.w #2,%d0\n"
+   "   bra.s .Llz4_match_run_loop\n"
+   ".Llz4_match_run_body:\n"
+   "   move.l %d4,(%a2)+\n"
+   ".Llz4_match_run_loop:\n"
+   "   dbra %d0,.Llz4_match_run_body\n"
+   "   bra.s .Llz4_match_run_tail_loop\n"
+   ".Llz4_match_run_tail:\n"
+   "   move.b %d4,(%a2)+\n"
+   ".Llz4_match_run_tail_loop:\n"
+   "   dbra %d3,.Llz4_match_run_tail\n"
+   "   bra.w .Llz4_fast_check\n"
    ".Llz4_end:\n"
    "   cmpa.l %a3,%a2\n"
    "   bne.s .Llz4_fail\n"
@@ -123,7 +262,7 @@ __asm__(
    ".Llz4_fail:\n"
    "   moveq #0,%d0\n"
    ".Llz4_return:\n"
-   "   movem.l (%sp)+,%d2-%d5/%a2-%a4\n"
+   "   movem.l (%sp)+,%d2-%d5/%a2-%a6\n"
    "   rts\n"
 );
 
