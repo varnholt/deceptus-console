@@ -42,7 +42,9 @@
 /* gameplay ui text (room title, prompt) is rendered once into one-plane bands and blitted each frame. */
 #define UI_BANDS 2
 #define UI_BAND_ROWS 24
-#define UI_BAND_WORDS 20
+/* a band row: the 20 screen words and a clear word the shifter reads past a box at the screen's
+   right edge. */
+#define UI_BAND_WORDS 21
 #define UI_MASK_BYTES (UI_BANDS * UI_BAND_ROWS * UI_BAND_WORDS * 2)
 #define SPRITE_ARENA_MAX (72UL * 1024)
 /* one blit's size register: ten bits of rows (0 would mean 1024), six bits of words. */
@@ -244,13 +246,21 @@ typedef struct AmigaSpriteEntry
    DeceptusU8 flip;
 } AmigaSpriteEntry;
 
+/* a box's text, rendered once: a box keeps its text while its room stays, so a prompt that comes
+   back finds its band still rendered. */
 typedef struct AmigaUiBand
 {
    DeceptusRect screen;
+   DeceptusU16* mask;
+   /* the room whose text the band holds; UI_BAND_EMPTY when it holds none. */
+   DeceptusU16 room;
 } AmigaUiBand;
+#define UI_BAND_EMPTY 65535U
 
 static DeceptusU16* ui_mask;
 static AmigaUiBand ui_bands[UI_BANDS];
+/* the bands of the boxes the ui shows now. */
+static AmigaUiBand* ui_shown[UI_BANDS];
 static DeceptusU8 ui_band_count, ui_mask_valid;
 static DeceptusU16 ui_mask_signature, ui_mask_room;
 
@@ -3396,6 +3406,11 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    sprite_cache = (DeceptusU16*)memory;
    memory += (DeceptusU32)sprite_cache_words * 2;
    ui_mask_valid = 0;
+   for (index = 0; index < UI_BANDS; ++index)
+   {
+      ui_bands[index].mask = ui_mask + (DeceptusU32)index * UI_BAND_ROWS * UI_BAND_WORDS;
+      ui_bands[index].room = UI_BAND_EMPTY;
+   }
    sprite_pixels = (DeceptusU16*)memory;
    memory += sprite_arena_bytes;
    saved_capacity = (DeceptusU16)(saved / (2 * PAGE_COUNT));
@@ -3574,7 +3589,74 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    spriteMirrorTable();
 }
 
-/* renders gameplay ui text into one-plane bands when its content changes; 0 if it does not fit them. */
+/* whether a band's text leaves clear what the box blit's shifter carries into the box: the screen
+   pixels from the box's left edge to the next whole word, and those right of the box. */
+static DeceptusU8 uiBandEdgesClear(const DeceptusRect* box, const DeceptusU16* rows)
+{
+   DeceptusU16 left_bits, right_bits, word, row;
+   DeceptusI16 right;
+   right = box->x + box->width - 1;
+   left_bits = (box->x & 15) ? (DeceptusU16)(65535U >> (box->x & 15)) : 0;
+   right_bits = (DeceptusU16)(65535U >> ((right & 15) + 1));
+   word = (DeceptusU16)(right >> 4);
+   for (row = 0; row < (DeceptusU16)box->height; ++row, rows += UI_BAND_WORDS)
+   {
+      if ((rows[box->x >> 4] & left_bits) || (rows[word] & right_bits) || rows[word + 1])
+      {
+         return 0;
+      }
+   }
+   return 1;
+}
+
+/* the band holding a box's text: one rendered before for the same box in the same room, else a
+   band no other shown box uses, rendered now. 0 if the text does not suit the box blit. */
+static AmigaUiBand* uiBand(const DeceptusAdventure* game, DeceptusRect* rectangles, DeceptusU8 index, DeceptusU8 count)
+{
+   const DeceptusRect* box;
+   AmigaUiBand* band;
+   DeceptusU8 slot, other;
+   box = &rectangles[index];
+   for (slot = 0; slot < UI_BANDS; ++slot)
+   {
+      band = &ui_bands[slot];
+      if (band->room == game->campaign.room_index && band->screen.x == box->x && band->screen.y == box->y &&
+          band->screen.width == box->width && band->screen.height == box->height)
+      {
+         return band;
+      }
+   }
+   for (slot = 0; slot < UI_BANDS; ++slot)
+   {
+      band = &ui_bands[slot];
+      for (other = 0; other < count; ++other)
+      {
+         if ((other != index) && (band->room == game->campaign.room_index) && (band->screen.x == rectangles[other].x) &&
+             (band->screen.y == rectangles[other].y) && (band->screen.width == rectangles[other].width) &&
+             (band->screen.height == rectangles[other].height))
+         {
+            break;
+         }
+      }
+      if (other == count)
+      {
+         break;
+      }
+   }
+   if (slot == UI_BANDS)
+   {
+      return 0;
+   }
+   band = &ui_bands[slot];
+   waitBlitter();
+   memset(band->mask, 0, UI_BAND_ROWS * UI_BAND_WORDS * 2);
+   amigaOpeningUiDrawMask(game, (DeceptusU8*)band->mask, UI_BAND_WORDS * 2, box->y, box->y + box->height, rectangles);
+   band->screen = *box;
+   band->room = uiBandEdgesClear(box, band->mask) ? game->campaign.room_index : UI_BAND_EMPTY;
+   return band->room == UI_BAND_EMPTY ? 0 : band;
+}
+
+/* finds the bands of the gameplay ui's boxes when they change; 0 if the boxes do not suit them. */
 static DeceptusU8 prepareUiMask(const DeceptusAdventure* game, DeceptusU16 signature)
 {
    DeceptusRect rectangles[2];
@@ -3600,19 +3682,13 @@ static DeceptusU8 prepareUiMask(const DeceptusAdventure* game, DeceptusU16 signa
          return 0;
       }
    }
-   waitBlitter();
-   memset(ui_mask, 0, UI_MASK_BYTES);
    for (index = 0; index < count; ++index)
    {
-      ui_bands[index].screen = rectangles[index];
-      amigaOpeningUiDrawMask(
-         game,
-         (DeceptusU8*)(ui_mask + (DeceptusU32)index * UI_BAND_ROWS * UI_BAND_WORDS),
-         UI_BAND_WORDS * 2,
-         rectangles[index].y,
-         rectangles[index].y + rectangles[index].height,
-         rectangles
-      );
+      ui_shown[index] = uiBand(game, rectangles, index, count);
+      if (!ui_shown[index])
+      {
+         return 0;
+      }
    }
    ui_band_count = count;
    ui_mask_signature = signature;
@@ -3621,25 +3697,42 @@ static DeceptusU8 prepareUiMask(const DeceptusAdventure* game, DeceptusU16 signa
    return 1;
 }
 
-/* ors a cached text band into all five planes; the barrel shifter absorbs the camera's sub-word scroll. */
-static void blitUiBand(const AmigaUiBand* band, const DeceptusU16* mask)
+/* draws a ui box with its cached text in all five planes: one blit per plane clears the box and
+   puts the text in, d = (box and text) or (c and not box). the box is the constant all-ones a word
+   clipped by the edge masks; the barrel shifter moves the text by the camera's sub-word scroll. only
+   the box's words are touched, and text bits shifted in from outside the box are masked away. */
+static void blitUiBand(const AmigaUiBand* band)
 {
-   DeceptusU16 plane, offset, rows, count, available, last;
-   DeceptusI16 world_y;
-   const DeceptusU16* source;
+   DeceptusU16 plane, offset, rows, count, available, last, words, shift;
+   DeceptusI16 left, right, world_y;
+   const DeceptusU16 *mask, *source;
+   mask = band->mask;
+   shift = (DeceptusU16)(camera_x & 15);
+   left = camera_x + band->screen.x;
+   right = left + band->screen.width - 1;
+   words = (DeceptusU16)((right >> 4) - (left >> 4) + 1);
    world_y = camera_y + band->screen.y;
-   /* a source-only blit of one masked-out word leaves zero in the shifter, so the first shifted
-      line takes no bits from the box clear blit; each band line then ends on a masked word. */
+   /* a source-only read of a row's clear last word leaves zero in the shifter for the first line;
+      every later line takes the bits right of the box, which are clear as well. */
    waitBlitter();
    blit_setup = 0;
-   hardware->bltcon0 = SRCA;
+   hardware->bltcon0 = SRCB;
    hardware->bltcon1 = 0;
-   hardware->bltafwm = hardware->bltalwm = 0;
-   hardware->bltapt = (APTR)mask;
+   hardware->bltbpt = (APTR)(mask + UI_BAND_WORDS - 1);
    hardware->bltsize = (1 << 6) | 1;
+   /* the mask word whose shifted pixels end in the box's first surface word. */
+   mask += (left >> 4) - (camera_x >> 4);
+   waitBlitter();
+   hardware->bltcon0 = SRCB | SRCC | DEST | 0xca;
+   hardware->bltcon1 = (DeceptusU16)(shift << 12);
+   hardware->bltafwm = (DeceptusU16)(65535U >> (left & 15));
+   hardware->bltalwm = (DeceptusU16)(65535U << (15 - (right & 15)));
+   hardware->bltadat = 65535U;
+   hardware->bltbmod = (DeceptusU16)((UI_BAND_WORDS - words) * 2);
+   hardware->bltcmod = hardware->bltdmod = (DeceptusU16)((SURFACE_COLUMNS * PLANES - words) * 2);
    for (plane = 0; plane < PLANES; ++plane)
    {
-      offset = amigaScrollSurfaceOffset(&surface, camera_x >> 4, world_y, (DeceptusU8)plane);
+      offset = amigaScrollSurfaceOffset(&surface, left >> 4, world_y, (DeceptusU8)plane);
       source = mask;
       rows = (DeceptusU16)band->screen.height;
       while (rows)
@@ -3647,19 +3740,12 @@ static void blitUiBand(const AmigaUiBand* band, const DeceptusU16* mask)
          available = (DeceptusU16)((SURFACE_WORDS - 1 - offset) / (SURFACE_COLUMNS * PLANES) + 1);
          count = rows < available ? rows : available;
          waitBlitter();
-         blit_setup = 0;
-         hardware->bltcon0 = (DeceptusU16)(((camera_x & 15) << 12) | SRCA | SRCC | DEST | 0xfa);
-         hardware->bltcon1 = 0;
-         hardware->bltafwm = 65535U;
-         hardware->bltalwm = 0;
-         hardware->bltamod = (DeceptusU16)-2;
-         hardware->bltcmod = hardware->bltdmod = (SURFACE_COLUMNS * PLANES - (UI_BAND_WORDS + 1)) * 2;
-         hardware->bltapt = (APTR)source;
+         hardware->bltbpt = (APTR)source;
          hardware->bltcpt = pages[draw_buffer] + offset;
          hardware->bltdpt = pages[draw_buffer] + offset;
-         hardware->bltsize = (count << 6) | (UI_BAND_WORDS + 1);
+         hardware->bltsize = (count << 6) | words;
          last = offset + (count - 1) * SURFACE_COLUMNS * PLANES;
-         repairGuardAfter(offset, last, UI_BAND_WORDS + 1);
+         repairGuardAfter(offset, last, words);
          source += (DeceptusU32)count * UI_BAND_WORDS;
          /* count never passes the ring end by more than one row: one subtraction wraps it. */
          last = (DeceptusU16)(offset + count * (SURFACE_COLUMNS * PLANES));
@@ -4369,7 +4455,6 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
 #ifdef AMIGA_PERFCOUNT
    DeceptusU32 draw_started;
 #endif
-   DeceptusU8 cached;
    DeceptusRect kept;
    DeceptusI16 x, y;
    AmigaSavedBob* saved;
@@ -4533,13 +4618,23 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    ui_camera_y[draw_buffer] = camera_y;
    box_visible = prepareMessageBox(game);
    amigaOpeningUiSetDialogueOverlay(messageBoxWanted());
-   cached = prepareUiMask(game, signature);
-   ui_counts[draw_buffer] = amigaOpeningUiDrawSurface(
-      game, (DeceptusU8*)pages[draw_buffer], &surface, camera_x, camera_y, clearRectangle, !cached, previous_ui[draw_buffer]
-   );
-   for (index = 0; cached && index < ui_band_count; ++index)
+   if (prepareUiMask(game, signature))
    {
-      blitUiBand(&ui_bands[index], ui_mask + (DeceptusU32)index * UI_BAND_ROWS * UI_BAND_WORDS);
+      /* the bands are the boxes: each blit clears its box and draws the text. */
+      for (index = 0; index < ui_band_count; ++index)
+      {
+         blitUiBand(ui_shown[index]);
+         previous_ui[draw_buffer][index] = ui_shown[index]->screen;
+         previous_ui[draw_buffer][index].x += camera_x;
+         previous_ui[draw_buffer][index].y += camera_y;
+      }
+      ui_counts[draw_buffer] = ui_band_count;
+   }
+   else
+   {
+      ui_counts[draw_buffer] = amigaOpeningUiDrawSurface(
+         game, (DeceptusU8*)pages[draw_buffer], &surface, camera_x, camera_y, clearRectangle, previous_ui[draw_buffer]
+      );
    }
    if (item_bob_used)
    {

@@ -14,9 +14,9 @@ typedef struct AmigaUiCanvas
    const AmigaScrollSurface* surface;
    AmigaUiClear clear;
    DeceptusU32 plane_bytes;
-   /* boxes and text are optional so a backend can cache text separately; a mask canvas holds one
-      plane covering screen rows [top, bottom). */
-   DeceptusU8 boxes, glyphs, planes;
+   /* boxes are optional so a backend can cache text separately; a mask canvas holds one plane
+      covering screen rows [top, bottom). */
+   DeceptusU8 boxes, planes;
    DeceptusI16 top, bottom;
 } AmigaUiCanvas;
 
@@ -165,7 +165,8 @@ static void text(const AmigaUiCanvas* canvas, DeceptusI16 x, DeceptusI16 y, cons
    DeceptusU16 word;
    const DeceptusU16* glyph;
    DeceptusU8 *destination, *line;
-   if (!canvas->glyphs)
+   /* a mask canvas renders one band: text wholly above or below it adds nothing. */
+   if ((y >= canvas->bottom) || (y + 18 * lines <= canvas->top))
    {
       return;
    }
@@ -385,7 +386,7 @@ DeceptusU8 amigaOpeningUiDraw(
 )
 {
    AmigaUiCanvas canvas;
-   canvas.boxes = canvas.glyphs = 1;
+   canvas.boxes = 1;
    canvas.planes = 5;
    canvas.top = 0;
    canvas.bottom = 224;
@@ -399,13 +400,11 @@ DeceptusU8 amigaOpeningUiDrawSurface(
    DeceptusI16 camera_x,
    DeceptusI16 camera_y,
    AmigaUiClear clear,
-   DeceptusU8 glyphs,
    DeceptusRect* rectangles
 )
 {
    AmigaUiCanvas canvas;
    canvas.boxes = 1;
-   canvas.glyphs = glyphs;
    canvas.planes = surface->planes;
    canvas.top = -32767;
    canvas.bottom = 32767;
@@ -423,7 +422,6 @@ DeceptusU8 amigaOpeningUiDrawMask(
 {
    AmigaUiCanvas canvas;
    canvas.boxes = 0;
-   canvas.glyphs = 1;
    canvas.planes = 1;
    canvas.top = top;
    canvas.bottom = bottom;
@@ -441,7 +439,6 @@ void amigaOpeningUiDrawRoomLabel(const DeceptusAdventure* game, DeceptusU8* rows
    canvas.clear = 0;
    canvas.plane_bytes = 0;
    canvas.boxes = 0;
-   canvas.glyphs = 1;
    canvas.planes = 1;
    canvas.top = 0;
    canvas.bottom = AMIGA_UI_LABEL_ROWS;

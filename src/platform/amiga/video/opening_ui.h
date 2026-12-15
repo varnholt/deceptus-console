@@ -15,7 +15,6 @@ DeceptusU8 amigaOpeningUiDraw(
 /* clears a world-space rectangle to colour 0; lets a backend replace per-byte cpu clears with a blit. */
 typedef void (*AmigaUiClear)(const DeceptusRect* rectangle);
 
-/* glyphs = 0 clears the boxes only, for a backend that blits cached text from a mask. */
 DeceptusU8 amigaOpeningUiDrawSurface(
    const DeceptusAdventure* game,
    DeceptusU8* pixels,
@@ -23,7 +22,6 @@ DeceptusU8 amigaOpeningUiDrawSurface(
    DeceptusI16 camera_x,
    DeceptusI16 camera_y,
    AmigaUiClear clear,
-   DeceptusU8 glyphs,
    DeceptusRect* rectangles
 );
 /* renders only the text of screen rows [top, bottom) into one zeroed plane, row_bytes per row. */
