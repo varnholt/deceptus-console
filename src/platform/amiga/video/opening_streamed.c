@@ -4020,7 +4020,7 @@ static BOX_CODE void composeBoxText(const AmigaBoxTemplate* frame, DeceptusU16* 
    }
 }
 
-/* puts the composed page into the region. a first box was composed in the region itself: no list
+/* puts the composed page into the region. a first box is composed in the region itself: no list
    shows the region yet. a page with the shown template changes only its text rows, in the next
    vertical blank; a new template while a box shows is copied right after a blank, ahead of the beam,
    with the other lists' colours. */
@@ -4029,6 +4029,7 @@ static BOX_CODE void placeBoxPage(const AmigaBoxTemplate* frame, DeceptusU8 temp
    DeceptusU8 other, plane;
    if (box_page == BOX_NO_PAGE)
    {
+      composeBoxText(frame, box_region + BOX_TEXT_OFFSET);
       box_template = template_id;
       return;
    }
@@ -4161,17 +4162,21 @@ static BOX_CODE DeceptusU8 prepareMessageBox(const DeceptusAdventure* game)
    }
    else if (box_step < 2)
    {
-      if (!stageBoxTemplate(page, frame) ||
-          !amigaLz4Decode(box_file + page->offset, page->size, (DeceptusU8*)box_text, BOX_TEXT_MASK_BYTES))
+      if (!stageBoxTemplate(page, frame))
       {
          goto failed;
       }
+      /* a first box: the template goes into the region while the cpu decodes the text; the text
+         follows in the next step, when the copy is done. */
       if (box_page == BOX_NO_PAGE)
       {
          blitBoxRows(box_region, box_staging, AMIGA_BOX_ROWS);
-         composeBoxText(frame, box_region + BOX_TEXT_OFFSET);
       }
-      else
+      if (!amigaLz4Decode(box_file + page->offset, page->size, (DeceptusU8*)box_text, BOX_TEXT_MASK_BYTES))
+      {
+         goto failed;
+      }
+      if (box_page != BOX_NO_PAGE)
       {
          composeBoxText(frame, box_compose);
       }
