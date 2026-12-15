@@ -804,6 +804,37 @@ static const DeceptusU8* colorQuarter(DeceptusU16 id)
    return raw ? raw + (DeceptusI16)(id % AMIGA_NATIVE_TILES_PER_BANK * AMIGA_NATIVE_TILE_BYTES) : blank_quarter;
 }
 
+/* the bytes of colour quarter id when its bank is stored raw, else 0: the common case of a
+   composition in a few instructions. ids come from the archive's tables, checked below the
+   dictionary's size, and the reset checks that size against raw_colors. */
+static __inline__ const DeceptusU8* rawColorQuarter(DeceptusU16 id)
+{
+   const DeceptusU8* raw;
+#if defined(__mc68000__) && AMIGA_NATIVE_TILES_PER_BANK == 32 && AMIGA_NATIVE_TILE_BYTES == 32
+   DeceptusU32 offset;
+   /* word arithmetic throughout (the compiler widened every step to longs); the upper word of
+      offset is cleared by moveq, so it adds to the bank's address as a long. */
+   __asm__(
+      "moveq #31,%[offset]\n\t"
+      "and.w %[id],%[offset]\n\t"
+      "lsr.w #3,%[id]\n\t"
+      "and.w #-4,%[id]\n\t"
+      "move.l (%[table],%[id].w),%[raw]\n\t"
+      "beq.s 1f\n\t"
+      "lsl.w #5,%[offset]\n\t"
+      "add.l %[offset],%[raw]\n"
+      "1:"
+      : [raw] "=&d"(raw), [offset] "=&d"(offset), [id] "+d"(id)
+      : [table] "a"(raw_colors)
+      : "cc"
+   );
+#else
+   raw = *(const DeceptusU8* const*)((const DeceptusU8*)raw_colors + (DeceptusI16)((id >> 3) & ~3U));
+   raw = raw ? raw + (DeceptusI16)((id & (AMIGA_NATIVE_TILES_PER_BANK - 1)) * AMIGA_NATIVE_TILE_BYTES) : 0;
+#endif
+   return raw;
+}
+
 /* returns 0 when all four quarters use the empty mask (id 0), so the cell needs no work. */
 static DeceptusU8 quarterMasks(const DeceptusU16* ids, const DeceptusU8** quarters)
 {
@@ -909,33 +940,25 @@ static DeceptusU16* claimSlot(AmigaCellCache* cache, DeceptusU16 number)
    return pixels;
 }
 
-static void composeColors(DeceptusU16* slot, const DeceptusU16* ids);
+static __inline__ __attribute__((always_inline)) void composeColors(DeceptusU16* slot, const DeceptusU16* ids);
 static void composeMask(DeceptusU16* slot, const DeceptusU8** masks);
 
-/* the composed cell of colour quad number cell. */
-static const DeceptusU16* plainCell(DeceptusU16 cell)
+/* a plain cell miss: claims a slot and composes the cell with the composition inlined (a call less
+   per composed cell). out of line, so the lookup inlined into every caller stays small. */
+static __attribute__((noinline)) DeceptusU16* composePlainCell(DeceptusU16 cell)
 {
-   DeceptusU16 slot, *pixels;
-   slot = plain_cells.slot_of[cell];
-   if (slot)
-   {
-      return plain_cells.pixels + (DeceptusU32)slot * CELL_WORDS;
-   }
+   DeceptusU16* pixels;
    pixels = claimSlot(&plain_cells, cell);
    composeColors(pixels, amigaTileArchiveQuadColors(tiles, cell));
    return pixels;
 }
 
-/* the composed mask and colours of masked cell number masked (1 and up). */
-static const DeceptusU16* maskedCell(DeceptusU16 masked)
+/* a masked cell miss, inlined where masked cells are drawn: measured fewer late A500 pictures than
+   a call, for about 200 bytes. */
+static __inline__ __attribute__((always_inline)) DeceptusU16* composeMaskedCell(DeceptusU16 masked)
 {
-   DeceptusU16 slot, colors[4], masks[4], *pixels;
+   DeceptusU16 colors[4], masks[4], *pixels;
    const DeceptusU8* mask_quarters[4];
-   slot = masked_cells.slot_of[masked];
-   if (slot)
-   {
-      return masked_cells.pixels + (DeceptusU32)slot * (CELL_WORDS * 2);
-   }
    pixels = claimSlot(&masked_cells, masked);
    amigaTileArchiveMaskedQuarters(tiles, masked, colors, masks);
    quarterMasks(masks, mask_quarters);
@@ -944,16 +967,48 @@ static const DeceptusU16* maskedCell(DeceptusU16 masked)
    return pixels;
 }
 
+/* the composed cell of colour quad number cell. */
+static const DeceptusU16* plainCell(DeceptusU16 cell)
+{
+   DeceptusU16 slot;
+   slot = plain_cells.slot_of[cell];
+   if (slot)
+   {
+      return plain_cells.pixels + (DeceptusU32)slot * CELL_WORDS;
+   }
+   return composePlainCell(cell);
+}
+
+/* the composed mask and colours of masked cell number masked (1 and up). */
+static const DeceptusU16* maskedCell(DeceptusU16 masked)
+{
+   DeceptusU16 slot;
+   slot = masked_cells.slot_of[masked];
+   if (slot)
+   {
+      return masked_cells.pixels + (DeceptusU32)slot * (CELL_WORDS * 2);
+   }
+   return composeMaskedCell(masked);
+}
+
 /* dictionary rows are already scanline-major with one byte per plane, the slot's own word order:
    the left quarter of each half gives the high bytes, the right one the low bytes. */
-static void composeColors(DeceptusU16* slot, const DeceptusU16* ids)
+static __inline__ __attribute__((always_inline)) void composeColors(DeceptusU16* slot, const DeceptusU16* ids)
 {
    const DeceptusU8 *left, *right;
    DeceptusU8 half, count;
    for (half = 0; half < 4; half += 2)
    {
-      left = colorQuarter(ids[half]);
-      right = colorQuarter(ids[half + 1]);
+      left = rawColorQuarter(ids[half]);
+      right = rawColorQuarter(ids[half + 1]);
+      if (!left)
+      {
+         left = colorQuarter(ids[half]);
+      }
+      if (!right)
+      {
+         right = colorQuarter(ids[half + 1]);
+      }
 #if defined(__mc68000__) && PLANES == 4
       /* movep scatters a long's four bytes to every other address: left bytes land in the even
          (high) bytes of four slot words, right bytes in the odd ones. unrolled, the eight rows of a
@@ -3493,6 +3548,13 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    {
       color_cache.banks[index] = mask_cache.banks[index] = 65535U;
       color_cache.ages[index] = mask_cache.ages[index] = 0;
+   }
+   /* rawColorQuarter reads raw_colors by colour id unchecked. */
+   if (tiles->colors > BANK_INDEX_MAX * AMIGA_NATIVE_TILES_PER_BANK)
+   {
+      error = 1;
+      amiga_debug[30] = 15; /* failure site */
+      return;
    }
    for (index = 0; index < BANK_INDEX_MAX; ++index)
    {
