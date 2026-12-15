@@ -165,6 +165,8 @@ static DeceptusU8 box_visible;
    carries a whole page's decoding and copying: the game is paused while a box shows. */
 static DeceptusU16 box_target = BOX_NO_PAGE;
 static DeceptusU8 box_step, staged_template = 255;
+/* the page being prepared needs a template decode first. */
+static DeceptusU8 box_new_template;
 /* set when the composed text rows wait for the vertical blank to be copied into the shown region. */
 static volatile DeceptusU8 box_commit;
 static void commitBoxText(void);
@@ -3973,62 +3975,148 @@ static ROOM_CODE const AmigaBoxPage* boxFilePage(DeceptusU16 page_id, const Amig
    return page;
 }
 
-/* the text mask over a copy of the template's text rows, in the template's white. */
-static ROOM_CODE void composeBoxText(const AmigaBoxTemplate* frame)
+#if AMIGA_BOX_TEXT_WORD != 1 || AMIGA_BOX_TEXT_WORDS + 1 != AMIGA_BOX_ROW_BYTES / 2
+#error the text blits take a row's first word plus the mask's words
+#endif
+/* the text blit's minterms: a is the text mask, c the template. */
+#define BOX_TEXT_SET (0xf0 | 0xaa)
+#define BOX_TEXT_CLEAR (0xaa & ~0xf0)
+/* copies whole region rows with the blitter: the rows of all planes are one blit of 21-word lines. */
+static BOX_CODE void blitBoxRows(DeceptusU16* target, const DeceptusU16* source, DeceptusU16 rows)
 {
-   DeceptusU16 row, plane, word, *line;
-   const DeceptusU16* mask;
-   memcpy(box_compose, box_staging + BOX_TEXT_OFFSET, BOX_TEXT_BYTES);
-   mask = box_text;
-   for (row = 0; row < AMIGA_BOX_TEXT_ROWS; ++row)
+   waitBlitter();
+   blit_setup = 0;
+   hardware->bltcon0 = SRCA | DEST | A_TO_D;
+   hardware->bltcon1 = 0;
+   hardware->bltafwm = hardware->bltalwm = 65535U;
+   hardware->bltamod = hardware->bltdmod = 0;
+   hardware->bltapt = (APTR)source;
+   hardware->bltdpt = (APTR)target;
+   hardware->bltsize = (DeceptusU16)(((rows * AMIGA_BOX_PLANES) << 6) | (AMIGA_BOX_ROW_BYTES / 2));
+}
+
+/* the text mask over the template's text rows in the staging copy, in the template's white, into
+   target: one blit per plane, d = a or c where the white has the plane, else c and not a. a line is a
+   row's 21 words; the mask's 20 words go to the last 20, the first word takes no mask bits. */
+static BOX_CODE void composeBoxText(const AmigaBoxTemplate* frame, DeceptusU16* target)
+{
+   DeceptusU16 plane;
+   waitBlitter();
+   blit_setup = 0;
+   hardware->bltcon1 = 0;
+   hardware->bltafwm = 0;
+   hardware->bltalwm = 65535U;
+   /* each line reads the mask row's 20 words after the masked first word: back one word per row. */
+   hardware->bltamod = (DeceptusU16)-2;
+   hardware->bltcmod = hardware->bltdmod = (AMIGA_BOX_PLANES - 1) * AMIGA_BOX_ROW_BYTES;
+   for (plane = 0; plane < AMIGA_BOX_PLANES; ++plane)
    {
-      for (plane = 0; plane < AMIGA_BOX_PLANES; ++plane)
-      {
-         line = box_compose + ((DeceptusU32)row * AMIGA_BOX_PLANES + plane) * (AMIGA_BOX_ROW_BYTES / 2) + AMIGA_BOX_TEXT_WORD;
-         for (word = 0; word < AMIGA_BOX_TEXT_WORDS; ++word)
-         {
-            if ((frame->text >> plane) & 1)
-            {
-               line[word] |= mask[word];
-            }
-            else
-            {
-               line[word] &= (DeceptusU16)~mask[word];
-            }
-         }
-      }
-      mask += AMIGA_BOX_TEXT_WORDS;
+      waitBlitter();
+      hardware->bltcon0 = SRCA | SRCC | DEST | (((frame->text >> plane) & 1) ? BOX_TEXT_SET : BOX_TEXT_CLEAR);
+      hardware->bltapt = (APTR)(box_text - 1);
+      hardware->bltcpt = (APTR)(box_staging + BOX_TEXT_OFFSET + plane * (AMIGA_BOX_ROW_BYTES / 2));
+      hardware->bltdpt = (APTR)(target + plane * (AMIGA_BOX_ROW_BYTES / 2));
+      hardware->bltsize = (DeceptusU16)((AMIGA_BOX_TEXT_ROWS << 6) | (AMIGA_BOX_ROW_BYTES / 2));
    }
 }
 
-/* puts the composed page into the region. a page with the shown template changes only its text rows,
-   in the next vertical blank; a new template while a box shows is copied right after a blank, with
-   the other lists' colours, and a first box goes in at once: no list shows the region yet. */
-static ROOM_CODE void placeBoxPage(const AmigaBoxTemplate* frame, DeceptusU8 template_id)
+/* puts the composed page into the region. a first box is composed in the region itself: no list
+   shows the region yet. a page with the shown template changes only its text rows, in the next
+   vertical blank; a new template while a box shows is copied right after a blank, ahead of the beam,
+   with the other lists' colours. */
+static BOX_CODE void placeBoxPage(const AmigaBoxTemplate* frame, DeceptusU8 template_id)
 {
    DeceptusU8 other, plane;
-   if ((box_page != BOX_NO_PAGE) && (template_id == box_template))
+   if (box_page == BOX_NO_PAGE)
    {
+      composeBoxText(frame, box_region + BOX_TEXT_OFFSET);
+      box_template = template_id;
+      return;
+   }
+   if (template_id == box_template)
+   {
+      /* the vertical blank copies the composed rows with the cpu. */
+      waitBlitter();
       box_commit = 1;
       return;
    }
-   if (box_page != BOX_NO_PAGE)
+   waitFrame();
+   for (other = nextPage(draw_buffer); other != draw_buffer; other = nextPage(other))
    {
-      waitFrame();
-      for (other = nextPage(draw_buffer); other != draw_buffer; other = nextPage(other))
+      if (box_palette_moves[other])
       {
-         if (box_palette_moves[other])
+         for (plane = 1; plane < 16; ++plane)
          {
-            for (plane = 1; plane < 16; ++plane)
-            {
-               box_palette_moves[other][(plane - 1) * 2] = frame->palette[plane];
-            }
+            box_palette_moves[other][(plane - 1) * 2] = frame->palette[plane];
          }
       }
    }
-   memcpy(box_region, box_staging, BOX_REGION_BYTES);
-   memcpy(box_region + BOX_TEXT_OFFSET, box_compose, BOX_TEXT_BYTES);
+   blitBoxRows(box_region, box_staging, AMIGA_BOX_ROWS);
+   blitBoxRows(box_region + BOX_TEXT_OFFSET, box_compose, AMIGA_BOX_TEXT_ROWS);
    box_template = template_id;
+}
+
+/* the open page's entry in the box file; a page other than the one being prepared starts its steps
+   over, with a template decode first when the staging copy holds another template. */
+static BOX_CODE const AmigaBoxPage* boxTargetPage(DeceptusU16 page_id, const AmigaBoxTemplate** frame)
+{
+   const AmigaBoxPage* page;
+   page = boxFilePage(page_id, frame);
+   if (page && (page_id != box_target))
+   {
+      box_target = page_id;
+      box_step = 0;
+      box_new_template = page->template_id != staged_template;
+   }
+   return page;
+}
+
+/* the page's frame template into the staging copy, unless it is there already. */
+static BOX_CODE DeceptusU8 stageBoxTemplate(const AmigaBoxPage* page, const AmigaBoxTemplate* frame)
+{
+   if (page->template_id == staged_template)
+   {
+      return 1;
+   }
+   /* the shown region keeps its own copy, so the staging copy can change under a shown box; a
+      blit may still read it. */
+   waitBlitter();
+   staged_template = 255;
+   if (!amigaLz4Decode(box_file + frame->offset, frame->size, (DeceptusU8*)box_staging, BOX_REGION_BYTES))
+   {
+      return 0;
+   }
+   staged_template = page->template_id;
+   return 1;
+}
+
+/* lends the box its memory before the picture's bobs take frames from the arena. */
+static BOX_CODE void lendBoxMemoryAhead(const DeceptusAdventure* game)
+{
+   if (messageBoxPage(game) != BOX_NO_PAGE)
+   {
+      (void)lendBoxMemory();
+   }
+}
+
+/* while the previous page waits to be shown: the template decode of the page's first step, which
+   touches no page. the steps themselves still advance one per picture in prepareMessageBox, so the
+   box shows in the same picture. */
+static BOX_CODE void prepareMessageBoxAhead(const DeceptusAdventure* game)
+{
+   const AmigaBoxPage* page;
+   const AmigaBoxTemplate* frame;
+   DeceptusU16 page_id;
+   page_id = messageBoxPage(game);
+   if ((page_id == BOX_NO_PAGE) || !box_lent_from || (page_id == box_page) || box_commit)
+   {
+      return;
+   }
+   page = boxTargetPage(page_id, &frame);
+   if (page && (box_step == 0) && box_new_template)
+   {
+      (void)stageBoxTemplate(page, frame);
+   }
 }
 
 /* prepares the open page, one step per picture: a new template's frame is decoded, then the text is
@@ -4059,34 +4147,39 @@ static BOX_CODE DeceptusU8 prepareMessageBox(const DeceptusAdventure* game)
    {
       return box_page != BOX_NO_PAGE;
    }
-   if (page_id != box_target)
-   {
-      box_target = page_id;
-      box_step = 0;
-   }
-   page = boxFilePage(page_id, &frame);
+   page = boxTargetPage(page_id, &frame);
    if (!page)
    {
       goto failed;
    }
-   if ((box_step == 0) && (page->template_id != staged_template))
+   if ((box_step == 0) && box_new_template)
    {
-      /* the shown region keeps its own copy, so the staging copy can change under a shown box. */
-      staged_template = 255;
-      if (!amigaLz4Decode(box_file + frame->offset, frame->size, (DeceptusU8*)box_staging, BOX_REGION_BYTES))
+      if (!stageBoxTemplate(page, frame))
       {
          goto failed;
       }
-      staged_template = page->template_id;
       box_step = 1;
    }
    else if (box_step < 2)
    {
+      if (!stageBoxTemplate(page, frame))
+      {
+         goto failed;
+      }
+      /* a first box: the template goes into the region while the cpu decodes the text; the text
+         follows in the next step, when the copy is done. */
+      if (box_page == BOX_NO_PAGE)
+      {
+         blitBoxRows(box_region, box_staging, AMIGA_BOX_ROWS);
+      }
       if (!amigaLz4Decode(box_file + page->offset, page->size, (DeceptusU8*)box_text, BOX_TEXT_MASK_BYTES))
       {
          goto failed;
       }
-      composeBoxText(frame);
+      if (box_page != BOX_NO_PAGE)
+      {
+         composeBoxText(frame, box_compose);
+      }
       box_step = 2;
    }
    else
@@ -4557,6 +4650,7 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    camera_column = tileFloor(camera_x);
    camera_row = tileFloor(camera_y);
    updateClips(game);
+   lendBoxMemoryAhead(game);
    bob_count = front_bob_count = 0;
    item_bob_used = 0;
    hardware_used = overlay_used = 0;
@@ -4567,6 +4661,10 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    AMIGA_PERF(amigaPerfPhase(11);)
    /* touches no page: while the previous page still waits to be shown. */
    findKeptBobs(nextPage(draw_buffer));
+   if (nextPageBusy())
+   {
+      prepareMessageBoxAhead(game);
+   }
 #ifdef ROOM_IMAGE
    /* with the room image nothing needs composing ahead. */
    if (!room_image_ready && nextPageBusy())
