@@ -128,16 +128,16 @@ DeceptusU8 amigaScrollSurfaceVisit(
    return 1;
 }
 
-DeceptusU8 amigaScrollSurfaceVisitRuns(
+DeceptusU8 amigaScrollSurfaceVisitBlocks(
    const AmigaScrollSurface* surface,
    AmigaScrollWindow* window,
    DeceptusI16 camera_x,
    DeceptusI16 camera_y,
-   AmigaScrollRunVisitor visitor,
+   AmigaScrollBlockVisitor visitor,
    void* context
 )
 {
-   DeceptusI16 first_x, first_y, y, height, left, right;
+   DeceptusI16 first_x, first_y, y, top, height, left, right, block_left, block_right;
    first_x = tileFloor(camera_x) - 1;
    first_y = tileFloor(camera_y);
    height = surface->height / 16;
@@ -145,26 +145,44 @@ DeceptusU8 amigaScrollSurfaceVisitRuns(
    {
       return 1;
    }
-   for (y = first_y; y < first_y + height; ++y)
+   /* rows with the same span join one block: a sideways step exposes one column of the whole height. */
+   block_left = block_right = 0;
+   top = first_y;
+   for (y = first_y; y <= first_y + height; ++y)
    {
-      left = first_x;
-      right = first_x + (DeceptusI16)surface->columns;
-      if (window->valid && y >= window->row && y < window->row + height)
+      left = right = 0;
+      if (y < first_y + height)
       {
-         if (first_x < window->column)
+         left = first_x;
+         right = first_x + (DeceptusI16)surface->columns;
+         if (window->valid && y >= window->row && y < window->row + height)
          {
-            right = right < window->column ? right : window->column;
+            if (first_x < window->column)
+            {
+               right = right < window->column ? right : window->column;
+            }
+            else
+            {
+               left = window->column + (DeceptusI16)surface->columns > left ? window->column + (DeceptusI16)surface->columns : left;
+            }
          }
-         else
+         if (left >= right)
          {
-            left = window->column + (DeceptusI16)surface->columns > left ? window->column + (DeceptusI16)surface->columns : left;
+            left = right = 0;
+         }
+         if ((left == block_left) && (right == block_right))
+         {
+            continue;
          }
       }
-      if (left < right && !visitor(context, left, right, y))
+      if ((block_left < block_right) && !visitor(context, block_left, block_right, top, y))
       {
          window->valid = 0;
          return 0;
       }
+      block_left = left;
+      block_right = right;
+      top = y;
    }
    window->column = first_x;
    window->row = first_y;

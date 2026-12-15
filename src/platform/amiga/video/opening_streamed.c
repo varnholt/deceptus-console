@@ -992,12 +992,33 @@ static void composeMask(DeceptusU16* slot, const DeceptusU8** masks)
 }
 
 /* runs of cell blits share every register but the pointers and size: they set the constant ones
-   once, and any other blit marks them stale. */
-static void blitCell(DeceptusI16 column, DeceptusI16 row, const DeceptusU16* slot, DeceptusU8 masked)
+   once, and any other blit marks them stale. plain and masked cell blits differ only in bltcon0. */
+static void cellBlitRegisters(DeceptusU8 masked)
 {
-   DeceptusU16 offset;
+   if (blit_setup == masked + 1)
+   {
+      return;
+   }
+   if (!blit_setup)
+   {
+      hardware->bltcon1 = 0;
+      hardware->bltafwm = hardware->bltalwm = 65535U;
+      hardware->bltamod = hardware->bltbmod = 0;
+      hardware->bltcmod = hardware->bltdmod = (SURFACE_COLUMNS - 1) * 2;
+   }
+   hardware->bltcon0 = masked ? SRCA | SRCB | SRCC | DEST | 0xca : SRCA | DEST | A_TO_D;
+   blit_setup = masked + 1;
+}
+
+/* the page offset of map cell column, row: a cell's blits share it, so it is found once per cell. */
+static DeceptusU16 cellOffset(DeceptusI16 column, DeceptusI16 row)
+{
+   return amigaScrollSurfaceOffset(&surface, column, row * 16, 0);
+}
+
+static void blitCell(DeceptusU16 offset, const DeceptusU16* slot, DeceptusU8 masked)
+{
    DeceptusU16* destination;
-   offset = amigaScrollSurfaceOffset(&surface, column, row * 16, 0);
    if ((DeceptusU32)offset + (CELL_WORDS - 1) * SURFACE_COLUMNS >= SURFACE_WORDS)
    {
       cell_blit_source = slot;
@@ -1007,15 +1028,7 @@ static void blitCell(DeceptusI16 column, DeceptusI16 row, const DeceptusU16* slo
    destination = pages[draw_buffer] + offset;
    waitBlitter();
    cell_blit_source = slot;
-   if (blit_setup != masked + 1)
-   {
-      hardware->bltcon0 = masked ? SRCA | SRCB | SRCC | DEST | 0xca : SRCA | DEST | A_TO_D;
-      hardware->bltcon1 = 0;
-      hardware->bltafwm = hardware->bltalwm = 65535U;
-      hardware->bltamod = hardware->bltbmod = 0;
-      hardware->bltcmod = hardware->bltdmod = (SURFACE_COLUMNS - 1) * 2;
-      blit_setup = masked + 1;
-   }
+   cellBlitRegisters(masked);
    if (masked)
    {
       hardware->bltapt = (APTR)slot;
@@ -1035,15 +1048,15 @@ static void blitCell(DeceptusI16 column, DeceptusI16 row, const DeceptusU16* slo
 }
 
 /* a foreground or animation cell: opaque ones are plain cells (one blit source), masked cell 0 draws nothing. */
-static void numberedTile(DeceptusI16 column, DeceptusI16 row, DeceptusU16 number)
+static void numberedTile(DeceptusU16 offset, DeceptusU16 number)
 {
    if (number & AMIGA_TILE_OPAQUE)
    {
-      blitCell(column, row, plainCell((DeceptusU16)(number & ~AMIGA_TILE_OPAQUE)), 0);
+      blitCell(offset, plainCell((DeceptusU16)(number & ~AMIGA_TILE_OPAQUE)), 0);
    }
    else if (number)
    {
-      blitCell(column, row, maskedCell(number), 1);
+      blitCell(offset, maskedCell(number), 1);
    }
 }
 
@@ -1065,9 +1078,9 @@ static const DeceptusU8* clipCell(const AmigaTileClip* clip, DeceptusI16 x, Dece
    return clip->cells + ((DeceptusU32)(DeceptusU16)(frame * clip->rows + row) * clip->columns + column) * CLIP_CELL_BYTES;
 }
 
-static void clipTile(DeceptusI16 x, DeceptusI16 y, const DeceptusU8* cell)
+static void clipTile(DeceptusU16 offset, const DeceptusU8* cell)
 {
-   numberedTile(x, y, readWord(cell));
+   numberedTile(offset, readWord(cell));
 }
 
 static DeceptusU8 sameClipCell(const DeceptusU8* before, const DeceptusU8* after)
@@ -1139,22 +1152,23 @@ static DeceptusU16 backgroundClipCells(DeceptusI16 x, DeceptusI16 y, const Decep
 static DeceptusU8 paintTile(void* context, DeceptusI16 x, DeceptusI16 y)
 {
    const DeceptusU8* cells[AMIGA_OPENING_CLIPS];
-   DeceptusU16 index, count;
+   DeceptusU16 index, count, offset;
    DeceptusU8 hidden;
    (void)context;
    AMIGA_PERF(++amiga_debug[23];)
    count = backgroundClipCells(x, y, cells, &hidden);
+   offset = cellOffset(x, y);
    if ((x < 0) || (y < 0) || (x >= (DeceptusI16)tiles->columns) || (y >= (DeceptusI16)tiles->rows))
    {
-      blitCell(x, y, plain_cells.pixels, 0);
+      blitCell(offset, plain_cells.pixels, 0);
    }
    else if (!hidden)
    {
-      blitCell(x, y, plainCell(amigaTileArchiveCellId(tiles, (DeceptusU16)x, (DeceptusU16)y)), 0);
+      blitCell(offset, plainCell(amigaTileArchiveCellId(tiles, (DeceptusU16)x, (DeceptusU16)y)), 0);
    }
    for (index = 0; index < count; ++index)
    {
-      clipTile(x, y, cells[index]);
+      clipTile(offset, cells[index]);
    }
    return markForegroundClip(x, y);
 }
@@ -1179,7 +1193,7 @@ static void copyImageCells(DeceptusI16 first, DeceptusI16 last, DeceptusI16 y, D
    cell_blit_source = 0;
 }
 
-/* paintRun for a run inside the map once the room image is filled: the static scenery is copied
+/* paintImageRow for the cells inside the map: the static scenery is copied
    in stretches that neither touch the fetch guard nor cross the ring's end (those cells blit one by
    one), then the clips over covered cells are drawn as paintTile draws them. */
 static DeceptusU8 paintImageRun(DeceptusI16 left, DeceptusI16 right, DeceptusI16 y, DeceptusU8 covered)
@@ -1200,7 +1214,7 @@ static DeceptusU8 paintImageRun(DeceptusI16 left, DeceptusI16 right, DeceptusI16
          {
             copyImageCells(start, x, y, start_offset);
          }
-         blitCell(x, y, plainCell(amigaTileArchiveCellId(tiles, (DeceptusU16)x, (DeceptusU16)y)), 0);
+         blitCell(offset, plainCell(amigaTileArchiveCellId(tiles, (DeceptusU16)x, (DeceptusU16)y)), 0);
          start = x + 1;
       }
       if (++offset == SURFACE_WORDS)
@@ -1219,9 +1233,10 @@ static DeceptusU8 paintImageRun(DeceptusI16 left, DeceptusI16 right, DeceptusI16
    for (x = left; covered && (x < right); ++x)
    {
       count = backgroundClipCells(x, y, cells, &hidden);
+      offset = count ? cellOffset(x, y) : 0;
       for (index = 0; index < count; ++index)
       {
-         clipTile(x, y, cells[index]);
+         clipTile(offset, cells[index]);
       }
       if (!markForegroundClip(x, y))
       {
@@ -1266,41 +1281,69 @@ static LOADING_CODE void fillRoomImage(void)
 }
 #endif
 
-/* cells left up to right (exclusive) of map row y. each is one blit whose constant registers stay
-   set for the whole run, with the ring offset stepped instead of recomputed. runs a clip may cover,
-   and cells outside the map or across the ring's end, go through paintTile. */
-static DeceptusU8 paintRun(void* context, DeceptusI16 left, DeceptusI16 right, DeceptusI16 y)
+#ifdef ROOM_IMAGE
+/* the cells of map row y, inside the map, once the room image is filled: cells beside the map
+   (blank) go through paintTile, the rest comes from the image. */
+static DeceptusU8 paintImageRow(void* context, DeceptusI16 left, DeceptusI16 right, DeceptusI16 y)
 {
-   DeceptusU16 offset, slot, *page;
-   const DeceptusU16 *ids, *slot_of, *pixels;
    DeceptusI16 x;
    DeceptusU8 covered;
    covered = ((y >= cover_top[0]) && (y < cover_bottom[0]) && (left < cover_right[0]) && (right > cover_left[0])) ||
              ((y >= cover_top[1]) && (y < cover_bottom[1]) && (left < cover_right[1]) && (right > cover_left[1]));
-#ifdef ROOM_IMAGE
-   if (room_image_ready && (y >= 0) && (y < (DeceptusI16)tiles->rows))
+   for (x = left; (x < right) && (x < 0); ++x)
    {
-      /* cells beside the map (blank) go through paintTile, the rest comes from the image. */
-      for (x = left; (x < right) && (x < 0); ++x)
+      if (!paintTile(context, x, y))
       {
-         if (!paintTile(context, x, y))
-         {
-            return 0;
-         }
+         return 0;
       }
-      for (x = right; (x > left) && (x > (DeceptusI16)tiles->columns); --x)
-      {
-         if (!paintTile(context, x - 1, y))
-         {
-            return 0;
-         }
-      }
-      left = left < 0 ? 0 : left;
-      right = right > (DeceptusI16)tiles->columns ? (DeceptusI16)tiles->columns : right;
-      return (left >= right) || paintImageRun(left, right, y, covered);
    }
+   for (x = right; (x > left) && (x > (DeceptusI16)tiles->columns); --x)
+   {
+      if (!paintTile(context, x - 1, y))
+      {
+         return 0;
+      }
+   }
+   left = left < 0 ? 0 : left;
+   right = right > (DeceptusI16)tiles->columns ? (DeceptusI16)tiles->columns : right;
+   return (left >= right) || paintImageRun(left, right, y, covered);
+}
 #endif
-   if ((left < 0) || (y < 0) || (right > (DeceptusI16)tiles->columns) || (y >= (DeceptusI16)tiles->rows) || covered)
+
+/* blits the cached cells of colour ids to consecutive page words from destination on, stopping
+   before the first cell the cache lacks; returns how many it blitted. the cell blit registers are set
+   (blit_setup 1). */
+static DeceptusU16 blitCachedCells(const DeceptusU16* ids, DeceptusU16* destination, DeceptusU16 count)
+{
+   const DeceptusU16 *slot_of, *pixels;
+   DeceptusU16 slot, done;
+   slot_of = plain_cells.slot_of;
+   for (done = 0; done < count; ++done)
+   {
+      slot = slot_of[ids[done]];
+      if (!slot)
+      {
+         break;
+      }
+      pixels = plain_cells.pixels + (DeceptusU32)slot * CELL_WORDS;
+      waitBlitter();
+      hardware->bltapt = (APTR)pixels;
+      hardware->bltdpt = destination + done;
+      hardware->bltsize = (CELL_WORDS << 6) | 1;
+      cell_blit_source = pixels;
+   }
+   return done;
+}
+
+/* the cells of map row y from left up to right (exclusive), the first at page offset. stretches of
+   plain cells inside the map, away from the ring's edges and from the background clips, blit in one
+   loop; the other cells go through paintTile. */
+static DeceptusU8 paintRow(void* context, DeceptusI16 left, DeceptusI16 right, DeceptusI16 y, DeceptusU16 offset)
+{
+   DeceptusU16 count, done, *page;
+   const DeceptusU16 *ids, *pixels;
+   DeceptusI16 x, end, background_left, background_right, foreground_left, foreground_right;
+   if ((y < 0) || (y >= (DeceptusI16)tiles->rows))
    {
       for (x = left; x < right; ++x)
       {
@@ -1311,43 +1354,116 @@ static DeceptusU8 paintRun(void* context, DeceptusI16 left, DeceptusI16 right, D
       }
       return 1;
    }
-   AMIGA_PERF(amiga_debug[23] += (DeceptusU16)(right - left);)
-   offset = amigaScrollSurfaceOffset(&surface, left, y * 16, 0);
-   ids = (const DeceptusU16*)(tiles->bytes + tiles->color_map) + (DeceptusU32)(DeceptusU16)y * tiles->columns + (DeceptusU16)left;
-   page = pages[draw_buffer];
-   slot_of = plain_cells.slot_of;
-   for (x = left; x < right; ++x, ++ids)
+   if ((y >= cover_top[0]) && (y < cover_bottom[0]))
    {
-      if ((offset < FETCH_WORDS) || (offset >= SURFACE_WORDS - (CELL_WORDS - 1) * SURFACE_COLUMNS))
+      background_left = cover_left[0];
+      background_right = cover_right[0];
+   }
+   else
+   {
+      background_left = background_right = 0;
+   }
+   if ((y >= cover_top[1]) && (y < cover_bottom[1]))
+   {
+      foreground_left = cover_left[1];
+      foreground_right = cover_right[1];
+   }
+   else
+   {
+      foreground_left = foreground_right = 0;
+   }
+   /* 16x16 bit product: one mulu instead of the 32-bit multiply library call. */
+   ids = (const DeceptusU16*)(tiles->bytes + tiles->color_map) + (DeceptusU32)((DeceptusU32)(DeceptusU16)y * (DeceptusU16)tiles->columns);
+   page = pages[draw_buffer];
+   x = left;
+   while (x < right)
+   {
+      if ((x < 0) || (x >= (DeceptusI16)tiles->columns) || ((x >= background_left) && (x < background_right)) ||
+          (offset < FETCH_WORDS) || (offset >= SURFACE_WORDS - (CELL_WORDS - 1) * SURFACE_COLUMNS))
       {
-         AMIGA_PERF(--amiga_debug[23];) /* paintTile counts itself */
          if (!paintTile(context, x, y))
+         {
+            return 0;
+         }
+         count = 1;
+      }
+      else
+      {
+         /* the stretch ends at the row's end, the map's edge, the background clips or the ring's edge. */
+         end = right < (DeceptusI16)tiles->columns ? right : (DeceptusI16)tiles->columns;
+         if ((x < background_left) && (background_left < end))
+         {
+            end = background_left;
+         }
+         if ((DeceptusI16)(SURFACE_WORDS - (CELL_WORDS - 1) * SURFACE_COLUMNS - offset) < end - x)
+         {
+            end = (DeceptusI16)(x + (SURFACE_WORDS - (CELL_WORDS - 1) * SURFACE_COLUMNS - offset));
+         }
+         count = (DeceptusU16)(end - x);
+         if (blit_setup != 1)
+         {
+            waitBlitter();
+            cellBlitRegisters(0);
+         }
+         done = blitCachedCells(ids + x, page + offset, count);
+         if (done < count)
+         {
+            /* the first cell the cache lacks: composed, then blitted as the loop would. */
+            pixels = plainCell(ids[x + done]);
+            waitBlitter();
+            cellBlitRegisters(0);
+            hardware->bltapt = (APTR)pixels;
+            hardware->bltdpt = page + offset + done;
+            hardware->bltsize = (CELL_WORDS << 6) | 1;
+            cell_blit_source = pixels;
+            count = done + 1;
+         }
+         AMIGA_PERF(amiga_debug[23] += count;)
+         for (end = x; end < x + (DeceptusI16)count; ++end)
+         {
+            if ((end >= foreground_left) && (end < foreground_right) && !markForegroundClip(end, y))
+            {
+               return 0;
+            }
+         }
+      }
+      x = (DeceptusI16)(x + count);
+      offset = (DeceptusU16)(offset + count);
+      if (offset >= SURFACE_WORDS)
+      {
+         offset = (DeceptusU16)(offset - SURFACE_WORDS);
+      }
+   }
+   return !error;
+}
+
+/* cells left up to right of map rows top up to bottom (both exclusive): the page offset is found
+   once and stepped a tile row down per row. */
+static DeceptusU8 paintBlock(void* context, DeceptusI16 left, DeceptusI16 right, DeceptusI16 top, DeceptusI16 bottom)
+{
+   DeceptusU16 offset;
+   DeceptusI16 y;
+   offset = cellOffset(left, top);
+   for (y = top; y < bottom; ++y)
+   {
+#ifdef ROOM_IMAGE
+      if (room_image_ready && (y >= 0) && (y < (DeceptusI16)tiles->rows))
+      {
+         if (!paintImageRow(context, left, right, y))
          {
             return 0;
          }
       }
       else
+#endif
+      if (!paintRow(context, left, right, y, offset))
       {
-         slot = slot_of[*ids];
-         pixels = slot ? plain_cells.pixels + (DeceptusU32)slot * CELL_WORDS : plainCell(*ids);
-         waitBlitter();
-         if (blit_setup != 1)
-         {
-            hardware->bltcon0 = SRCA | DEST | A_TO_D;
-            hardware->bltcon1 = 0;
-            hardware->bltafwm = hardware->bltalwm = 65535U;
-            hardware->bltamod = hardware->bltbmod = 0;
-            hardware->bltcmod = hardware->bltdmod = (SURFACE_COLUMNS - 1) * 2;
-            blit_setup = 1;
-         }
-         hardware->bltapt = (APTR)pixels;
-         hardware->bltdpt = page + offset;
-         hardware->bltsize = (CELL_WORDS << 6) | 1;
-         cell_blit_source = pixels;
+         return 0;
       }
-      if (++offset == SURFACE_WORDS)
+      offset += CELL_WORDS * SURFACE_COLUMNS;
+      if (offset >= SURFACE_WORDS)
       {
-         offset = 0;
+         offset -= SURFACE_WORDS;
       }
    }
    return 1;
@@ -4234,9 +4350,10 @@ static KEPT_BOB_CODE void releaseDirtyKeptBobs(void)
 }
 
 /* the static foreground and the foreground clips over the cells the picture listed. */
+#define NO_OFFSET 65535U
 static void paintForegroundList(void)
 {
-   DeceptusU16 count, index;
+   DeceptusU16 count, index, offset;
    DeceptusI16 x, y, column, row;
    const AmigaTileClip *clip, *end;
    const DeceptusU8* cell;
@@ -4250,9 +4367,11 @@ static void paintForegroundList(void)
       x = (DeceptusI16)(index - y * SURFACE_COLUMNS);
       x += column;
       y += row;
+      offset = NO_OFFSET;
       if ((foreground_dirty[index] == 2) && (x >= 0) && (y >= 0) && (x < (DeceptusI16)tiles->columns) && (y < (DeceptusI16)tiles->rows))
       {
-         numberedTile(x, y, amigaTileArchiveForegroundId(tiles, (DeceptusU16)x, (DeceptusU16)y));
+         offset = cellOffset(x, y);
+         numberedTile(offset, amigaTileArchiveForegroundId(tiles, (DeceptusU16)x, (DeceptusU16)y));
       }
       if (!clipCovered(1, x, y))
       {
@@ -4266,7 +4385,8 @@ static void paintForegroundList(void)
             cell = clipCell(clip, x, y, clip->frame);
             if (cell)
             {
-               clipTile(x, y, cell);
+               offset = offset == NO_OFFSET ? cellOffset(x, y) : offset;
+               clipTile(offset, cell);
             }
          }
       }
@@ -4348,7 +4468,7 @@ static LOADING_CODE void paintOtherPageWhileLoading(void)
    for (draw_buffer = nextPage(drawn); draw_buffer != drawn; draw_buffer = nextPage(draw_buffer))
    {
       windows[draw_buffer].valid = 0;
-      if (amigaScrollSurfaceVisitRuns(&surface, &windows[draw_buffer], camera_x, camera_y, paintRun, 0))
+      if (amigaScrollSurfaceVisitBlocks(&surface, &windows[draw_buffer], camera_x, camera_y, paintBlock, 0))
       {
          /* the same window as the drawn page: its foreground list holds every cell to repaint, and
             repainting a masked cell over the same base gives the same pixels. */
@@ -4466,7 +4586,7 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    saved_used[draw_buffer] = 0;
    listKeptBobs();
    AMIGA_PERF(amigaPerfPhase(13);) /* bob restore */
-   if (!amigaScrollSurfaceVisitRuns(&surface, &windows[draw_buffer], camera_x, camera_y, paintRun, 0))
+   if (!amigaScrollSurfaceVisitBlocks(&surface, &windows[draw_buffer], camera_x, camera_y, paintBlock, 0))
    {
       return 0;
    }
@@ -4505,9 +4625,13 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
            ++run_end)
       {
       }
-      /* paintRun marks the cells a foreground clip covers itself. */
-      paintRun(
-         0, windows[draw_buffer].column + x, windows[draw_buffer].column + x + (DeceptusI16)(run_end - count), windows[draw_buffer].row + y
+      /* paintBlock marks the cells a foreground clip covers itself. */
+      paintBlock(
+         0,
+         windows[draw_buffer].column + x,
+         windows[draw_buffer].column + x + (DeceptusI16)(run_end - count),
+         windows[draw_buffer].row + y,
+         windows[draw_buffer].row + y + 1
       );
    }
    /* cpu-painted cells may touch the ring start; bob saves can read across the guard. */

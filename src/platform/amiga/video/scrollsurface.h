@@ -16,8 +16,8 @@ typedef struct AmigaScrollWindow
 } AmigaScrollWindow;
 
 typedef DeceptusU8 (*AmigaScrollTileVisitor)(void* context, DeceptusI16 column, DeceptusI16 row);
-/* columns left up to right (exclusive) of one tile row. */
-typedef DeceptusU8 (*AmigaScrollRunVisitor)(void* context, DeceptusI16 left, DeceptusI16 right, DeceptusI16 row);
+/* columns left up to right of tile rows top up to bottom (both exclusive). */
+typedef DeceptusU8 (*AmigaScrollBlockVisitor)(void* context, DeceptusI16 left, DeceptusI16 right, DeceptusI16 top, DeceptusI16 bottom);
 
 /* the caller reserves words plus a fetch-width guard at the end of each page. */
 DeceptusU8 amigaScrollSurfaceInit(AmigaScrollSurface* surface, DeceptusU16 columns, DeceptusU16 height, DeceptusU8 planes);
@@ -35,13 +35,13 @@ DeceptusU8 amigaScrollSurfaceVisit(
    AmigaScrollTileVisitor visitor,
    void* context
 );
-/* the same tiles as amigaScrollSurfaceVisit, handed over as runs of one row. */
-DeceptusU8 amigaScrollSurfaceVisitRuns(
+/* the same tiles as amigaScrollSurfaceVisit, handed over as blocks of rows that share their columns. */
+DeceptusU8 amigaScrollSurfaceVisitBlocks(
    const AmigaScrollSurface* surface,
    AmigaScrollWindow* window,
    DeceptusI16 camera_x,
    DeceptusI16 camera_y,
-   AmigaScrollRunVisitor visitor,
+   AmigaScrollBlockVisitor visitor,
    void* context
 );
 
