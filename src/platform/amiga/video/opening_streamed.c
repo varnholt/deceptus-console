@@ -24,9 +24,21 @@
 #define ROOM_IMAGE
 #endif
 
+#ifdef ROOM_IMAGE
 #define SURFACE_COLUMNS 23
 /* the 224-line view plus one tile row of scroll margin; every line here costs both pages chip RAM. */
 #define SURFACE_HEIGHT 240
+#else
+/* the 21 fetched columns and a hidden one left of them, and the view's rows plus a spare row above or
+   below it, on the side the camera last moved toward: a row the scroll brings in starts as the spare,
+   which no picture shows, so its cells are painted later, while waiting for a page swap. 896 bytes of
+   Chip RAM a page more than 23 columns of 15 rows. */
+#define SURFACE_COLUMNS 22
+#define SURFACE_HEIGHT 256
+#define SPARE_ROW
+#endif
+/* the tile rows the view's 224 lines can touch: bobs and the ui stay in them. */
+#define DRAWN_ROWS 15
 #define PLANES AMIGA_NATIVE_PLANES
 #define SURFACE_WORDS (SURFACE_COLUMNS * SURFACE_HEIGHT * PLANES)
 #define FETCH_WORDS 21
@@ -317,8 +329,31 @@ static DeceptusI16 camera_x, camera_y;
 /* the camera's move since the previous picture, which the next picture likely repeats. */
 static DeceptusI16 camera_step_x, camera_step_y;
 #endif
-/* the camera's tile column and row, set once per draw. */
-static DeceptusI16 camera_column, camera_row;
+/* the camera's tile column and row, and the first tile row of the window the picture paints (one
+   above the camera's while the spare row lies above the view), set once per draw. */
+static DeceptusI16 camera_column, camera_row, window_row;
+#ifdef SPARE_ROW
+/* 1 while the spare row lies above the view: the camera last moved up. */
+static DeceptusU8 spare_above;
+/* per page: the map row of the spare cells it has not painted yet (NO_SPARE: none) and those cells,
+   one bit per map column (bit column & 31: a window's 22 columns never share one). */
+#define NO_SPARE (-32768)
+static DeceptusI16 spare_row[PAGE_COUNT];
+static DeceptusU32 spare_cells[PAGE_COUNT];
+/* while the draw's scroll paint runs: the new window's spare row, whose cells it leaves for later
+   (NO_SPARE: it paints every cell). */
+static DeceptusI16 deferred_row = NO_SPARE;
+#endif
+
+/* the camera y whose tile row is the first of the window at camera y. */
+static DeceptusI16 windowCameraY(DeceptusI16 y)
+{
+#ifdef SPARE_ROW
+   return spare_above ? (DeceptusI16)(y - 16) : y;
+#else
+   return y;
+#endif
+}
 
 static DeceptusU16 readWord(const DeceptusU8* bytes)
 {
@@ -1092,7 +1127,7 @@ static DeceptusU8 markForegroundClip(DeceptusI16 x, DeceptusI16 y)
    if (clipCovered(1, x, y))
    {
       x -= camera_column - 1;
-      y -= camera_row;
+      y -= window_row;
       if ((x >= 0) && (x < SURFACE_COLUMNS) && (y >= 0) && (y < TILE_ROWS))
       {
          markForeground((DeceptusU16)(y * SURFACE_COLUMNS + x), 1);
@@ -1266,6 +1301,13 @@ static LOADING_CODE void fillRoomImage(void)
 }
 #endif
 
+/* whether a background or foreground clip may cover a cell left up to right (exclusive) of map row y. */
+static DeceptusU8 isRunCovered(DeceptusI16 left, DeceptusI16 right, DeceptusI16 y)
+{
+   return ((y >= cover_top[0]) && (y < cover_bottom[0]) && (left < cover_right[0]) && (right > cover_left[0])) ||
+          ((y >= cover_top[1]) && (y < cover_bottom[1]) && (left < cover_right[1]) && (right > cover_left[1]));
+}
+
 /* cells left up to right (exclusive) of map row y. each is one blit whose constant registers stay
    set for the whole run, with the ring offset stepped instead of recomputed. runs a clip may cover,
    and cells outside the map or across the ring's end, go through paintTile. */
@@ -1275,8 +1317,7 @@ static DeceptusU8 paintRun(void* context, DeceptusI16 left, DeceptusI16 right, D
    const DeceptusU16 *ids, *slot_of, *pixels;
    DeceptusI16 x;
    DeceptusU8 covered;
-   covered = ((y >= cover_top[0]) && (y < cover_bottom[0]) && (left < cover_right[0]) && (right > cover_left[0])) ||
-             ((y >= cover_top[1]) && (y < cover_bottom[1]) && (left < cover_right[1]) && (right > cover_left[1]));
+   covered = isRunCovered(left, right, y);
 #ifdef ROOM_IMAGE
    if (room_image_ready && (y >= 0) && (y < (DeceptusI16)tiles->rows))
    {
@@ -1398,7 +1439,7 @@ static void warmPredictedCells(AmigaScrollWindow* window)
    {
       x = (DeceptusI16)(x + camera_step_x);
       y = (DeceptusI16)(y + camera_step_y);
-      if (!amigaScrollSurfaceVisit(&surface, window, x, y, warmTile, 0))
+      if (!amigaScrollSurfaceVisit(&surface, window, x, windowCameraY(y), warmTile, 0))
       {
          return;
       }
@@ -1413,9 +1454,99 @@ static __attribute__((noinline)) void warmScrollCells(void)
    AmigaScrollWindow window;
    window = windows[nextPage(draw_buffer)];
    /* on success the window is the coming one, from which the next pictures' cells follow. */
-   if (amigaScrollSurfaceVisit(&surface, &window, camera_x, camera_y, warmTile, 0))
+   if (amigaScrollSurfaceVisit(&surface, &window, camera_x, windowCameraY(camera_y), warmTile, 0))
    {
       warmPredictedCells(&window);
+   }
+}
+#endif
+
+#ifdef SPARE_ROW
+/* the bits of map columns left up to right (exclusive), at most 32 of them. */
+static DeceptusU32 columnBits(DeceptusI16 left, DeceptusI16 right)
+{
+   DeceptusU32 bits;
+   bits = 0;
+   for (; left < right; ++left)
+   {
+      bits |= 1UL << (left & 31);
+   }
+   return bits;
+}
+
+/* the scroll paint's visitor: it leaves the new spare row's cells for later. those a clip may cover
+   wait until the row comes into view, to show the clips as they are then, as every cell that comes
+   into view does. */
+static DeceptusU8 paintScrollRun(void* context, DeceptusI16 left, DeceptusI16 right, DeceptusI16 y)
+{
+   if (y != deferred_row)
+   {
+      return paintRun(context, left, right, y);
+   }
+   if (spare_row[draw_buffer] != y)
+   {
+      spare_row[draw_buffer] = y;
+      spare_cells[draw_buffer] = 0;
+   }
+   spare_cells[draw_buffer] |= columnBits(left, right);
+   return 1;
+}
+
+/* paints the spare cells page left for later, in runs; while waiting for the page swap (waiting set)
+   one cell at a time, up to the swap, and only cells no clip covers. no picture shows a page's spare
+   row, so this may run while the page is on screen or waits to be. */
+static __attribute__((noinline)) void paintSpareCells(DeceptusU8 page, DeceptusU8 waiting)
+{
+   DeceptusU32 cells;
+   DeceptusI16 x, left, end;
+   DeceptusU8 drawn;
+   cells = spare_cells[page];
+   drawn = draw_buffer;
+   draw_buffer = page;
+   x = windows[page].column;
+   end = (DeceptusI16)(x + SURFACE_COLUMNS);
+   while (cells && (x < end) && (!waiting || nextPageBusy()))
+   {
+      if (!(cells & (1UL << (x & 31))) || (waiting && isRunCovered(x, x + 1, spare_row[page])))
+      {
+         ++x;
+         continue;
+      }
+      left = x;
+      do
+      {
+         cells &= ~(1UL << (x & 31));
+         ++x;
+      } while (!waiting && (x < end) && (cells & (1UL << (x & 31))));
+      (void)paintRun(0, left, x, spare_row[page]);
+   }
+   spare_cells[page] = cells;
+   if (!cells)
+   {
+      spare_row[page] = NO_SPARE;
+   }
+   draw_buffer = drawn;
+}
+
+/* before the scroll paint (the page's window is still the old one): of the page's spare cells, those
+   the new window lost are dropped, those it shows are painted now, and those in its spare row (spare)
+   stay for later. */
+static void resolveSpareCells(DeceptusI16 spare)
+{
+   DeceptusI16 row;
+   row = spare_row[draw_buffer];
+   if (row == NO_SPARE)
+   {
+      return;
+   }
+   spare_cells[draw_buffer] &= columnBits(camera_column - 1, camera_column - 1 + SURFACE_COLUMNS);
+   if (!windows[draw_buffer].valid || (row < window_row) || (row >= window_row + TILE_ROWS) || !spare_cells[draw_buffer])
+   {
+      spare_row[draw_buffer] = NO_SPARE;
+   }
+   else if (row != spare)
+   {
+      paintSpareCells(draw_buffer, 0);
    }
 }
 #endif
@@ -1429,7 +1560,7 @@ static void markRectangle(const DeceptusRect* rectangle, DeceptusU8 foreground, 
    AmigaScrollWindow resident;
    AmigaScrollWindow* window;
    resident.column = tileFloor(camera_x) - 1;
-   resident.row = tileFloor(camera_y);
+   resident.row = window_row;
    window = &resident;
    left = tileFloor(rectangle->x);
    top = tileFloor(rectangle->y);
@@ -1596,8 +1727,19 @@ static void updateClips(const DeceptusAdventure* game)
 /* per display frame, so 50 pictures a second paint as many cells a second as 25. */
 #define ANIMATION_CELL_BUDGET (16 * AMIGA_FRAMES_PER_PICTURE)
 #endif
-static DeceptusU16 animation_cells[TILE_CELLS];
+/* the cells whose clips count against the budget: the 23 columns and 15 rows around the view a
+   window held before the A500 had a spare row, so the spare row changes no decision of the budget.
+   a counted cell outside the window is not painted (OUTSIDE_WINDOW); the spare row's clip cells are
+   painted only when the row comes into view (paintScrollRun). */
+#define ANIMATED_COLUMNS 23
+#define OUTSIDE_WINDOW 0xffffU
+static DeceptusU16 animation_cells[ANIMATED_COLUMNS * DRAWN_ROWS];
 static DeceptusU8 animation_rotation;
+
+static DeceptusU16 animationCell(const AmigaScrollWindow* window, DeceptusI16 x, DeceptusU16 cell)
+{
+   return (DeceptusU16)(x - window->column) < SURFACE_COLUMNS ? cell : OUTSIDE_WINDOW;
+}
 
 static void markAnimatedCells(void)
 {
@@ -1638,12 +1780,11 @@ static void markAnimatedCells(void)
          continue;
       }
       /* only cells the clip covers can change; scanning the whole window per clip cost ~10% of a frame. */
-      left = clip->column > window->column ? clip->column : window->column;
-      top = clip->row > window->row ? clip->row : window->row;
-      right = clip->column + (DeceptusI16)clip->columns < window->column + SURFACE_COLUMNS ? clip->column + (DeceptusI16)clip->columns
-                                                                                           : window->column + SURFACE_COLUMNS;
-      bottom =
-         clip->row + (DeceptusI16)clip->rows < window->row + TILE_ROWS ? clip->row + (DeceptusI16)clip->rows : window->row + TILE_ROWS;
+      left = clip->column > camera_column - 1 ? clip->column : (DeceptusI16)(camera_column - 1);
+      top = clip->row > camera_row ? clip->row : camera_row;
+      right = clip->column + (DeceptusI16)clip->columns < camera_column - 1 + ANIMATED_COLUMNS ? clip->column + (DeceptusI16)clip->columns
+                                                                                              : (DeceptusI16)(camera_column - 1 + ANIMATED_COLUMNS);
+      bottom = clip->row + (DeceptusI16)clip->rows < camera_row + DRAWN_ROWS ? clip->row + (DeceptusI16)clip->rows : (DeceptusI16)(camera_row + DRAWN_ROWS);
       count = 0;
       /* records of one clip row are consecutive, and its rows follow each other: both frames are
          stepped through by pointer. */
@@ -1664,7 +1805,7 @@ static void markAnimatedCells(void)
             {
                if (!sameClipCell(before, after))
                {
-                  animation_cells[count++] = cell;
+                  animation_cells[count++] = animationCell(window, x, cell);
                }
             }
             before_row += stride;
@@ -1673,9 +1814,9 @@ static void markAnimatedCells(void)
          else if (before || after)
          {
             /* the clip shows or hides here: every cell changes. */
-            for (x = left; x < right; ++x)
+            for (x = left; x < right; ++x, ++cell)
             {
-               animation_cells[count++] = cell++;
+               animation_cells[count++] = animationCell(window, x, cell);
             }
             before_row = before ? before_row + stride : 0;
             after_row = after ? after_row + stride : 0;
@@ -1692,7 +1833,10 @@ static void markAnimatedCells(void)
       /* in scan order: neighbours in a clip row follow each other in the dirty list and paint as one run. */
       for (cell = 0; cell < count; ++cell)
       {
-         markDirty(animation_cells[cell]);
+         if (animation_cells[cell] != OUTSIDE_WINDOW)
+         {
+            markDirty(animation_cells[cell]);
+         }
       }
       previous_frames[draw_buffer][index] = clip->frame;
       previous_enabled[draw_buffer][index] = clip->enabled;
@@ -2133,17 +2277,18 @@ static void drawBob(const AmigaNativeBob* bob)
    {
       bounds.x = windows[draw_buffer].column * 16;
    }
-   if (bounds.y < windows[draw_buffer].row * 16)
+   /* the window's spare row stays free of bobs: its cells may be painted later. */
+   if (bounds.y < camera_row * 16)
    {
-      bounds.y = windows[draw_buffer].row * 16;
+      bounds.y = camera_row * 16;
    }
    if (right > (windows[draw_buffer].column + SURFACE_COLUMNS) * 16)
    {
       right = (windows[draw_buffer].column + SURFACE_COLUMNS) * 16;
    }
-   if (bottom > (windows[draw_buffer].row + TILE_ROWS) * 16)
+   if (bottom > (camera_row + DRAWN_ROWS) * 16)
    {
-      bottom = (windows[draw_buffer].row + TILE_ROWS) * 16;
+      bottom = (camera_row + DRAWN_ROWS) * 16;
    }
    if (bounds.x >= right || bounds.y >= bottom)
    {
@@ -3489,6 +3634,12 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    amiga_debug[31] = ((DeceptusU32)plain_cells.slots << 16) | masked_cells.slots; /* plain and masked cells */
    amiga_debug[29] = ((DeceptusU32)color_cache.count << 16) | ((DeceptusU32)mask_cache.count << 8) | (sprite_arena_bytes >> 10);
    memset(windows, 0, sizeof(windows));
+#ifdef SPARE_ROW
+   for (index = 0; index < PAGE_COUNT; ++index)
+   {
+      spare_row[index] = NO_SPARE;
+   }
+#endif
    memset(copper_built, 0, sizeof(copper_built));
    memset(saved_counts, 0, sizeof(saved_counts));
    memset(saved_used, 0, sizeof(saved_used));
@@ -3997,14 +4148,14 @@ static DeceptusU8 rectanglesOverlap(const DeceptusRect* first, const DeceptusRec
           (tileFloor(second->x) <= tileFloor(first->x + first->width - 1));
 }
 
-/* inside the window this picture paints: the one markRectangle uses. */
+/* inside the window this picture paints, outside its spare row: where drawBob draws whole bobs. */
 static DeceptusU8 isWhollyResident(const DeceptusRect* bounds)
 {
    DeceptusI16 left, top;
    left = (DeceptusI16)((tileFloor(camera_x) - 1) * 16);
-   top = (DeceptusI16)(tileFloor(camera_y) * 16);
+   top = (DeceptusI16)(camera_row * 16);
    return (bounds->x >= left) && (bounds->y >= top) && (bounds->x + bounds->width <= left + SURFACE_COLUMNS * 16) &&
-          (bounds->y + bounds->height <= top + TILE_ROWS * 16);
+          (bounds->y + bounds->height <= top + DRAWN_ROWS * 16);
 }
 
 static DeceptusU8 isSameBob(const AmigaSavedBob* saved, const AmigaNativeBob* bob)
@@ -4156,7 +4307,7 @@ static DeceptusU8 isRectangleDirty(const DeceptusRect* rectangle)
 {
    DeceptusI16 x, y, left, top, right, bottom, column, row;
    column = (DeceptusI16)(tileFloor(camera_x) - 1);
-   row = tileFloor(camera_y);
+   row = window_row;
    left = (DeceptusI16)(tileFloor(rectangle->x) - column);
    top = (DeceptusI16)(tileFloor(rectangle->y) - row);
    right = (DeceptusI16)(tileFloor(rectangle->x + rectangle->width - 1) - column);
@@ -4348,7 +4499,10 @@ static LOADING_CODE void paintOtherPageWhileLoading(void)
    for (draw_buffer = nextPage(drawn); draw_buffer != drawn; draw_buffer = nextPage(draw_buffer))
    {
       windows[draw_buffer].valid = 0;
-      if (amigaScrollSurfaceVisitRuns(&surface, &windows[draw_buffer], camera_x, camera_y, paintRun, 0))
+#ifdef SPARE_ROW
+      spare_row[draw_buffer] = NO_SPARE;
+#endif
+      if (amigaScrollSurfaceVisitRuns(&surface, &windows[draw_buffer], camera_x, windowCameraY(camera_y), paintRun, 0))
       {
          /* the same window as the drawn page: its foreground list holds every cell to repaint, and
             repainting a masked cell over the same base gives the same pixels. */
@@ -4369,9 +4523,12 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
 #ifdef AMIGA_PERFCOUNT
    DeceptusU32 draw_started;
 #endif
-   DeceptusU8 cached;
+   DeceptusU8 cached, painted;
    DeceptusRect kept;
    DeceptusI16 x, y;
+#ifdef SPARE_ROW
+   DeceptusI16 spare;
+#endif
    AmigaSavedBob* saved;
    if (error)
    {
@@ -4409,6 +4566,13 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    camera_y = frame->camera_y;
    camera_column = tileFloor(camera_x);
    camera_row = tileFloor(camera_y);
+#ifdef SPARE_ROW
+   if (camera_step_y)
+   {
+      spare_above = camera_step_y < 0;
+   }
+#endif
+   window_row = tileFloor(windowCameraY(camera_y));
    updateClips(game);
    bob_count = front_bob_count = 0;
    item_bob_used = 0;
@@ -4431,7 +4595,10 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
 #else
    if (nextPageBusy())
    {
+      /* the page drawn next first: its spare row is the likeliest to show in this picture. */
+      paintSpareCells(nextPage(draw_buffer), 1);
       warmScrollCells();
+      paintSpareCells(draw_buffer, 1);
    }
 #endif
    while (nextPageBusy())
@@ -4466,7 +4633,16 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    saved_used[draw_buffer] = 0;
    listKeptBobs();
    AMIGA_PERF(amigaPerfPhase(13);) /* bob restore */
-   if (!amigaScrollSurfaceVisitRuns(&surface, &windows[draw_buffer], camera_x, camera_y, paintRun, 0))
+#ifdef SPARE_ROW
+   spare = spare_above ? window_row : (DeceptusI16)(window_row + TILE_ROWS - 1);
+   resolveSpareCells(spare);
+   deferred_row = windows[draw_buffer].valid ? spare : NO_SPARE;
+   painted = amigaScrollSurfaceVisitRuns(&surface, &windows[draw_buffer], camera_x, windowCameraY(camera_y), paintScrollRun, 0);
+   deferred_row = NO_SPARE;
+#else
+   painted = amigaScrollSurfaceVisitRuns(&surface, &windows[draw_buffer], camera_x, camera_y, paintRun, 0);
+#endif
+   if (!painted)
    {
       return 0;
    }

@@ -185,9 +185,19 @@ STARTUP_OTHER_FREE = 462020
 STARTUP_MARGIN = 4096
 
 
+def display_page_bytes(columns, lines, planes=4, fetch_words=21):
+    """Chip RAM of one display page of the A500 renderer (opening_streamed.c PAGE_BYTES)."""
+    return (columns * lines * planes + fetch_words) * 2
+
+
+# the renderer allocates its two display pages before the room banks: the measurement above had
+# pages of 23 columns of 240 lines, the renderer now has 22 columns of 256 lines.
+DISPLAY_GROWTH_BYTES = 2 * (display_page_bytes(22, 256) - display_page_bytes(23, 240))
+
+
 def check_startup_memory(program):
     """Fail the build when the room banks would not fit next to the program on a stock A500."""
-    chip = STARTUP_CHIP_FREE - program['chip_bytes'] - RESOURCE_CHIP_BYTES
+    chip = STARTUP_CHIP_FREE - program['chip_bytes'] - RESOURCE_CHIP_BYTES - DISPLAY_GROWTH_BYTES
     other = STARTUP_OTHER_FREE - (program['static_bytes'] - program['chip_bytes']) - RESOURCE_NORMAL_BYTES
     if chip < STARTUP_MARGIN or other < STARTUP_MARGIN:
         raise ValueError(f'the A500 cannot start the program: {chip} bytes of Chip and {other} bytes of other '
