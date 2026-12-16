@@ -4633,7 +4633,8 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    }
    if (windows[draw_buffer].valid && game->campaign.mode != DECEPTUS_CAMPAIGN_PLAYING && last_ticks == game->campaign.engine.ticks &&
        last_mode == game->campaign.mode && last_selection == game->selection && last_page == game->page && last_flags == game->flags &&
-       last_dialogue == game->dialogue && last_prompt == game->prompt && last_label == (game->room_label_ticks != 0))
+       last_dialogue == game->dialogue && last_prompt == game->prompt && last_label == (game->room_label_ticks != 0) &&
+       (messageBoxPage(game) == box_page))
    {
       waitShowFrame();
       return 1;
