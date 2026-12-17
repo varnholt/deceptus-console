@@ -1,6 +1,6 @@
 #include "graphics.h"
 #include <string.h>
-#include "../system/lz4.h"
+#include "../system/wordlz.h"
 #include "amiga_native_assets.h"
 
 /* the flags a frame record carries (HARDWARE_SPRITE_FLAG and EMPTY_SPRITE_FLAG, tools/amiga_native_assets.py). */
@@ -280,7 +280,7 @@ DeceptusU32 amigaGraphicsSpriteCompact(
    {
       return 0;
    }
-   return amigaLz4Decode(source, sprite->bytes, destination, compact) ? compact : 0;
+   return amigaWordLzDecode(source, sprite->bytes, destination, compact) ? compact : 0;
 }
 
 static DeceptusU8 reverseByte(DeceptusU8 value)

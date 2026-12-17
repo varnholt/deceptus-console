@@ -2079,7 +2079,7 @@ static void widenBobFrame(const AmigaGraphicsSprite* graphic, const DeceptusU16*
    }
 }
 
-/* decodes a frame into its arena slot: by lz4 into the slot's tail, then widened by the blitter;
+/* decodes a frame into its arena slot: unpacked into the slot's tail (word LZ), then widened by the blitter;
    frames too large for one blit entirely on the cpu. */
 static DeceptusU8 decodeBobFrame(const AmigaGraphicsSprite* graphic, DeceptusU16* pixels, DeceptusU32 size)
 {
@@ -3432,7 +3432,7 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    }
    saved &= ~3UL;
    spare = size - fixed - saved;
-   /* decoded bob frames: a flushed arena re-runs lz4 for every visible frame, so it takes a third of
+   /* decoded bob frames: a flushed arena unpacks every visible frame again, so it takes a third of
       the spare Chip RAM before the cell caches. */
    extra = spare / 3 < SPRITE_ARENA_MAX - NATIVE_SPRITE_BYTES ? spare / 3 : SPRITE_ARENA_MAX - NATIVE_SPRITE_BYTES;
    extra &= ~3UL;
@@ -4521,7 +4521,7 @@ static DeceptusU16 familyEnd(DeceptusU16 family)
 
 /* while a room loads the screen stays black: the room's bob frames are decoded now, as far as the
    arena holds them without evicting one. decoding a frame on first sight cost a shown picture up to
-   3000 lines (lz4, widening and mirroring a large frame). a room's frames often fill the arena several
+   3000 lines (unpacking, widening and mirroring a large frame). a room's frames often fill the arena several
    times over, so every family's first frames are chosen before any family's later ones (an animation's
    resting loop comes first; in resource order one family could fill the arena alone), unmirrored
    before mirrored. they are decoded in reverse, so the ring, which evicts from its start, gives up
