@@ -271,6 +271,10 @@ static DeceptusU16 ui_mask_signature, ui_mask_room;
 
 static AmigaSpriteEntry sprite_entries[SPRITE_ENTRIES];
 static DeceptusU16 sprite_entry_count;
+/* per hash of a frame's offset and facing: the entry that last held it, checked before use. a scan
+   of every entry per bob cost several lines with the arena full. */
+#define SPRITE_HINTS 64
+static DeceptusU8 sprite_hints[SPRITE_HINTS];
 static DeceptusU32 sprite_arena_bytes, sprite_arena_used;
 /* padded to whole longs and long-aligned: scans skip four unmarked cells per read. */
 #define MARK_BYTES ((TILE_CELLS + 3) & ~3)
@@ -655,7 +659,11 @@ static void copyRows(DeceptusU16 offset, DeceptusU16* linear, DeceptusU16 width,
       offset = ringAdvance(offset, count);
       rows -= count;
    }
-   waitBlitter();
+   /* a restore is followed by cpu painting; a save only by blits, which wait for it. */
+   if (restore)
+   {
+      waitBlitter();
+   }
 }
 
 static void blitPixels(
@@ -682,7 +690,9 @@ static void blitPixels(
       hardware->bltcon1 = mask ? shift : 0;
       hardware->bltafwm = 65535U;
       hardware->bltalwm = guard_word ? 0 : 65535U;
-      hardware->bltamod = hardware->bltbmod = 0;
+      /* frames hold no shift word: each row reads one word past its end, which the last-word mask
+         clears; where the mask is clear the background stays, whatever the pixel word holds. */
+      hardware->bltamod = hardware->bltbmod = guard_word ? (DeceptusU16)-2 : 0;
       hardware->bltcmod = hardware->bltdmod = (SURFACE_COLUMNS - words) * 2;
       hardware->bltapt = (APTR)(mask ? mask : pixels);
       hardware->bltbpt = (APTR)pixels;
@@ -691,10 +701,10 @@ static void blitPixels(
       hardware->bltsize = (count << 6) | words;
       last = offset + (count - 1) * SURFACE_COLUMNS;
       repairGuardAfter(offset, last, words);
-      pixels += (DeceptusU32)count * words;
+      pixels += (DeceptusU32)count * (words - guard_word);
       if (mask)
       {
-         mask += (DeceptusU32)count * words;
+         mask += (DeceptusU32)count * (words - guard_word);
       }
       offset = ringAdvance(offset, count);
       rows -= count;
@@ -2085,8 +2095,10 @@ static LOADING_CODE void clippedBob(const AmigaNativeBob* bob, const DeceptusU16
    DeceptusI16 x, y, plane, first, last, source_first, source_x, bit_x;
    DeceptusU32 row, plane_bytes;
    DeceptusU8 alpha, shift;
+   /* the bob's background save may still be reading these words. */
+   waitBlitter();
    pixels = (const DeceptusU8*)sprite;
-   plane_bytes = (DeceptusU32)bob->graphic.row_bytes * bob->graphic.height * PLANES;
+   plane_bytes = (DeceptusU32)(bob->graphic.row_bytes - 2) * bob->graphic.height * PLANES;
    mask = pixels + plane_bytes;
    first = bounds->x / 8;
    last = (bounds->x + bounds->width - 1) / 8;
@@ -2097,7 +2109,7 @@ static LOADING_CODE void clippedBob(const AmigaNativeBob* bob, const DeceptusU16
    {
       for (plane = 0; plane < PLANES; ++plane)
       {
-         row = ((DeceptusU32)(y - bob->y) * PLANES + plane) * bob->graphic.row_bytes;
+         row = ((DeceptusU32)(y - bob->y) * PLANES + plane) * (DeceptusU16)(bob->graphic.row_bytes - 2);
          source = pixels + row;
          source_x = source_first;
          for (x = first; x <= last; ++x, ++source_x)
@@ -2136,7 +2148,7 @@ static EDGE_CODE void clippedBobBlit(const AmigaNativeBob* bob, const DeceptusU1
    DeceptusU16* destination;
    DeceptusI16 bob_word, first, final;
    DeceptusU8 descending;
-   stride = bob->graphic.row_bytes / 2;
+   stride = (DeceptusU16)(bob->graphic.row_bytes / 2 - 1);
    bob_word = tileFloor(bob->x);
    first = tileFloor(bounds->x);
    final = tileFloor(bounds->x + bounds->width - 1);
@@ -2153,9 +2165,10 @@ static EDGE_CODE void clippedBobBlit(const AmigaNativeBob* bob, const DeceptusU1
    descending = 0;
    if (bounds->x == bob->x)
    {
-      /* cut on the right: the frame's first words up to the window's last. */
+      /* cut on the right: the frame's first words up to the window's last; a word past the frame's
+         row (the next row's first) gives only the shifted-in carry. */
       words = (DeceptusU16)(final - bob_word + 1);
-      edge = 65535U;
+      edge = words > pixel_words ? 0 : 65535U;
    }
    else if (!shift)
    {
@@ -2209,84 +2222,80 @@ static EDGE_CODE void clippedBobBlit(const AmigaNativeBob* bob, const DeceptusU1
    repairGuard(0, 0);
 }
 
-/* widens a compact frame (no zero shift word, one mask plane) that sits at the end of its arena slot
-   into the blitter layout, as amigaGraphicsSpriteDecode does on the cpu: that copy was about 60% of
-   a frame's decode time (a cannon frame: 460 lines, now 270). the blits run front to back
-   behind the cpu's order, so their output never overtakes unread input (see the decoder). each row
-   reads one word too many, which the last-word mask clears into the zero shift word; the modulo
-   steps back over it. the other mask copies repeat the first widened one, never the input. the
-   blits are left running: drawing and the next decode wait for the blitter. */
-static void widenBobFrame(const AmigaGraphicsSprite* graphic, const DeceptusU16* compact, DeceptusU16* pixels)
+/* a frame unpacks in place: its colour rows already lie as the blits read them. its mask rows follow,
+   once per line, and the blitter repeats each once per plane: first each row into its first copy, from
+   the last row to the first (a descending blit), so a copy never lands on a row still to be read; then
+   the other copies from the first ones. the blits are left running: drawing and the next decode wait
+   for the blitter. frames too large for one blit are decoded on the cpu. */
+static void spreadBobMask(const AmigaGraphicsSprite* graphic, DeceptusU16* pixels)
 {
-   DeceptusU16 words, stored_words, copy;
+   DeceptusU16 words, copy;
    DeceptusU16* mask;
-   words = graphic->row_bytes / 2;
-   stored_words = words - 1;
-   mask = pixels + (DeceptusU32)graphic->height * PLANES * words;
+   words = (DeceptusU16)(graphic->row_bytes / 2 - 1);
+   mask = pixels + arithMulU16(graphic->height * PLANES, words);
    waitBlitter();
    blit_setup = 0;
    hardware->bltcon0 = SRCA | DEST | A_TO_D;
-   hardware->bltcon1 = 0;
-   hardware->bltafwm = 65535U;
-   hardware->bltalwm = 0;
-   hardware->bltamod = (DeceptusU16)-2;
-   hardware->bltdmod = 0;
-   hardware->bltapt = (APTR)compact;
-   hardware->bltdpt = pixels;
-   hardware->bltsize = (DeceptusU16)(((graphic->height * PLANES) << 6) | words);
-   waitBlitter();
-   hardware->bltdmod = (DeceptusU16)((PLANES - 1) * graphic->row_bytes);
-   hardware->bltapt = (APTR)(compact + (DeceptusU32)graphic->height * PLANES * stored_words);
-   hardware->bltdpt = mask;
+   hardware->bltcon1 = BLITREVERSE;
+   hardware->bltafwm = hardware->bltalwm = 65535U;
+   hardware->bltamod = 0;
+   hardware->bltdmod = (DeceptusU16)((PLANES - 1) * words * 2);
+   hardware->bltapt = (APTR)(mask + arithMulU16(graphic->height, words) - 1);
+   hardware->bltdpt = mask + arithMulU16((graphic->height - 1) * PLANES + 1, words) - 1;
    hardware->bltsize = (DeceptusU16)((graphic->height << 6) | words);
    for (copy = 1; copy < PLANES; ++copy)
    {
       waitBlitter();
-      hardware->bltalwm = 65535U;
-      hardware->bltamod = (DeceptusU16)((PLANES - 1) * graphic->row_bytes);
+      hardware->bltcon1 = 0;
+      hardware->bltamod = (DeceptusU16)((PLANES - 1) * words * 2);
       hardware->bltapt = (APTR)mask;
       hardware->bltdpt = mask + copy * words;
       hardware->bltsize = (DeceptusU16)((graphic->height << 6) | words);
    }
 }
 
-/* decodes a frame into its arena slot: unpacked into the slot's tail (word LZ), then widened by the blitter;
-   frames too large for one blit entirely on the cpu. */
+/* unpacks a frame into its arena slot in the layout the bob blits read (see graphics.h). */
 static DeceptusU8 decodeBobFrame(const AmigaGraphicsSprite* graphic, DeceptusU16* pixels, DeceptusU32 size)
 {
-   DeceptusU32 compact_bytes;
-   DeceptusU16* compact;
    if ((graphic->height * PLANES > BLIT_MAX_ROWS) || (graphic->row_bytes / 2 > BLIT_MAX_WORDS))
    {
       return amigaGraphicsSpriteDecode(graphics, graphic, (DeceptusU8*)pixels, size);
    }
-   compact_bytes = (DeceptusU32)(graphic->row_bytes - 2) * graphic->height * (PLANES + 1);
-   compact = (DeceptusU16*)((DeceptusU8*)pixels + (DeceptusU32)graphic->row_bytes * graphic->height * PLANES * 2 - compact_bytes);
-   if ((graphic->row_bytes & 1) || !amigaGraphicsSpriteCompact(graphics, graphic, (DeceptusU8*)compact, compact_bytes))
+   if ((graphic->row_bytes & 1) ||
+       !amigaGraphicsSpriteCompact(graphics, graphic, (DeceptusU8*)pixels, (DeceptusU32)(graphic->row_bytes - 2) * graphic->height * (PLANES + 1)))
    {
       return 0;
    }
-   widenBobFrame(graphic, compact, pixels);
+   spreadBobMask(graphic, pixels);
    return 1;
+}
+
+/* folding the offset's low bits with higher ones spreads a room's frames over the hints. */
+static DeceptusU8* spriteHint(const AmigaGraphicsSprite* graphic)
+{
+   return &sprite_hints[((DeceptusU16)(graphic->offset >> 1) ^ (DeceptusU16)(graphic->offset >> 7) ^ graphic->flip) & (SPRITE_HINTS - 1)];
 }
 
 /* the frame's decoded pixels when the arena holds them, else 0. */
 static const DeceptusU16* residentBobPixels(const AmigaGraphicsSprite* graphic)
 {
    DeceptusU16 index;
+   DeceptusU8* hint;
+   hint = spriteHint(graphic);
+   index = *hint;
+   if ((index < sprite_entry_count) && (sprite_entries[index].offset == graphic->offset) && (sprite_entries[index].flip == graphic->flip))
+   {
+      return sprite_entries[index].pixels;
+   }
    for (index = 0; index < sprite_entry_count; ++index)
    {
       if (sprite_entries[index].offset == graphic->offset && sprite_entries[index].flip == graphic->flip)
       {
+         *hint = (DeceptusU8)index;
          return sprite_entries[index].pixels;
       }
    }
    return 0;
-}
-
-static DeceptusU32 bobFrameBytes(const AmigaGraphicsSprite* graphic)
-{
-   return ((DeceptusU32)graphic->row_bytes * graphic->height * PLANES * 2 + 3) & ~3UL;
 }
 
 static const DeceptusU16* bobPixels(const AmigaGraphicsSprite* graphic)
@@ -2300,7 +2309,7 @@ static const DeceptusU16* bobPixels(const AmigaGraphicsSprite* graphic)
    {
       return resident;
    }
-   size = bobFrameBytes(graphic);
+   size = amigaGraphicsSpriteFrameBytes(graphic);
    if (size > NATIVE_SPRITE_BYTES)
    {
       return 0;
@@ -2337,18 +2346,13 @@ static const DeceptusU16* bobPixels(const AmigaGraphicsSprite* graphic)
    {
       return 0;
    }
-   if (graphic->flip)
-   {
-      /* the cpu mirrors the widened frame. */
-      waitBlitter();
-      amigaGraphicsSpriteFlip((DeceptusU8*)pixels, graphic);
-   }
    AMIGA_PERF(amiga_debug[24] += size;)
    sprite_entries[sprite_entry_count].offset = graphic->offset;
    sprite_entries[sprite_entry_count].flip = graphic->flip;
    sprite_entries[sprite_entry_count].pixels = pixels;
    sprite_entries[sprite_entry_count].start = sprite_arena_used;
    sprite_entries[sprite_entry_count].size = size;
+   *spriteHint(graphic) = (DeceptusU8)sprite_entry_count;
    ++sprite_entry_count;
    sprite_arena_used += size;
    return pixels;
@@ -2399,6 +2403,14 @@ static void drawBob(const AmigaNativeBob* bob)
       amiga_debug[30] = 4; /* failure site */
       return;
    }
+   /* found or decoded first: the save blit then runs while the cpu sets up the draw. */
+   sprite = bobPixels(&bob->graphic);
+   if (!sprite)
+   {
+      error = 1;
+      amiga_debug[30] = 5; /* failure site */
+      return;
+   }
    saved = &saved_bobs[draw_buffer][saved_counts[draw_buffer]++];
    saved->bounds = bounds;
    saved->offset = amigaScrollSurfaceOffset(&surface, first, bounds.y, 0);
@@ -2411,16 +2423,9 @@ static void drawBob(const AmigaNativeBob* bob)
    saved->flags = (DeceptusU8)((bob->graphic.flip ? SAVED_FLIP : 0) | (whole ? SAVED_WHOLE : 0));
    copyRows(saved->offset, saved_pixels[draw_buffer] + saved->pixels, words, rows, 0);
    saved_used[draw_buffer] += (DeceptusU16)needed;
-   sprite = bobPixels(&bob->graphic);
-   if (!sprite)
-   {
-      error = 1;
-      amiga_debug[30] = 5; /* failure site */
-      return;
-   }
    /* vertical clips skip whole interleaved lines of pixels and mask. */
-   plane_words = arithMulU16(bob->graphic.row_bytes, (DeceptusU16)(bob->graphic.height * PLANES)) / 2;
-   skip = arithMulU16((DeceptusU16)((bounds.y - bob->y) * PLANES), (DeceptusU16)(bob->graphic.row_bytes / 2));
+   plane_words = arithMulU16((DeceptusU16)(bob->graphic.row_bytes / 2 - 1), (DeceptusU16)(bob->graphic.height * PLANES));
+   skip = arithMulU16((DeceptusU16)((bounds.y - bob->y) * PLANES), (DeceptusU16)(bob->graphic.row_bytes / 2 - 1));
    if (bounds.x != bob->x || bounds.width != bob->graphic.width)
    {
       clippedBobBlit(bob, sprite + skip, sprite + plane_words + skip, &bounds);
@@ -2428,7 +2433,7 @@ static void drawBob(const AmigaNativeBob* bob)
    else
    {
       blitPixels(
-         amigaScrollSurfaceOffset(&surface, tileFloor(bob->x), bounds.y, 0),
+         saved->offset,
          sprite + skip,
          sprite + plane_words + skip,
          bob->graphic.row_bytes / 2,
@@ -2963,14 +2968,14 @@ static __attribute__((noinline)) void hideSpriteBehindBobs(DeceptusI16 x, Decept
       }
       /* bobPixels may wait for the blitter, but the sprite lines need it finished in any case. */
       waitBlitter();
-      words = (DeceptusI16)(bob->graphic.row_bytes / 2);
+      words = (DeceptusI16)(bob->graphic.row_bytes / 2 - 1);
       stride = (DeceptusU16)(words * PLANES);
       plane_words = arithMulU16((DeceptusU16)words, (DeceptusU16)(bob->graphic.height * PLANES));
       for (pair = 0; pair < pairs; ++pair)
       {
          /* the pair's 16 columns from the bob's column on: the mask word there and the next one's
             start. a word outside the row is read but masked away: it lies in the frame's memory or
-            just before it. */
+            just next to it. */
          column = (DeceptusI16)(world_x + (DeceptusI16)pair * 16 - bob->x);
          word = (DeceptusI16)(column >> 4);
          shift = (DeceptusU16)(column & 15);
@@ -4727,7 +4732,7 @@ static LOADING_CODE void decodeRoomFramesWhileLoading(void)
             {
                continue;
             }
-            size = bobFrameBytes(&graphic);
+            size = amigaGraphicsSpriteFrameBytes(&graphic);
             if ((size > NATIVE_SPRITE_BYTES) || (entries + 1 >= SPRITE_ENTRIES) || (used + size > sprite_arena_bytes) ||
                 residentBobPixels(&graphic))
             {

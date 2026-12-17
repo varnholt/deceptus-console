@@ -214,6 +214,11 @@ const DeceptusU16* amigaGraphicsHardwareFrame(const AmigaGraphics* graphics, con
    return graphics->hardware_frames + sprite->offset / 2;
 }
 
+DeceptusU32 amigaGraphicsSpriteFrameBytes(const AmigaGraphicsSprite* sprite)
+{
+   return ((DeceptusU32)(sprite->row_bytes - 2) * sprite->height * AMIGA_NATIVE_PLANES * 2 + 3) & ~3UL;
+}
+
 DeceptusU8 amigaGraphicsSpriteDecode(
    const AmigaGraphics* graphics,
    const AmigaGraphicsSprite* sprite,
@@ -222,49 +227,86 @@ DeceptusU8 amigaGraphicsSpriteDecode(
 )
 {
    DeceptusU32 size, compact;
-   DeceptusU16 row, words, index;
-   DeceptusU16 *output, *first;
-   DeceptusU8* tail;
+   DeceptusU16 row, words, index, copy;
+   DeceptusU16 *mask, *output;
    const DeceptusU16* input;
-   size = (DeceptusU32)sprite->row_bytes * sprite->height * AMIGA_NATIVE_PLANES * 2;
+   size = amigaGraphicsSpriteFrameBytes(sprite);
    compact = (DeceptusU32)(sprite->row_bytes - 2) * sprite->height * (AMIGA_NATIVE_PLANES + 1);
-   tail = destination + size - compact;
-   /* frames are stored without the blitter's zero shift word and with one mask plane. decode them
-      into the tail of the frame, then widen rows front to back. the output never overtakes the
-      unread input: the tail starts h * ((planes - 1) * words + planes + 1) words ahead, a pixel row
-      closes the gap by one word and a mask row by planes * words - words + 1, which leaves at least
-      (planes - 1) * words + 1 words before the last mask row's input. a mask row's later copies
-      repeat its first widened copy, never the input they may overwrite. */
+   /* the colour rows unpack where they stay; the mask rows, unpacked right behind them, spread from
+      the last to the first: a row's copies never reach a row not yet copied. */
    if ((size > capacity) || (sprite->row_bytes & 1) || ((DeceptusU32)destination & 1) ||
-       !amigaGraphicsSpriteCompact(graphics, sprite, tail, compact))
+       !amigaGraphicsSpriteCompact(graphics, sprite, destination, compact))
    {
       return 0;
    }
-   words = sprite->row_bytes / 2;
-   input = (const DeceptusU16*)tail;
-   output = (DeceptusU16*)destination;
-   for (row = sprite->height * AMIGA_NATIVE_PLANES; row; --row)
+   words = sprite->row_bytes / 2 - 1;
+   mask = (DeceptusU16*)destination + (DeceptusU32)sprite->height * AMIGA_NATIVE_PLANES * words;
+   for (row = sprite->height; row--;)
    {
-      for (index = words - 1; index; --index)
+      for (copy = AMIGA_NATIVE_PLANES; copy--;)
       {
-         *output++ = *input++;
-      }
-      *output++ = 0;
-   }
-   for (row = sprite->height; row; --row)
-   {
-      first = output;
-      for (index = words - 1; index; --index)
-      {
-         *output++ = *input++;
-      }
-      *output++ = 0;
-      for (index = (DeceptusU16)(words * (AMIGA_NATIVE_PLANES - 1)); index; --index)
-      {
-         *output++ = *first++;
+         input = mask + (DeceptusU32)row * words;
+         output = mask + ((DeceptusU32)row * AMIGA_NATIVE_PLANES + copy) * words;
+         for (index = 0; index < words; ++index)
+         {
+            output[index] = input[index];
+         }
       }
    }
    return 1;
+}
+
+static DeceptusU8 reverseByte(DeceptusU8 value)
+{
+   value = (DeceptusU8)((value >> 4) | (value << 4));
+   value = (DeceptusU8)(((value & 204) >> 2) | ((value & 51) << 2));
+   return (DeceptusU8)(((value & 170) >> 1) | ((value & 85) << 1));
+}
+
+/* mirrored frames are flipped once when decoded; a table keeps that to one load per byte. */
+static DeceptusU8 reversed[256];
+static DeceptusU8 reversed_ready;
+
+static DeceptusU16 reverseWord(DeceptusU16 value)
+{
+   return (DeceptusU16)(((DeceptusU16)reversed[value & 255] << 8) | reversed[value >> 8]);
+}
+
+/* mirrors each row of `words` words in place: the row's pixels end up left-aligned again, so the
+   `shift` zero bits past the frame's width, now in front, move out. */
+static void mirrorRows(DeceptusU16* row, DeceptusU16 words, DeceptusU16 rows, DeceptusU16 width)
+{
+   DeceptusU16 index, shift, left, right, swap;
+   if (!reversed_ready)
+   {
+      for (index = 0; index < 256; ++index)
+      {
+         reversed[index] = reverseByte((DeceptusU8)index);
+      }
+      reversed_ready = 1;
+   }
+   shift = (DeceptusU16)(words * 16 - width);
+   for (; rows; --rows, row += words)
+   {
+      for (left = 0, right = (DeceptusU16)(words - 1); left < right; ++left, --right)
+      {
+         swap = reverseWord(row[left]);
+         row[left] = reverseWord(row[right]);
+         row[right] = swap;
+      }
+      if (left == right)
+      {
+         row[left] = reverseWord(row[left]);
+      }
+      if (shift)
+      {
+         for (index = 0; index + 1 < words; ++index)
+         {
+            row[index] = (DeceptusU16)((row[index] << shift) | (row[index + 1] >> (16 - shift)));
+         }
+         row[index] = (DeceptusU16)(row[index] << shift);
+      }
+   }
 }
 
 DeceptusU32 amigaGraphicsSpriteCompact(
@@ -282,53 +324,16 @@ DeceptusU32 amigaGraphicsSpriteCompact(
    {
       return 0;
    }
-   return amigaWordLzDecode(source, sprite->bytes, destination, compact) ? compact : 0;
-}
-
-static DeceptusU8 reverseByte(DeceptusU8 value)
-{
-   value = (DeceptusU8)((value >> 4) | (value << 4));
-   value = (DeceptusU8)(((value & 204) >> 2) | ((value & 51) << 2));
-   return (DeceptusU8)(((value & 170) >> 1) | ((value & 85) << 1));
-}
-
-/* mirrored frames are flipped once when decoded; a table keeps that to one load per byte. */
-static DeceptusU8 reversed[256];
-static DeceptusU8 reversed_ready;
-
-void amigaGraphicsSpriteFlip(DeceptusU8* pixels, const AmigaGraphicsSprite* sprite)
-{
-   DeceptusU16 row, left, right, bytes;
-   DeceptusU8 first, last, shift;
-   if (!reversed_ready)
+   if (!amigaWordLzDecode(source, sprite->bytes, destination, compact))
    {
-      for (row = 0; row < 256; ++row)
-      {
-         reversed[row] = reverseByte((DeceptusU8)row);
-      }
-      reversed_ready = 1;
+      return 0;
    }
-   bytes = (sprite->width + 7) / 8;
-   shift = (DeceptusU8)(bytes * 8 - sprite->width);
-   for (row = 0; row < sprite->height * AMIGA_NATIVE_PLANES * 2; ++row)
+   if (sprite->flip)
    {
-      for (left = 0; left < (bytes + 1) / 2; ++left)
-      {
-         right = bytes - left - 1;
-         first = pixels[left];
-         last = pixels[right];
-         pixels[left] = reversed[last];
-         pixels[right] = reversed[first];
-      }
-      if (shift)
-      {
-         for (left = 0; left < bytes; ++left)
-         {
-            pixels[left] = (DeceptusU8)((pixels[left] << shift) | (pixels[left + 1] >> (8 - shift)));
-         }
-      }
-      pixels += sprite->row_bytes;
+      mirrorRows((DeceptusU16*)destination, (DeceptusU16)(sprite->row_bytes / 2 - 1),
+                 (DeceptusU16)(sprite->height * (AMIGA_NATIVE_PLANES + 1)), sprite->width);
    }
+   return compact;
 }
 
 DeceptusU8 amigaGraphicsStormEntries(const AmigaGraphics* graphics, DeceptusU8* entries, DeceptusU8* count)
