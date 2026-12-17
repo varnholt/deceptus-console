@@ -13,7 +13,7 @@ from asset_decode import decode_lz4, unpackbits
 from amiga_room_tiles import PLANES, opening_tiles
 from asset_resources import pack_resources
 from amiga_clip_overrides import apply_plans, plan_clips
-from lz4_block import encode_block
+from amiga_word_lz import encode_block
 
 
 def _indices(planes):
@@ -346,7 +346,7 @@ def hardware_channels(pixels):
 
 def native_sprites(metadata, sprites, mapping=None, sprite_mapping=None, hardware=frozenset(), dithered=frozenset()):
     """Emit blitter frames as interleaved pixels and one mask plane without the blitter's zero shift
-    word, lz4-compressed, and hardware sprite frames apart, uncompressed in channel order
+    word, packed as word LZ blocks (amiga_word_lz), and hardware sprite frames apart, uncompressed in channel order
     (hardware_channels): lz4 gains nothing on them, and the renderer shows them from Chip RAM as
     they are. Returns the metadata, the blitter payload and the hardware payload.
 
@@ -429,7 +429,7 @@ def prepare_native_assets(generated, report):
     from amiga_opening_assets import RESOURCE_NORMAL_BYTES as normal_bank
     generated = Path(generated)
     identity = hashlib.sha256(b''.join(Path(__file__).with_name(name).read_bytes()
-                                     for name in ('amiga_native_assets.py', 'asset_decode.py',
+                                     for name in ('amiga_native_assets.py', 'amiga_word_lz.py', 'asset_decode.py',
                                                   'amiga_room_tiles.py', 'amiga_tiles.py',
                                                   'lz4_block.py', 'asset_resources.py', 'amiga_clip_overrides.py'))
                               + (PALETTE_PINS.read_bytes() if PALETTE_PINS.exists() else b'')).hexdigest()
