@@ -159,6 +159,8 @@ static const DeceptusU16* box_palette;
 #define EDGE_CODE __attribute__((noinline))
 /* the per-picture bookkeeping of bobs left in place: a few hundred cycles, so size wins over speed. */
 #define KEPT_BOB_CODE __attribute__((noinline, optimize("Os")))
+/* once per painted line or strip, not per cell: small and out of line. */
+#define LINE_CODE __attribute__((noinline, optimize("Os")))
 static DeceptusU16 box_page = BOX_NO_PAGE;
 static DeceptusU8 box_visible;
 /* the page being prepared (BOX_NO_PAGE: none), the step it reached and the template decoded in the
@@ -1334,20 +1336,147 @@ static LOADING_CODE void fillRoomImage(void)
 }
 #endif
 
-/* cells left up to right (exclusive) of map row y. each is one blit whose constant registers stay
-   set for the whole run, with the ring offset stepped instead of recomputed. runs a clip may cover,
-   and cells outside the map or across the ring's end, go through paintTile. */
+/* bit n set: a clip's rectangle covers the cell n steps from x, y along the row (down 0) or the
+   column (down 1); count at most 32. the union of all clip rectangles is far larger than the clips
+   in rooms whose clips lie apart. */
+static LINE_CODE DeceptusU32 clippedCells(DeceptusI16 x, DeceptusI16 y, DeceptusI16 count, DeceptusU8 down)
+{
+   const AmigaTileClip *clip, *end;
+   DeceptusI16 start, first, last;
+   DeceptusU32 cells;
+   cells = 0;
+   start = down ? y : x;
+   end = clips + graphics->clip_count;
+   for (clip = clips; clip != end; ++clip)
+   {
+      if (down ? (DeceptusU16)(x - clip->column) >= clip->columns : (DeceptusU16)(y - clip->row) >= clip->rows)
+      {
+         continue;
+      }
+      first = down ? clip->row : clip->column;
+      last = (DeceptusI16)(first + (DeceptusI16)(down ? clip->rows : clip->columns));
+      first = first > start ? first : start;
+      last = last < start + count ? last : start + count;
+      if (first < last)
+      {
+         cells |= ((((DeceptusU32)2 << (last - first - 1)) - 1) << (first - start));
+      }
+   }
+   return cells;
+}
+
+/* bit n set: first + n lies outside 0 up to size (count at most 32). */
+static LINE_CODE DeceptusU32 outsideCells(DeceptusI16 first, DeceptusI16 count, DeceptusI16 size)
+{
+   DeceptusU32 cells;
+   cells = 0;
+   if (first < 0)
+   {
+      cells = first <= -32 ? ~(DeceptusU32)0 : ((DeceptusU32)1 << -first) - 1;
+   }
+   if (first + count > size)
+   {
+      cells |= first >= size ? ~(DeceptusU32)0 : ~(((DeceptusU32)1 << (size - first)) - 1);
+   }
+   return cells;
+}
+
+/* the cached static cell id to the page at destination: one blit whose constant registers stay set
+   for runs of them. */
+static void blitPlainCell(DeceptusU16* destination, DeceptusU16 id)
+{
+   const DeceptusU16* pixels;
+   DeceptusU16 slot;
+   slot = plain_cells.slot_of[id];
+   pixels = slot ? plain_cells.pixels + (DeceptusU32)slot * CELL_WORDS : plainCell(id);
+   waitBlitter();
+   if (blit_setup != 1)
+   {
+      hardware->bltcon0 = SRCA | DEST | A_TO_D;
+      hardware->bltcon1 = 0;
+      hardware->bltafwm = hardware->bltalwm = 65535U;
+      hardware->bltamod = hardware->bltbmod = 0;
+      hardware->bltcmod = hardware->bltdmod = (SURFACE_COLUMNS - 1) * 2;
+      blit_setup = 1;
+   }
+   hardware->bltapt = (APTR)pixels;
+   hardware->bltdpt = destination;
+   hardware->bltsize = (CELL_WORDS << 6) | 1;
+   cell_blit_source = pixels;
+}
+
+/* count cells from map cell x, y along its row (down 0) or its column (down 1); at most 32, a line
+   never exceeds the surface. each is one blit whose constant registers stay set for the whole line,
+   with the ring offset stepped instead of recomputed. cells a clip covers, cells outside the map and
+   cells across the ring's end go through paintTile. painted as one-cell runs, a column paid a run's
+   setup per cell: several times the blit. */
+static __attribute__((noinline, noclone)) DeceptusU8
+paintCells(void* context, DeceptusI16 x, DeceptusI16 y, DeceptusI16 count, DeceptusU8 down)
+{
+   DeceptusU32 slow;
+   DeceptusU16 offset, offset_step, id_step, *page;
+   const DeceptusU16* ids;
+   DeceptusI16 right, bottom;
+   right = down ? x + 1 : x + count;
+   bottom = down ? y + count : y + 1;
+   slow = 0;
+   if (((y < cover_bottom[0]) && (bottom > cover_top[0]) && (x < cover_right[0]) && (right > cover_left[0])) ||
+       ((y < cover_bottom[1]) && (bottom > cover_top[1]) && (x < cover_right[1]) && (right > cover_left[1])))
+   {
+      slow = clippedCells(x, y, count, down);
+   }
+   if ((DeceptusU16)(down ? x : y) >= (down ? tiles->columns : tiles->rows))
+   {
+      slow = ~(DeceptusU32)0;
+   }
+   slow |= down ? outsideCells(y, count, (DeceptusI16)tiles->rows) : outsideCells(x, count, (DeceptusI16)tiles->columns);
+   AMIGA_PERF(amiga_debug[23] += (DeceptusU16)count;)
+   offset = amigaScrollSurfaceOffset(&surface, x, y * 16, 0);
+   offset_step = down ? SURFACE_COLUMNS * CELL_WORDS : 1;
+   id_step = down ? tiles->columns : 1;
+   ids = (const DeceptusU16*)(tiles->bytes + tiles->color_map) + (DeceptusI32)y * tiles->columns + x;
+   page = pages[draw_buffer];
+   for (; count; --count, ids += id_step, slow >>= 1)
+   {
+      if ((slow & 1) || (offset < FETCH_WORDS) || (offset >= SURFACE_WORDS - (CELL_WORDS - 1) * SURFACE_COLUMNS))
+      {
+         AMIGA_PERF(--amiga_debug[23];) /* paintTile counts itself */
+         if (!paintTile(context, x, y))
+         {
+            return 0;
+         }
+      }
+      else
+      {
+         blitPlainCell(page + offset, *ids);
+      }
+      offset += offset_step;
+      if (offset >= SURFACE_WORDS)
+      {
+         offset -= SURFACE_WORDS;
+      }
+      if (down)
+      {
+         ++y;
+      }
+      else
+      {
+         ++x;
+      }
+   }
+   return 1;
+}
+
+/* cells left up to right (exclusive) of map row y. */
 static DeceptusU8 paintRun(void* context, DeceptusI16 left, DeceptusI16 right, DeceptusI16 y)
 {
-   DeceptusU16 offset, slot, *page;
-   const DeceptusU16 *ids, *slot_of, *pixels;
+#ifdef ROOM_IMAGE
    DeceptusI16 x;
    DeceptusU8 covered;
-   covered = ((y >= cover_top[0]) && (y < cover_bottom[0]) && (left < cover_right[0]) && (right > cover_left[0])) ||
-             ((y >= cover_top[1]) && (y < cover_bottom[1]) && (left < cover_right[1]) && (right > cover_left[1]));
-#ifdef ROOM_IMAGE
    if (room_image_ready && (y >= 0) && (y < (DeceptusI16)tiles->rows))
    {
+      covered = ((y >= cover_top[0]) && (y < cover_bottom[0]) && (left < cover_right[0]) && (right > cover_left[0])) ||
+                ((y >= cover_top[1]) && (y < cover_bottom[1]) && (left < cover_right[1]) && (right > cover_left[1]));
       /* cells beside the map (blank) go through paintTile, the rest comes from the image. */
       for (x = left; (x < right) && (x < 0); ++x)
       {
@@ -1368,54 +1497,31 @@ static DeceptusU8 paintRun(void* context, DeceptusI16 left, DeceptusI16 right, D
       return (left >= right) || paintImageRun(left, right, y, covered);
    }
 #endif
-   if ((left < 0) || (y < 0) || (right > (DeceptusI16)tiles->columns) || (y >= (DeceptusI16)tiles->rows) || covered)
+   return paintCells(context, left, y, right - left, 0);
+}
+
+/* the scroll strips: wide blocks row by row, narrow ones (the exposed columns) column by column. the
+   room image copies whole rows, so with it columns go cell by cell. */
+static LINE_CODE DeceptusU8 paintBlock(void* context, DeceptusI16 left, DeceptusI16 right, DeceptusI16 top, DeceptusI16 bottom)
+{
+   DeceptusI16 x, y;
+   DeceptusU8 by_column;
+   by_column = right - left < bottom - top;
+#ifdef ROOM_IMAGE
+   by_column = by_column && !room_image_ready;
+#endif
+   for (x = left; by_column && (x < right); ++x)
    {
-      for (x = left; x < right; ++x)
+      if (!paintCells(context, x, top, bottom - top, 1))
       {
-         if (!paintTile(context, x, y))
-         {
-            return 0;
-         }
+         return 0;
       }
-      return 1;
    }
-   AMIGA_PERF(amiga_debug[23] += (DeceptusU16)(right - left);)
-   offset = amigaScrollSurfaceOffset(&surface, left, y * 16, 0);
-   ids = (const DeceptusU16*)(tiles->bytes + tiles->color_map) + (DeceptusU32)(DeceptusU16)y * tiles->columns + (DeceptusU16)left;
-   page = pages[draw_buffer];
-   slot_of = plain_cells.slot_of;
-   for (x = left; x < right; ++x, ++ids)
+   for (y = top; !by_column && (y < bottom); ++y)
    {
-      if ((offset < FETCH_WORDS) || (offset >= SURFACE_WORDS - (CELL_WORDS - 1) * SURFACE_COLUMNS))
+      if (!paintRun(context, left, right, y))
       {
-         AMIGA_PERF(--amiga_debug[23];) /* paintTile counts itself */
-         if (!paintTile(context, x, y))
-         {
-            return 0;
-         }
-      }
-      else
-      {
-         slot = slot_of[*ids];
-         pixels = slot ? plain_cells.pixels + (DeceptusU32)slot * CELL_WORDS : plainCell(*ids);
-         waitBlitter();
-         if (blit_setup != 1)
-         {
-            hardware->bltcon0 = SRCA | DEST | A_TO_D;
-            hardware->bltcon1 = 0;
-            hardware->bltafwm = hardware->bltalwm = 65535U;
-            hardware->bltamod = hardware->bltbmod = 0;
-            hardware->bltcmod = hardware->bltdmod = (SURFACE_COLUMNS - 1) * 2;
-            blit_setup = 1;
-         }
-         hardware->bltapt = (APTR)pixels;
-         hardware->bltdpt = page + offset;
-         hardware->bltsize = (CELL_WORDS << 6) | 1;
-         cell_blit_source = pixels;
-      }
-      if (++offset == SURFACE_WORDS)
-      {
-         offset = 0;
+         return 0;
       }
    }
    return 1;
@@ -4654,7 +4760,7 @@ static LOADING_CODE void paintOtherPageWhileLoading(void)
    for (draw_buffer = nextPage(drawn); draw_buffer != drawn; draw_buffer = nextPage(draw_buffer))
    {
       windows[draw_buffer].valid = 0;
-      if (amigaScrollSurfaceVisitRuns(&surface, &windows[draw_buffer], camera_x, camera_y, paintRun, 0))
+      if (amigaScrollSurfaceVisitBlocks(&surface, &windows[draw_buffer], camera_x, camera_y, paintBlock, 0))
       {
          /* the same window as the drawn page: its foreground list holds every cell to repaint, and
             repainting a masked cell over the same base gives the same pixels. */
@@ -4783,7 +4889,7 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    saved_used[draw_buffer] = 0;
    listKeptBobs();
    AMIGA_PERF(amigaPerfPhase(13);) /* bob restore */
-   if (!amigaScrollSurfaceVisitRuns(&surface, &windows[draw_buffer], camera_x, camera_y, paintRun, 0))
+   if (!amigaScrollSurfaceVisitBlocks(&surface, &windows[draw_buffer], camera_x, camera_y, paintBlock, 0))
    {
       return 0;
    }

@@ -128,43 +128,54 @@ DeceptusU8 amigaScrollSurfaceVisit(
    return 1;
 }
 
-DeceptusU8 amigaScrollSurfaceVisitRuns(
+/* once per picture: small rather than fast. */
+__attribute__((optimize("Os"))) DeceptusU8 amigaScrollSurfaceVisitBlocks(
    const AmigaScrollSurface* surface,
    AmigaScrollWindow* window,
    DeceptusI16 camera_x,
    DeceptusI16 camera_y,
-   AmigaScrollRunVisitor visitor,
+   AmigaScrollBlockVisitor visitor,
    void* context
 )
 {
-   DeceptusI16 first_x, first_y, y, height, left, right;
+   DeceptusI16 first_x, first_y, height, right, top, bottom, left_column, right_column;
    first_x = tileFloor(camera_x) - 1;
    first_y = tileFloor(camera_y);
    height = surface->height / 16;
+   right = first_x + (DeceptusI16)surface->columns;
    if (window->valid && first_x == window->column && first_y == window->row)
    {
       return 1;
    }
-   for (y = first_y; y < first_y + height; ++y)
+   /* the rows both windows hold, top up to bottom; without any, the rows from bottom on are the whole
+      window. */
+   top = first_y;
+   bottom = first_y;
+   if (window->valid)
    {
-      left = first_x;
-      right = first_x + (DeceptusI16)surface->columns;
-      if (window->valid && y >= window->row && y < window->row + height)
+      top = window->row > first_y ? window->row : first_y;
+      bottom = window->row + height < first_y + height ? window->row + height : first_y + height;
+      if (top >= bottom)
       {
-         if (first_x < window->column)
-         {
-            right = right < window->column ? right : window->column;
-         }
-         else
-         {
-            left = window->column + (DeceptusI16)surface->columns > left ? window->column + (DeceptusI16)surface->columns : left;
-         }
+         top = bottom = first_y;
       }
-      if (left < right && !visitor(context, left, right, y))
-      {
-         window->valid = 0;
-         return 0;
-      }
+   }
+   left_column = first_x;
+   right_column = right;
+   if (first_x < window->column)
+   {
+      right_column = right < window->column ? right : window->column;
+   }
+   else
+   {
+      left_column = window->column + (DeceptusI16)surface->columns > first_x ? window->column + (DeceptusI16)surface->columns : first_x;
+   }
+   if (((first_y < top) && !visitor(context, first_x, right, first_y, top)) ||
+       ((top < bottom) && (left_column < right_column) && !visitor(context, left_column, right_column, top, bottom)) ||
+       ((bottom < first_y + height) && !visitor(context, first_x, right, bottom, first_y + height)))
+   {
+      window->valid = 0;
+      return 0;
    }
    window->column = first_x;
    window->row = first_y;
