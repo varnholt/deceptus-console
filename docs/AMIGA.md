@@ -141,14 +141,18 @@ leave 24 KiB of resource-bank headroom beyond the largest decoded sprite;
 rooms whose base data already exceeds that target retain their smaller budget.
 Missing offline mirrors do not omit sprites or change gameplay.
 
-The streamed renderer decodes a compact frame (no zero shift word, one mask
-plane) by LZ4 into the end of its arena slot, then lets the blitter widen it into
-the blit layout: a zero word per row and the mask repeated per plane. That copy
-was about 60% of a frame's decode time on the CPU (room 20: 26,000 of 44,000
-lines); a new cannon frame now costs about 270 lines instead of 460. The blits
-read one word past each row and clear it with the last-word mask; their output
-matches the CPU widening byte for byte. Frames too tall for one blit keep the CPU
-route.
+The streamed renderer keeps decoded frames as they are stored, without the
+blitter's zero shift word: the colour rows unpack (word LZ) straight into their
+arena slot, and the blitter only repeats each mask row once per plane. A bob blit
+reads one word past each row (modulo -2) and clears it with the last-word mask;
+where the mask is clear the background stays, whatever that pixel word holds.
+Without the zero word a frame takes a third less arena (half for a 16-pixel
+frame), so more of a room's frames stay decoded and fewer are unpacked during
+play. A left-facing frame is mirrored while it is still compact (five rows per
+line instead of eight, a word at a time). The arena finds a frame through a small
+hash of its offset before searching all entries, and a bob's background save
+runs while the CPU sets up its draw. Frames too tall for one blit are decoded on
+the CPU into the same layout.
 
 The streamed renderer's hardware-sprite player mirrors a left-facing frame while
 decoding it into the sprite frame cache. After the mirror, the row's padding

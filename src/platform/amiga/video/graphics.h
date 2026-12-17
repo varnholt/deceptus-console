@@ -57,6 +57,10 @@ DeceptusU8 amigaGraphicsClip(const AmigaGraphics* graphics, DeceptusU16 index, A
 DeceptusU8 amigaGraphicsSpriteInfo(const AmigaGraphics* graphics, DeceptusU16 resource, DeceptusU8 flip, AmigaGraphicsSprite* sprite);
 /* the same for a frame record amigaGraphicsInit accepted, without its checks (resource below AMIGA_GRAPHICS_RESOURCES). */
 DeceptusU8 amigaGraphicsAcceptedSpriteInfo(const AmigaGraphics* graphics, DeceptusU16 resource, DeceptusU8 flip, AmigaGraphicsSprite* sprite);
+/* a decoded blitter frame: for every line its colour rows, then for every line its mask row once
+   per plane, each row (row_bytes - 2) bytes. the blitter's zero shift word is not stored: a blit
+   reads one word past each row and masks it away. returns the frame's bytes, long-aligned. */
+DeceptusU32 amigaGraphicsSpriteFrameBytes(const AmigaGraphicsSprite* sprite);
 DeceptusU8 amigaGraphicsSpriteDecode(
    const AmigaGraphics* graphics,
    const AmigaGraphicsSprite* sprite,
@@ -67,13 +71,13 @@ DeceptusU8 amigaGraphicsSpriteDecode(
    (planes 0-1, then planes 2-3), each height lines of two words, one channel after another.
    0 when the frame is no hardware frame or lies outside the hardware frames. */
 const DeceptusU16* amigaGraphicsHardwareFrame(const AmigaGraphics* graphics, const AmigaGraphicsSprite* sprite);
-void amigaGraphicsSpriteFlip(DeceptusU8* pixels, const AmigaGraphicsSprite* sprite);
 /* the frame records in place, AMIGA_GRAPHICS_RECORD_BYTES apart in the order resources[] indexes:
    each holds a frame as amigaGraphicsAcceptedSpriteInfo returns it facing right (flip 0). */
 #define AMIGA_GRAPHICS_RECORD_BYTES 28
 const DeceptusU8* amigaGraphicsFrameRecords(const AmigaGraphics* graphics);
 /* a compact native frame as stored: `planes` colour rows per line for every line, then one mask
-   row per line, each (row_bytes - 2) bytes, unmirrored. returns its byte size, 0 on failure. */
+   row per line, each (row_bytes - 2) bytes, mirrored when sprite->flip is set (decoding a mirrored
+   frame flips these 5 rows per line, not the 8 of the widened frame). returns its byte size, 0 on failure. */
 DeceptusU32 amigaGraphicsSpriteCompact(
    const AmigaGraphics* graphics,
    const AmigaGraphicsSprite* sprite,
