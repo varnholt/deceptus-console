@@ -192,16 +192,16 @@ static DeceptusU8 loadTileGraphics(DeceptusU8 room, DeceptusU8 sword)
    }
    if (sprite_bytes > available)
    {
-      /* split only at an independent compressed block boundary. hardware frames (flag bit 0) lie in
-         their own payload: their ends are no boundaries of this one. */
+      /* split only at an independent compressed block boundary. hardware frames (their mark at byte
+         23 of the record, graphics.c) lie in their own payload: their ends are no boundaries of this one. */
       split = 0;
       for (index = 0; index < nativeWord(normal + 10); ++index)
       {
-         if (nativeLong(normal + table + index * 28 + 20) & 1)
+         if (normal[table + index * 28 + 23])
          {
             continue;
          }
-         end = nativeLong(normal + table + index * 28 + 12) + nativeLong(normal + table + index * 28 + 16);
+         end = nativeLong(normal + table + index * 28 + 14) + nativeLong(normal + table + index * 28 + 18);
          if (end <= available && end > split)
          {
             split = end;

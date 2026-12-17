@@ -32,6 +32,7 @@ OPENING_SOURCES = (
     'src/platform/amiga/opening.c', 'src/platform/amiga/video/opening_streamed.c',
     'src/platform/amiga/video/opening_ui.c', 'src/platform/amiga/video/roomlabel.c',
     'src/platform/amiga/video/scrollsurface.c', 'src/platform/amiga/video/ropecache.c',
+    'src/platform/amiga/video/bobrequest.S',
 )
 
 
@@ -138,7 +139,7 @@ def native_chip_scratch(folder, basename):
         table = struct.unpack_from('>I', metadata, 40)[0]
         split = 0
         for index in range(struct.unpack_from('>H', metadata, 10)[0]):
-            offset, size = struct.unpack_from('>2I', metadata, table + index * 28 + 12)
+            offset, size = struct.unpack_from('>2I', metadata, table + index * 28 + 14)
             if split < offset + size <= available:
                 split = offset + size
     # the hardware frames lie first in Chip RAM, the spilled sprite tail after them.

@@ -1,22 +1,26 @@
 #include "graphics.h"
+#include <stddef.h>
 #include <string.h>
 #include "../system/wordlz.h"
 #include "amiga_native_assets.h"
 
-/* the flags a frame record carries (HARDWARE_SPRITE_FLAG and EMPTY_SPRITE_FLAG, tools/amiga_native_assets.py). */
-#define SPRITE_HARDWARE_FLAG 1UL
-#define SPRITE_EMPTY_FLAG 2UL
-/* a frame record: 14 big-endian words, read in place (the table starts at an even address). */
-#define SPRITE_RECORD_BYTES 28
-#define RECORD_TRIM_X 1
-#define RECORD_FLIP_TRIM_X 2
-#define RECORD_TRIM_Y 3
-#define RECORD_WIDTH 4
-#define RECORD_HEIGHT 5
-#define RECORD_OFFSET 6
-#define RECORD_BYTES 8
-#define RECORD_FLAGS 10
-#define RECORD_UNUSED 12
+/* a frame record (tools/amiga_native_assets.py): the resource word, then the frame as the renderer
+   uses it, an AmigaGraphicsSprite facing right, read in place (the table starts at an even address),
+   and an unused word. */
+#define SPRITE_RECORD_BYTES AMIGA_GRAPHICS_RECORD_BYTES
+#define RECORD_FRAME 2
+#define RECORD_UNUSED 26
+
+/* the records hold the structure's big-endian image. */
+typedef char FrameRecordLayout[(offsetof(AmigaGraphicsSprite, trim_x) == 0 && offsetof(AmigaGraphicsSprite, flip_trim_x) == 2 &&
+                                offsetof(AmigaGraphicsSprite, trim_y) == 4 && offsetof(AmigaGraphicsSprite, width) == 6 &&
+                                offsetof(AmigaGraphicsSprite, height) == 8 && offsetof(AmigaGraphicsSprite, row_bytes) == 10 &&
+                                offsetof(AmigaGraphicsSprite, offset) == 12 && offsetof(AmigaGraphicsSprite, bytes) == 16 &&
+                                offsetof(AmigaGraphicsSprite, flip) == 20 && offsetof(AmigaGraphicsSprite, hardware) == 21 &&
+                                offsetof(AmigaGraphicsSprite, empty) == 22 && sizeof(AmigaGraphicsSprite) == 24 &&
+                                RECORD_FRAME + sizeof(AmigaGraphicsSprite) == RECORD_UNUSED)
+                                  ? 1
+                                  : -1];
 
 static DeceptusU16 readWord(const DeceptusU8* bytes)
 {
@@ -39,7 +43,7 @@ DeceptusU8 amigaGraphicsInit(AmigaGraphics* graphics, const DeceptusU8* world, D
    AmigaGraphicsSprite sprite;
    memset(graphics, 0, sizeof(*graphics));
    if (!world || !frames->sprites || (world_size < 48) || (world[0] != 'A') || (world[1] != 'N') || (world[2] != '0') ||
-       (world[3] != '3') || (frames->first_size > frames->sprite_size) || ((frames->first_size < frames->sprite_size) && !frames->tail) ||
+       (world[3] != '4') || (frames->first_size > frames->sprite_size) || ((frames->first_size < frames->sprite_size) && !frames->tail) ||
        (frames->hardware_size && !frames->hardware) || (readLong(world + 44) != frames->sprite_size))
    {
       return 0;
@@ -123,29 +127,20 @@ DeceptusU8 amigaGraphicsClip(const AmigaGraphics* graphics, DeceptusU16 index, A
           (!clip->durations || worldRange(graphics, clip->durations, (DeceptusU32)clip->frames * 2));
 }
 
-static const DeceptusU16* spriteRecord(const AmigaGraphics* graphics, DeceptusU16 index)
+static const DeceptusU8* spriteRecord(const AmigaGraphics* graphics, DeceptusU16 index)
 {
-   return (const DeceptusU16*)(graphics->world + graphics->sprite_table + (DeceptusU32)index * SPRITE_RECORD_BYTES);
+   return graphics->world + graphics->sprite_table + (DeceptusU32)index * SPRITE_RECORD_BYTES;
 }
 
-static void decodeSpriteRecord(const DeceptusU16* record, DeceptusU8 flip, AmigaGraphicsSprite* sprite)
+static void decodeSpriteRecord(const DeceptusU8* record, DeceptusU8 flip, AmigaGraphicsSprite* sprite)
 {
-   sprite->trim_x = (DeceptusI16)record[RECORD_TRIM_X];
-   sprite->flip_trim_x = (DeceptusI16)record[RECORD_FLIP_TRIM_X];
-   sprite->trim_y = (DeceptusI16)record[RECORD_TRIM_Y];
-   sprite->width = record[RECORD_WIDTH];
-   sprite->height = record[RECORD_HEIGHT];
-   sprite->row_bytes = (DeceptusU16)(((sprite->width + 15) / 16 + 1) * 2);
-   sprite->offset = *(const DeceptusU32*)(record + RECORD_OFFSET);
-   sprite->bytes = *(const DeceptusU32*)(record + RECORD_BYTES);
-   sprite->hardware = (DeceptusU8)((*(const DeceptusU32*)(record + RECORD_FLAGS) & SPRITE_HARDWARE_FLAG) != 0);
-   sprite->empty = (DeceptusU8)((*(const DeceptusU32*)(record + RECORD_FLAGS) & SPRITE_EMPTY_FLAG) != 0);
+   memcpy(sprite, record + RECORD_FRAME, sizeof(*sprite));
    sprite->flip = flip;
 }
 
 DeceptusU8 amigaGraphicsSpriteInfo(const AmigaGraphics* graphics, DeceptusU16 resource, DeceptusU8 flip, AmigaGraphicsSprite* sprite)
 {
-   const DeceptusU16* record;
+   const DeceptusU8* record;
    DeceptusU32 size;
    DeceptusU16 index;
    if (resource >= AMIGA_GRAPHICS_RESOURCES)
@@ -159,17 +154,24 @@ DeceptusU8 amigaGraphicsSpriteInfo(const AmigaGraphics* graphics, DeceptusU16 re
       return 0;
    }
    record = spriteRecord(graphics, index);
-   /* frames are stored unmirrored and mirrored when cached; the third word holds flags instead. */
-   if ((*(const DeceptusU32*)(record + RECORD_UNUSED) != 0) ||
-       ((*(const DeceptusU32*)(record + RECORD_FLAGS) & ~(SPRITE_HARDWARE_FLAG | SPRITE_EMPTY_FLAG)) != 0))
+   decodeSpriteRecord(record, 0, sprite);
+   /* frames are stored unmirrored (facing 0) and mirrored when cached. */
+   if ((readWord(record + RECORD_UNUSED) != 0) || sprite->flip || (sprite->hardware > 1) || (sprite->empty > 1) ||
+       (sprite->hardware && sprite->empty) || record[RECORD_FRAME + sizeof(*sprite) - 1] ||
+       (sprite->row_bytes != (DeceptusU16)(((sprite->width + 15) / 16 + 1) * 2)))
    {
       return 0;
    }
-   decodeSpriteRecord(record, flip, sprite);
+   sprite->flip = flip;
    /* hardware frames lie in their own payload. */
    size = sprite->hardware ? graphics->hardware_size : graphics->sprite_size;
    return sprite->bytes && sprite->width && sprite->height && (sprite->width <= 256) && (sprite->height <= 256) &&
           (sprite->offset <= size) && (sprite->bytes <= size - sprite->offset);
+}
+
+const DeceptusU8* amigaGraphicsFrameRecords(const AmigaGraphics* graphics)
+{
+   return graphics->world + graphics->sprite_table + RECORD_FRAME;
 }
 
 /* a frame record amigaGraphicsInit accepted, without repeating its checks: the per-picture path. */
