@@ -56,10 +56,20 @@ static const DeceptusU16* ropeShares(DeceptusU8 index, const DeceptusGrabRope* r
    return found->shares;
 }
 
-/* origin + offset * share / SHARE_ONE. */
+/* origin + offset * share / SHARE_ONE; the product as grabRopeProduct finds it, inline: every node
+   of a moving rope takes two each tick. */
 static DeceptusFixed alongLine(DeceptusFixed origin, DeceptusI32 offset, DeceptusU16 share)
 {
-   return (DeceptusFixed)(origin + (grabRopeProduct(offset, share) >> SHARE_BITS));
+   DeceptusI32 product;
+   if ((offset >= -32768L) && (offset <= 32767L) && (share <= 32767U))
+   {
+      product = arithMulS16((DeceptusI16)offset, (DeceptusI16)share);
+   }
+   else
+   {
+      product = offset * (DeceptusI32)share;
+   }
+   return (DeceptusFixed)(origin + (product >> SHARE_BITS));
 }
 
 static DeceptusI16 limitedSpeed(DeceptusI16 speed)

@@ -655,9 +655,13 @@ static void copyRows(DeceptusU16 offset, DeceptusU16* linear, DeceptusU16 width,
       {
          repairGuardAfter(offset, last, width);
       }
-      linear += (DeceptusU32)count * width;
-      offset = ringAdvance(offset, count);
       rows -= count;
+      if (!rows)
+      {
+         break;
+      }
+      linear += arithMulU16(count, width);
+      offset = ringAdvance(offset, count);
    }
    /* a restore is followed by cpu painting; a save only by blits, which wait for it. */
    if (restore)
@@ -701,13 +705,18 @@ static void blitPixels(
       hardware->bltsize = (count << 6) | words;
       last = offset + (count - 1) * SURFACE_COLUMNS;
       repairGuardAfter(offset, last, words);
-      pixels += (DeceptusU32)count * (words - guard_word);
+      rows -= count;
+      if (!rows)
+      {
+         break;
+      }
+      /* a 16-bit product: as a 32-bit one gcc calls its library multiply, once per blit. */
+      pixels += arithMulU16(count, (DeceptusU16)(words - guard_word));
       if (mask)
       {
-         mask += (DeceptusU32)count * (words - guard_word);
+         mask += arithMulU16(count, (DeceptusU16)(words - guard_word));
       }
       offset = ringAdvance(offset, count);
-      rows -= count;
    }
 }
 
