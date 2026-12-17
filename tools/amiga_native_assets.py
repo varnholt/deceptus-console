@@ -397,13 +397,17 @@ def native_sprites(metadata, sprites, mapping=None, sprite_mapping=None, hardwar
     payload, relocated = pack_resources(native, native_spans) if native_spans else (b'', [])
     hardware_payload, hardware_relocated = pack_resources(channels, channel_spans) if channel_spans else (b'', [])
     result = bytearray(metadata)
-    result[:4] = b'AN03'
+    result[:4] = b'AN04'
     relocated, hardware_relocated = iter(relocated), iter(hardware_relocated)
     for index, flag in enumerate(flags):
-        # the third word marks frames drawn by sprite DMA, whose offset is into the hardware payload,
-        # and empty blitter frames.
+        # after the resource, each record is the renderer's frame description as it uses it
+        # (AmigaGraphicsSprite in src/platform/amiga/video/graphics.h): trims, size, row bytes, the
+        # offset into the blitter payload or, for frames drawn by sprite DMA, into the hardware
+        # payload, the stored size, then the facing (0), the hardware and empty marks and a pad byte.
+        width, = struct.unpack_from('>H', metadata, table + index * 28 + 8)
         offset, size = next(hardware_relocated if flag & HARDWARE_SPRITE_FLAG else relocated)
-        struct.pack_into('>4I', result, table + index * 28 + 12, offset, size, flag, 0)
+        struct.pack_into('>H2I4BH', result, table + index * 28 + 12, ((width + 15) // 16 + 1) * 2, offset, size, 0,
+                         1 if flag & HARDWARE_SPRITE_FLAG else 0, 1 if flag & EMPTY_SPRITE_FLAG else 0, 0, 0)
     struct.pack_into('>I', result, 44, len(payload))
     return bytes(result), payload, hardware_payload
 

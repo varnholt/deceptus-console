@@ -4,7 +4,7 @@
 
 #define AMIGA_GRAPHICS_RESOURCES 1246
 
-/* a room's frame and clip tables (format AN03): blitter frames are stored without the blitter's zero
+/* a room's frame and clip tables (format AN04): blitter frames are stored without the blitter's zero
    shift word and with one mask plane, unmirrored. hardware sprite frames lie apart in Chip RAM,
    uncompressed in channel order (see amigaGraphicsHardwareFrame). */
 typedef struct AmigaGraphics
@@ -68,6 +68,10 @@ DeceptusU8 amigaGraphicsSpriteDecode(
    0 when the frame is no hardware frame or lies outside the hardware frames. */
 const DeceptusU16* amigaGraphicsHardwareFrame(const AmigaGraphics* graphics, const AmigaGraphicsSprite* sprite);
 void amigaGraphicsSpriteFlip(DeceptusU8* pixels, const AmigaGraphicsSprite* sprite);
+/* the frame records in place, AMIGA_GRAPHICS_RECORD_BYTES apart in the order resources[] indexes:
+   each holds a frame as amigaGraphicsAcceptedSpriteInfo returns it facing right (flip 0). */
+#define AMIGA_GRAPHICS_RECORD_BYTES 28
+const DeceptusU8* amigaGraphicsFrameRecords(const AmigaGraphics* graphics);
 /* a compact native frame as stored: `planes` colour rows per line for every line, then one mask
    row per line, each (row_bytes - 2) bytes, unmirrored. returns its byte size, 0 on failure. */
 DeceptusU32 amigaGraphicsSpriteCompact(

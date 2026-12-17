@@ -12,6 +12,7 @@
 #include "amiga_message_box.h"
 #include "amiga_native_assets.h"
 #include "amiga_opening_assets.h"
+#include "bobrequest.h"
 #include "deceptus/appearance.h"
 #include "opening_ui.h"
 #include "roomlabel.h"
@@ -1767,8 +1768,48 @@ static void markAnimatedCells(void)
 }
 
 /* the room's widest reach of any sprite frame from its anchor: an anchor outside the screen by more
-   than this cannot show any frame, so requestBob skips the metadata read for it. */
+   than this cannot show any frame, so a request skips the metadata read for it. */
 static DeceptusI16 reach_left, reach_right, reach_top, reach_bottom;
+
+/* the assembler reads these structures by offset. */
+typedef char BobRequestLayout[(offsetof(AmigaBobRequests, next) == BOB_REQUEST_NEXT && offsetof(AmigaBobRequests, end) == BOB_REQUEST_END &&
+                               offsetof(AmigaBobRequests, full) == BOB_REQUEST_FULL && offsetof(AmigaBobRequests, x_min) == BOB_REQUEST_X_MIN &&
+                               offsetof(AmigaBobRequests, x_max) == BOB_REQUEST_X_MAX && offsetof(AmigaBobRequests, y_min) == BOB_REQUEST_Y_MIN &&
+                               offsetof(AmigaBobRequests, y_max) == BOB_REQUEST_Y_MAX &&
+                               offsetof(AmigaBobRequests, camera_x) == BOB_REQUEST_CAMERA_X &&
+                               offsetof(AmigaBobRequests, camera_y) == BOB_REQUEST_CAMERA_Y &&
+                               offsetof(AmigaBobRequests, indices) == BOB_REQUEST_INDICES &&
+                               offsetof(AmigaBobRequests, records) == BOB_REQUEST_RECORDS &&
+                               offsetof(AmigaBobRequests, hardware) == BOB_REQUEST_HARDWARE &&
+                               offsetof(AmigaBobRequests, front) == BOB_REQUEST_FRONT &&
+                               offsetof(AmigaBobRequests, hardware_used) == BOB_REQUEST_HARDWARE_USED &&
+                               offsetof(AmigaBobRequests, families) == BOB_REQUEST_FAMILIES &&
+                               AMIGA_GRAPHICS_RECORD_BYTES == BOB_REQUEST_RECORD_BYTES)
+                                 ? 1
+                                 : -1];
+typedef char BobLayout[(offsetof(AmigaNativeBob, graphic.trim_x) == BOB_TRIM_X && offsetof(AmigaNativeBob, graphic.flip_trim_x) == BOB_FLIP_TRIM_X &&
+                        offsetof(AmigaNativeBob, graphic.trim_y) == BOB_TRIM_Y && offsetof(AmigaNativeBob, graphic.width) == BOB_WIDTH &&
+                        offsetof(AmigaNativeBob, graphic.height) == BOB_HEIGHT && offsetof(AmigaNativeBob, graphic.flip) == BOB_FLIP &&
+                        offsetof(AmigaNativeBob, graphic.hardware) == BOB_HARDWARE &&
+                        offsetof(AmigaNativeBob, graphic.empty) == BOB_EMPTY && offsetof(AmigaNativeBob, x) == BOB_X &&
+                        offsetof(AmigaNativeBob, y) == BOB_Y && offsetof(AmigaNativeBob, resource) == BOB_RESOURCE &&
+                        offsetof(AmigaNativeBob, kept) == BOB_KEPT && sizeof(AmigaNativeBob) == BOB_BYTES)
+                          ? 1
+                          : -1];
+typedef char AppearanceLayout[(offsetof(DeceptusSpriteAppearance, x) == APPEARANCE_X && offsetof(DeceptusSpriteAppearance, y) == APPEARANCE_Y &&
+                               offsetof(DeceptusSpriteAppearance, frame) == APPEARANCE_FRAME &&
+                               offsetof(DeceptusSpriteAppearance, family) == APPEARANCE_FAMILY &&
+                               offsetof(DeceptusSpriteAppearance, flip_x) == APPEARANCE_FLIP && DECEPTUS_SPRITE_FAMILY_COUNT == BOB_REQUEST_FAMILY_COUNT &&
+                               DECEPTUS_SPRITE_HEADTORCH == BOB_REQUEST_HEADTORCH && SPRITE_ITEM_ICON == BOB_REQUEST_ITEM_ICON &&
+                               AMIGA_GRAPHICS_RESOURCES == BOB_REQUEST_RESOURCES)
+                                 ? 1
+                                 : -1];
+
+static DeceptusU8 requestBob(void* context, const DeceptusSpriteAppearance* appearance);
+static DeceptusU8 requestBobFrame(const DeceptusSpriteAppearance* appearance);
+/* the per-sprite requests' table (bobrequest.h): the anchor bounds, frame records and families per
+   room; the camera, the next bob slot and the player's sprite object per picture. */
+static AmigaBobRequests bob_requests = {bobs, &bobs[BOB_CAPACITY], requestBob, 0, 320, 0, 224, 0, 0, 0, 0, &hardware_bob, bobs, 0, {0}};
 
 static ROOM_CODE void measureReach(void)
 {
@@ -1792,15 +1833,39 @@ static ROOM_CODE void measureReach(void)
                         ? (DeceptusI16)(sprite.trim_y + (DeceptusI16)sprite.height)
                         : reach_bottom;
    }
+   /* x + reach_left >= 320 when x >= 320 - reach_left, x + reach_right <= 0 when x <= -reach_right. */
+   bob_requests.x_max = (DeceptusI16)(320 - reach_left);
+   bob_requests.x_min = (DeceptusI16)-reach_right;
+   bob_requests.y_max = (DeceptusI16)(224 - reach_top);
+   bob_requests.y_min = (DeceptusI16)-reach_bottom;
+   bob_requests.indices = graphics->resources;
+   bob_requests.records = amigaGraphicsFrameRecords(graphics);
+   memcpy(bob_requests.families, amiga_sprite_families, sizeof(bob_requests.families));
 }
 
+/* the full request, for what amigaRequestBob leaves to it: the table holds the bob count (its next
+   slot) and the player's sprite object state while the object list is built. */
 static DeceptusU8 requestBob(void* context, const DeceptusSpriteAppearance* appearance)
+{
+   AmigaBobRequests* requests;
+   DeceptusU8 result;
+   requests = (AmigaBobRequests*)context;
+   bob_count = (DeceptusU16)(requests->next - bobs);
+   hardware_used = requests->hardware_used;
+   front_bob_count = (DeceptusU16)(requests->front - bobs);
+   result = requestBobFrame(appearance);
+   requests->next = &bobs[bob_count];
+   requests->hardware_used = hardware_used;
+   requests->front = &bobs[front_bob_count];
+   return result;
+}
+
+static DeceptusU8 requestBobFrame(const DeceptusSpriteAppearance* appearance)
 {
    AmigaNativeBob *bob, *target;
    AmigaGraphicsSprite graphic;
    const AmigaGraphicsSprite* frame;
    DeceptusU16 resource;
-   (void)context;
    if (appearance->family >= DECEPTUS_SPRITE_FAMILY_COUNT)
    {
       return 0;
@@ -4652,13 +4717,19 @@ DeceptusU8 amigaOpeningVideoDraw(const DeceptusAdventure* game, const DeceptusFr
    camera_row = tileFloor(camera_y);
    updateClips(game);
    lendBoxMemoryAhead(game);
-   bob_count = front_bob_count = 0;
    item_bob_used = 0;
-   hardware_used = overlay_used = 0;
-   if (!deceptusAppearanceVisit(game, frame, &amiga_appearance_definition, &animation, requestBob, 0))
+   overlay_used = 0;
+   bob_requests.next = bob_requests.front = bobs;
+   bob_requests.hardware_used = 0;
+   bob_requests.camera_x = camera_x;
+   bob_requests.camera_y = camera_y;
+   if (!deceptusAppearanceVisit(game, frame, &amiga_appearance_definition, &animation, amigaRequestBob, &bob_requests))
    {
       return 0;
    }
+   bob_count = (DeceptusU16)(bob_requests.next - bobs);
+   front_bob_count = (DeceptusU16)(bob_requests.front - bobs);
+   hardware_used = bob_requests.hardware_used;
    AMIGA_PERF(amigaPerfPhase(11);)
    /* touches no page: while the previous page still waits to be shown. */
    findKeptBobs(nextPage(draw_buffer));
