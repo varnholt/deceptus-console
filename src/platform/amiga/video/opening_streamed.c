@@ -359,9 +359,10 @@ static DeceptusU16 displayTop(void)
    return amigaSystemIsPal() ? DISPLAY_TOP_PAL : DISPLAY_TOP_NTSC;
 }
 
+/* gcc defines >> of a negative value as an arithmetic shift, which is that floor. */
 static DeceptusI16 tileFloor(DeceptusI16 value)
 {
-   return value < 0 ? (DeceptusI16)(-((-(DeceptusI32)value + 15) / 16)) : value / 16;
+   return (DeceptusI16)(value >> 4);
 }
 
 /* the 16-pixel columns a frame covers: one attached sprite pair each. */
@@ -655,9 +656,13 @@ static void copyRows(DeceptusU16 offset, DeceptusU16* linear, DeceptusU16 width,
       {
          repairGuardAfter(offset, last, width);
       }
-      linear += (DeceptusU32)count * width;
-      offset = ringAdvance(offset, count);
       rows -= count;
+      if (!rows)
+      {
+         break;
+      }
+      linear += arithMulU16(count, width);
+      offset = ringAdvance(offset, count);
    }
    /* a restore is followed by cpu painting; a save only by blits, which wait for it. */
    if (restore)
@@ -701,13 +706,18 @@ static void blitPixels(
       hardware->bltsize = (count << 6) | words;
       last = offset + (count - 1) * SURFACE_COLUMNS;
       repairGuardAfter(offset, last, words);
-      pixels += (DeceptusU32)count * (words - guard_word);
+      rows -= count;
+      if (!rows)
+      {
+         break;
+      }
+      /* a 16-bit product: as a 32-bit one gcc calls its library multiply, once per blit. */
+      pixels += arithMulU16(count, (DeceptusU16)(words - guard_word));
       if (mask)
       {
-         mask += (DeceptusU32)count * (words - guard_word);
+         mask += arithMulU16(count, (DeceptusU16)(words - guard_word));
       }
       offset = ringAdvance(offset, count);
-      rows -= count;
    }
 }
 
@@ -1444,7 +1454,7 @@ paintCells(void* context, DeceptusI16 x, DeceptusI16 y, DeceptusI16 count, Decep
    offset = amigaScrollSurfaceOffset(&surface, x, y * 16, 0);
    offset_step = down ? SURFACE_COLUMNS * CELL_WORDS : 1;
    id_step = down ? tiles->columns : 1;
-   ids = (const DeceptusU16*)(tiles->bytes + tiles->color_map) + (DeceptusI32)y * tiles->columns + x;
+   ids = (const DeceptusU16*)(tiles->bytes + tiles->color_map) + arithMulS16(y, (DeceptusI16)tiles->columns) + x;
    page = pages[draw_buffer];
    for (; count; --count, ids += id_step, slow >>= 1)
    {
@@ -4448,34 +4458,47 @@ typedef struct AmigaBobChanges
 {
    DeceptusU8 gone[BOB_CAPACITY], drawn[BOB_CAPACITY];
    DeceptusU16 gone_count, drawn_count;
+   /* where the kept bobs still have to be checked from: a pass checks them against every change before
+      it, so the next one only against those added meanwhile. the item bob never changes. */
+   DeceptusU16 gone_from, drawn_from;
+   DeceptusU8 check_item;
 } AmigaBobChanges;
+
+/* rectanglesOverlap with bounds' columns worked out once; other's x, y, width and height. */
+static DeceptusU8 overlapsColumns(
+   const DeceptusRect* bounds, DeceptusI16 left, DeceptusI16 right, DeceptusI16 x, DeceptusI16 y, DeceptusI16 width, DeceptusI16 height
+)
+{
+   return (bounds->y < y + height) && (y < bounds->y + bounds->height) && (left <= tileFloor(x + width - 1)) && (tileFloor(x) <= right);
+}
 
 /* a kept bob must not overlap anything drawn or removed this picture: releasing one can expose another. */
 static KEPT_BOB_CODE DeceptusU8 overlapsChange(DeceptusU8 page, const DeceptusRect* bounds, const AmigaBobChanges* changes)
 {
-   DeceptusRect other;
+   const DeceptusRect* other;
+   const AmigaNativeBob* bob;
    DeceptusU16 index;
-   for (index = 0; index < changes->gone_count; ++index)
+   DeceptusI16 left, right;
+   left = tileFloor(bounds->x);
+   right = tileFloor(bounds->x + bounds->width - 1);
+   for (index = changes->gone_from; index < changes->gone_count; ++index)
    {
-      if (rectanglesOverlap(bounds, &saved_bobs[page][changes->gone[index]].bounds))
+      other = &saved_bobs[page][changes->gone[index]].bounds;
+      if (overlapsColumns(bounds, left, right, other->x, other->y, other->width, other->height))
       {
          return 1;
       }
    }
-   for (index = 0; index < changes->drawn_count; ++index)
+   for (index = changes->drawn_from; index < changes->drawn_count; ++index)
    {
-      bobBounds(&bobs[changes->drawn[index]], &other);
-      if (rectanglesOverlap(bounds, &other))
+      bob = &bobs[changes->drawn[index]];
+      if (overlapsColumns(bounds, left, right, bob->x, bob->y, (DeceptusI16)bob->graphic.width, (DeceptusI16)bob->graphic.height))
       {
          return 1;
       }
    }
-   if (!item_bob_used)
-   {
-      return 0;
-   }
-   bobBounds(&item_bob, &other);
-   return rectanglesOverlap(bounds, &other);
+   return changes->check_item &&
+          overlapsColumns(bounds, left, right, item_bob.x, item_bob.y, (DeceptusI16)item_bob.graphic.width, (DeceptusI16)item_bob.graphic.height);
 }
 
 /* a page's list holds the bobs left in place, then the drawn ones, each run in the order of this picture's
@@ -4507,7 +4530,7 @@ static KEPT_BOB_CODE void findKeptBobs(DeceptusU8 page)
    AmigaBobChanges changes;
    AmigaSavedBob* saved;
    DeceptusRect bounds;
-   DeceptusU16 entry, index, count, in_place, in_place_cursor, drawn_cursor;
+   DeceptusU16 entry, index, count, in_place, in_place_cursor, drawn_cursor, gone_start, drawn_start;
    DeceptusU8 released;
    count = saved_counts[page];
    in_place = 0;
@@ -4548,9 +4571,13 @@ static KEPT_BOB_CODE void findKeptBobs(DeceptusU8 page)
          changes.drawn[changes.drawn_count++] = (DeceptusU8)index;
       }
    }
+   changes.gone_from = changes.drawn_from = 0;
+   changes.check_item = item_bob_used;
    do
    {
       released = 0;
+      gone_start = changes.gone_count;
+      drawn_start = changes.drawn_count;
       for (index = 0; index < bob_count; ++index)
       {
          if (!bobs[index].kept)
@@ -4566,6 +4593,9 @@ static KEPT_BOB_CODE void findKeptBobs(DeceptusU8 page)
             released = 1;
          }
       }
+      changes.gone_from = gone_start;
+      changes.drawn_from = drawn_start;
+      changes.check_item = 0;
    } while (released);
 }
 
