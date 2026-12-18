@@ -27,13 +27,27 @@ typedef struct RopeCache
 
 static RopeCache caches[DECEPTUS_GRAB_ROPE_CAPACITY];
 
+/* delta * remaining / link truncated toward zero, as grabRopeProduct and grabRopeQuotient work it out. */
+static __inline__ DeceptusI32 linkShare(DeceptusI32 delta, DeceptusU16 remaining, DeceptusU16 link)
+{
+   DeceptusI32 product;
+   if ((delta >= -32768L) && (delta <= 32767L) && (remaining <= 32767U))
+   {
+      product = arithMulS16((DeceptusI16)delta, (DeceptusI16)remaining);
+   }
+   else
+   {
+      product = delta * (DeceptusI32)remaining;
+   }
+   return arithDivS32U16(product, link);
+}
+
 /* the pieces emitRopePieces emits for a rope on screen, in one pass along the rope instead of a walk
    with three calls per point: the same points, angles and cells. more pieces than the cache holds
    mark it overflowed. */
 static __attribute__((noinline)) void recordPieces(const DeceptusGrabRope* rope, RopeCache* cache)
 {
    RopePiece* piece;
-   DeceptusI32 offset_x, offset_y;
    DeceptusU16 distance, length, covered, full, total, remaining, link;
    DeceptusU8 node, image;
    DeceptusI16 x0, y0, x1, y1, dx, dy;
@@ -62,17 +76,10 @@ static __attribute__((noinline)) void recordPieces(const DeceptusGrabRope* rope,
       }
       if (node < rope->node_count)
       {
-         /* grabRopeProduct and grabRopeQuotient, inline. */
-         offset_x = (DeceptusI32)rope->x[node] - rope->x[node - 1];
-         offset_y = (DeceptusI32)rope->y[node] - rope->y[node - 1];
-         offset_x = (offset_x >= -32768L) && (offset_x <= 32767L) && (remaining <= 32767U)
-                       ? arithMulS16((DeceptusI16)offset_x, (DeceptusI16)remaining)
-                       : offset_x * (DeceptusI32)remaining;
-         offset_y = (offset_y >= -32768L) && (offset_y <= 32767L) && (remaining <= 32767U)
-                       ? arithMulS16((DeceptusI16)offset_y, (DeceptusI16)remaining)
-                       : offset_y * (DeceptusI32)remaining;
-         x1 = deceptusFloor((DeceptusFixed)(rope->x[node - 1] + arithDivS32U16(offset_x, link)));
-         y1 = deceptusFloor((DeceptusFixed)(rope->y[node - 1] + arithDivS32U16(offset_y, link)));
+         x1 =
+            deceptusFloor((DeceptusFixed)(rope->x[node - 1] + linkShare((DeceptusI32)rope->x[node] - rope->x[node - 1], remaining, link)));
+         y1 =
+            deceptusFloor((DeceptusFixed)(rope->y[node - 1] + linkShare((DeceptusI32)rope->y[node] - rope->y[node - 1], remaining, link)));
       }
       else
       {
