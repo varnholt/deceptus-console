@@ -27,82 +27,91 @@ typedef struct RopeCache
 
 static RopeCache caches[DECEPTUS_GRAB_ROPE_CAPACITY];
 
-/* delta * remaining / length truncated toward zero, as the shared point walk works it out
-   (grabRopeProduct, grabRopeQuotient), with one call where the walk makes three. */
-static __attribute__((noinline)) DeceptusI32 pointOffset(DeceptusI32 delta, DeceptusU16 remaining, DeceptusU16 length)
-{
-   DeceptusI32 product;
-   if ((delta >= -32768L) && (delta <= 32767L) && (remaining <= 32767U))
-   {
-      product = arithMulS16((DeceptusI16)delta, (DeceptusI16)remaining);
-   }
-   else
-   {
-      product = delta * (DeceptusI32)remaining;
-   }
-   return arithDivS32U16(product, length);
-}
-
-/* the point distance_px along an enabled rope, exactly as deceptusGrabRopePointFrom finds it from the
-   link *node_hint on. */
-static void ropePoint(const DeceptusGrabRope* rope, DeceptusU16 distance_px, DeceptusU8* node_hint, DeceptusI16* x, DeceptusI16* y)
-{
-   DeceptusU16 remaining, length;
-   DeceptusU8 node;
-   remaining = distance_px > 2047 ? 32752 : distance_px * 16;
-   node = *node_hint;
-   if (node < rope->node_count)
-   {
-      remaining -= rope->cumulative_length[node - 1];
-   }
-   for (; node < rope->node_count; ++node)
-   {
-      length = rope->cumulative_length[node] - rope->cumulative_length[node - 1];
-      if (remaining <= length && length)
-      {
-         *node_hint = node;
-         *x = deceptusFloor((DeceptusFixed)(rope->x[node - 1] + pointOffset((DeceptusI32)rope->x[node] - rope->x[node - 1], remaining, length)));
-         *y = deceptusFloor((DeceptusFixed)(rope->y[node - 1] + pointOffset((DeceptusI32)rope->y[node] - rope->y[node - 1], remaining, length)));
-         return;
-      }
-      remaining -= length;
-   }
-   *node_hint = rope->node_count;
-   *x = deceptusFloor(rope->x[rope->node_count - 1]);
-   *y = deceptusFloor(rope->y[rope->node_count - 1]);
-}
-
-/* one coordinate of ropeLinkCell's corner for a piece ending at end after delta that covers covered
-   of full px (never 0 here), inline: as a call it would be another copy of the shared function. */
-static DeceptusI16 cellCorner(DeceptusI16 end, DeceptusI16 delta, DeceptusU16 covered, DeceptusU16 full)
-{
-   if (covered == full)
-   {
-      return (DeceptusI16)(end - delta / 2 - ROPE_LINK_CELL / 2);
-   }
-   return (DeceptusI16)(end - (DeceptusI16)arithDivS32U16(arithMulS16(delta, (DeceptusI16)full), (DeceptusU16)(2 * covered)) -
-                        ROPE_LINK_CELL / 2);
-}
-
-/* the pieces emitRopePieces emits for a rope on screen, without a call per point; more than the
-   cache holds marks it overflowed. small: the points are the work. */
-static __attribute__((noinline, optimize("Os"))) void recordPieces(const DeceptusGrabRope* rope, RopeCache* cache)
+/* the pieces emitRopePieces emits for a rope on screen, in one pass along the rope instead of a walk
+   with three calls per point: the same points, angles and cells. more pieces than the cache holds
+   mark it overflowed. */
+static __attribute__((noinline)) void recordPieces(const DeceptusGrabRope* rope, RopeCache* cache)
 {
    RopePiece* piece;
-   DeceptusU16 distance, length, covered, full;
+   DeceptusI32 offset_x, offset_y;
+   DeceptusU16 distance, length, covered, full, total, remaining, link;
    DeceptusU8 node, image;
-   DeceptusI16 x0, y0, x1, y1;
+   DeceptusI16 x0, y0, x1, y1, dx, dy;
    cache->piece_count = 0;
    cache->overflow = 0;
    /* deceptusGrabRopeLength: a rope on screen is enabled and has a length. */
    length = (DeceptusU16)((rope->total_length + 15) / 16);
+   piece = cache->pieces;
    node = 1;
-   ropePoint(rope, 0, &node, &x0, &y0);
-   for (distance = 0; distance < length; distance += covered)
+   covered = full = 0;
+   x0 = y0 = 0;
+   for (distance = 0;; distance += covered)
    {
-      if (cache->piece_count == ROPE_PIECES_MAX)
+      /* the point distance px along the rope, as deceptusGrabRopePointFrom finds it from the last
+         point's link on: the first link whose end it does not pass, a share of that link. */
+      total = distance > 2047 ? 32752 : distance * 16;
+      while (node < rope->node_count)
       {
-         cache->overflow = 1;
+         link = rope->cumulative_length[node] - rope->cumulative_length[node - 1];
+         remaining = total - rope->cumulative_length[node - 1];
+         if ((remaining <= link) && link)
+         {
+            break;
+         }
+         ++node;
+      }
+      if (node < rope->node_count)
+      {
+         /* grabRopeProduct and grabRopeQuotient, inline. */
+         offset_x = (DeceptusI32)rope->x[node] - rope->x[node - 1];
+         offset_y = (DeceptusI32)rope->y[node] - rope->y[node - 1];
+         offset_x = (offset_x >= -32768L) && (offset_x <= 32767L) && (remaining <= 32767U)
+                       ? arithMulS16((DeceptusI16)offset_x, (DeceptusI16)remaining)
+                       : offset_x * (DeceptusI32)remaining;
+         offset_y = (offset_y >= -32768L) && (offset_y <= 32767L) && (remaining <= 32767U)
+                       ? arithMulS16((DeceptusI16)offset_y, (DeceptusI16)remaining)
+                       : offset_y * (DeceptusI32)remaining;
+         x1 = deceptusFloor((DeceptusFixed)(rope->x[node - 1] + arithDivS32U16(offset_x, link)));
+         y1 = deceptusFloor((DeceptusFixed)(rope->y[node - 1] + arithDivS32U16(offset_y, link)));
+      }
+      else
+      {
+         x1 = deceptusFloor(rope->x[rope->node_count - 1]);
+         y1 = deceptusFloor(rope->y[rope->node_count - 1]);
+      }
+      if (distance)
+      {
+         if (cache->piece_count == ROPE_PIECES_MAX)
+         {
+            cache->overflow = 1;
+            return;
+         }
+         dx = (DeceptusI16)(x1 - x0);
+         dy = (DeceptusI16)(y1 - y0);
+         image = ropeLinkAngle(dx, dy);
+         if (distance == covered)
+         {
+            image = (DeceptusU8)(image + ROPE_LINK_IMAGE_KNOT);
+         }
+         /* ropeLinkCell, inline; covered is never 0 here. */
+         if (covered == full)
+         {
+            piece->x = (DeceptusI16)(x1 - dx / 2 - ROPE_LINK_CELL / 2);
+            piece->y = (DeceptusI16)(y1 - dy / 2 - ROPE_LINK_CELL / 2);
+         }
+         else
+         {
+            piece->x = (DeceptusI16)(x1 - (DeceptusI16)arithDivS32U16(arithMulS16(dx, (DeceptusI16)full), (DeceptusU16)(2 * covered)) -
+                                     ROPE_LINK_CELL / 2);
+            piece->y = (DeceptusI16)(y1 - (DeceptusI16)arithDivS32U16(arithMulS16(dy, (DeceptusI16)full), (DeceptusU16)(2 * covered)) -
+                                     ROPE_LINK_CELL / 2);
+         }
+         piece->frame = image;
+         ++piece;
+         ++cache->piece_count;
+      }
+      if (distance >= length)
+      {
          return;
       }
       full = distance ? ROPE_LINK_LENGTH : ROPE_KNOT_LENGTH;
@@ -111,16 +120,6 @@ static __attribute__((noinline, optimize("Os"))) void recordPieces(const Deceptu
       {
          covered = length - distance;
       }
-      ropePoint(rope, distance + covered, &node, &x1, &y1);
-      image = ropeLinkAngle((DeceptusI16)(x1 - x0), (DeceptusI16)(y1 - y0));
-      if (distance == 0)
-      {
-         image = (DeceptusU8)(image + ROPE_LINK_IMAGE_KNOT);
-      }
-      piece = &cache->pieces[cache->piece_count++];
-      piece->x = cellCorner(x1, (DeceptusI16)(x1 - x0), covered, full);
-      piece->y = cellCorner(y1, (DeceptusI16)(y1 - y0), covered, full);
-      piece->frame = image;
       x0 = x1;
       y0 = y1;
    }
