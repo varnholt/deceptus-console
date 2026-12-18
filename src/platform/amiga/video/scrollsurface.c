@@ -11,9 +11,10 @@ static DeceptusU16 divideWord(DeceptusU32 dividend, DeceptusU16 divisor)
 #endif
 }
 
+/* gcc defines >> of a negative value as an arithmetic shift, which is that floor. */
 static DeceptusI16 tileFloor(DeceptusI16 pixel)
 {
-   return pixel < 0 ? (DeceptusI16)(-((-(DeceptusI32)pixel + 15) / 16)) : pixel / 16;
+   return (DeceptusI16)(pixel >> 4);
 }
 
 DeceptusU8 amigaScrollSurfaceInit(AmigaScrollSurface* surface, DeceptusU16 columns, DeceptusU16 height, DeceptusU8 planes)
