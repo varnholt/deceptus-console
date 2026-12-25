@@ -48,6 +48,18 @@ DeceptusI32 grabRopeProduct(DeceptusI32 left, DeceptusI32 right)
    return left * right;
 }
 
+/* grabrope.cpp damps the chain by 3 per second, the air the rope moves through: a node keeps 1 / (1 + 3 / rate)
+   of its speed each tick, in 1/256. the free end trails behind a swinging player instead of flying out. */
+#define ROPE_SPEED_KEPT_256 ((256L * DECEPTUS_TICK_HZ + (DECEPTUS_TICK_HZ + 3L) / 2L) / (DECEPTUS_TICK_HZ + 3L))
+
+DeceptusI16 grabRopeDamped(DeceptusI16 speed)
+{
+   DeceptusI32 kept;
+   kept = arithMulS16(speed, ROPE_SPEED_KEPT_256);
+   /* truncated toward zero, so a slow node comes to rest. */
+   return (DeceptusI16)(kept < 0 ? -(DeceptusI32)((DeceptusU32)-kept >> 8) : (DeceptusI32)((DeceptusU32)kept >> 8));
+}
+
 /* numerator / denominator truncated toward zero, as c division; every caller passes a positive
    denominator. */
 DeceptusI32 grabRopeQuotient(DeceptusI32 numerator, DeceptusU16 denominator)
@@ -58,151 +70,6 @@ DeceptusI32 grabRopeQuotient(DeceptusI32 numerator, DeceptusU16 denominator)
 DeceptusU16 deceptusGrabRopeDistance(DeceptusI32 x, DeceptusI32 y)
 {
    return arithRootU32(square(x) + square(y));
-}
-
-/* fixed-point units per map cell. */
-#define CELL_FIXED ((DeceptusI32)DECEPTUS_CELL_SIZE * DECEPTUS_ONE)
-
-/* how far, in pixels, the rope and a player on it can reach from the anchor: the full chain,
-   attachment link, anchor slack and player extent. */
-static DeceptusI32 ropeReach(const DeceptusMechanismDef* rope)
-{
-   return (DeceptusI32)rope->bounds.height + rope->bounds.height / rope->value + 36;
-}
-
-static DeceptusU8 ropeDynamicSolids(const DeceptusEngine* engine, const DeceptusMechanismDef* rope)
-{
-   const DeceptusMechanismDef* definition;
-   DeceptusI32 reach, left, right, top, bottom;
-   DeceptusU8 index;
-   reach = ropeReach(rope);
-   left = (DeceptusI32)rope->bounds.x - reach;
-   right = (DeceptusI32)rope->bounds.x + reach;
-   top = (DeceptusI32)rope->bounds.y - reach;
-   bottom = (DeceptusI32)rope->bounds.y + reach;
-   for (index = 0; index < engine->mechanisms.count; ++index)
-   {
-      definition = &engine->mechanisms.definitions[index];
-      switch (definition->kind)
-      {
-         case DECEPTUS_MECH_BLOCK:
-         case DECEPTUS_MECH_COLLAPSING:
-         case DECEPTUS_MECH_DOOR:
-         case DECEPTUS_MECH_DESTRUCTIBLE:
-            /* these source families never move their immutable collision bounds. */
-            if ((DeceptusI32)definition->bounds.x <= right && (DeceptusI32)definition->bounds.x + definition->bounds.width >= left &&
-                (DeceptusI32)definition->bounds.y <= bottom && (DeceptusI32)definition->bounds.y + definition->bounds.height >= top)
-            {
-               return 1;
-            }
-            break;
-         case DECEPTUS_MECH_CHECKPOINT:
-         case DECEPTUS_MECH_SENSOR:
-         case DECEPTUS_MECH_LEVER:
-         case DECEPTUS_MECH_DAMAGE:
-         case DECEPTUS_MECH_FLAG:
-         case DECEPTUS_MECH_SPIKES:
-         case DECEPTUS_MECH_WIND:
-         case DECEPTUS_MECH_CANNON_BODY:
-         case DECEPTUS_MECH_GRAB_ROPE:
-         /* box colliders stop moveable boxes only; the rope's projectile query never sees them. */
-         case DECEPTUS_MECH_BOX_COLLIDER:
-            break;
-         default:
-            /* future moving or unknown solid families must retain the full query. */
-            return 1;
-      }
-   }
-   return 0;
-}
-
-/* the map cell holding pixel, rounding toward negative infinity: deceptusPositionCell's rounding for a
- * 32-bit pixel, because anchor +- reach can leave the 16-bit fixed-point range that function takes. */
-static DeceptusI16 pixelCell(DeceptusI32 pixel)
-{
-   return (DeceptusI16)(pixel >= 0 ? pixel / DECEPTUS_CELL_SIZE : -1 - ((-1 - pixel) / DECEPTUS_CELL_SIZE));
-}
-
-/* whether no cell of columns [left, right) x rows [top, bottom) is solid. */
-static DeceptusU8 areCellsOpen(const DeceptusRoom* room, DeceptusI16 left, DeceptusI16 top, DeceptusI16 right, DeceptusI16 bottom)
-{
-   DeceptusI16 column, row;
-   for (row = top; row < bottom; ++row)
-   {
-      for (column = left; column < right; ++column)
-      {
-         if (deceptusCell(room, column, row) & DECEPTUS_SOLID)
-         {
-            return 0;
-         }
-      }
-   }
-   return 1;
-}
-
-/* the open area's sides in cells, in the order they grow; odd sides grow toward higher numbers. */
-#define SIDE_LEFT 0
-#define SIDE_RIGHT 1
-#define SIDE_TOP 2
-#define SIDE_BOTTOM 3
-#define SIDES 4
-
-/* whether the strip of cells just outside one side of the area is open. */
-static DeceptusU8 isStripOpen(const DeceptusRoom* room, const DeceptusI16* sides, DeceptusU8 side)
-{
-   DeceptusI16 strip;
-   strip = (DeceptusI16)(((side & 1) != 0) ? sides[side] : sides[side] - 1);
-   if (side < SIDE_TOP)
-   {
-      return areCellsOpen(room, strip, sides[SIDE_TOP], (DeceptusI16)(strip + 1), sides[SIDE_BOTTOM]);
-   }
-   return areCellsOpen(room, sides[SIDE_LEFT], strip, sides[SIDE_RIGHT], (DeceptusI16)(strip + 1));
-}
-
-/* grows the open area from the cell of the rope's first link, one row or column of cells at a time,
-   up to the rope's reach on every side. a side that meets a solid cell stays where it is: its next
-   strip only gets longer, and keeps that cell. */
-static void findOpenArea(const DeceptusEngine* engine, DeceptusGrabRope* rope, const DeceptusMechanismDef* definition)
-{
-   DeceptusI16 sides[SIDES], limits[SIDES];
-   DeceptusI32 reach;
-   DeceptusU8 side, growing;
-   rope->open_left = rope->open_top = rope->open_right = rope->open_bottom = 0;
-   sides[SIDE_LEFT] = deceptusPositionCell(rope->x[1]);
-   sides[SIDE_TOP] = deceptusPositionCell(rope->y[1]);
-   sides[SIDE_RIGHT] = (DeceptusI16)(sides[SIDE_LEFT] + 1);
-   sides[SIDE_BOTTOM] = (DeceptusI16)(sides[SIDE_TOP] + 1);
-   if (!areCellsOpen(engine->room, sides[SIDE_LEFT], sides[SIDE_TOP], sides[SIDE_RIGHT], sides[SIDE_BOTTOM]))
-   {
-      return;
-   }
-   reach = ropeReach(definition);
-   limits[SIDE_LEFT] = pixelCell((DeceptusI32)definition->bounds.x - reach);
-   limits[SIDE_RIGHT] = (DeceptusI16)(pixelCell((DeceptusI32)definition->bounds.x + reach) + 1);
-   limits[SIDE_TOP] = pixelCell((DeceptusI32)definition->bounds.y - reach);
-   limits[SIDE_BOTTOM] = (DeceptusI16)(pixelCell((DeceptusI32)definition->bounds.y + reach) + 1);
-   /* one bit per side still growing. */
-   growing = (1 << SIDES) - 1;
-   while (growing != 0)
-   {
-      for (side = 0; side < SIDES; ++side)
-      {
-         if (((growing >> side) & 1) == 0)
-         {
-            continue;
-         }
-         if ((sides[side] == limits[side]) || (isStripOpen(engine->room, sides, side) == 0))
-         {
-            growing = (DeceptusU8)(growing & ~(1 << side));
-            continue;
-         }
-         sides[side] = (DeceptusI16)(sides[side] + (((side & 1) != 0) ? 1 : -1));
-      }
-   }
-   rope->open_left = sides[SIDE_LEFT] * CELL_FIXED;
-   rope->open_top = sides[SIDE_TOP] * CELL_FIXED;
-   rope->open_right = sides[SIDE_RIGHT] * CELL_FIXED;
-   rope->open_bottom = sides[SIDE_BOTTOM] * CELL_FIXED;
 }
 
 DeceptusU8 deceptusGrabRopesInit(DeceptusEngine* engine)
@@ -227,7 +94,6 @@ DeceptusU8 deceptusGrabRopesInit(DeceptusEngine* engine)
       rope = &engine->grab_ropes.ropes[engine->grab_ropes.count++];
       rope->mechanism_index = index;
       rope->node_count = (DeceptusU8)definition->value;
-      rope->dynamic_solids = ropeDynamicSolids(engine, definition);
       /* the rope starts hanging at rest: each link is stretched by half the gravity per node below
          it, the shape the tick settles into after many seconds of bouncing from unstretched links. */
       gravity = (DeceptusU8)grabRopeGravity(engine);
@@ -241,7 +107,6 @@ DeceptusU8 deceptusGrabRopesInit(DeceptusEngine* engine)
          rope->y[node] = rope->previous_y[node] = rope->y[node - 1] + rest + stretch;
       }
       grabRopeMeasure(rope);
-      findOpenArea(engine, rope, definition);
    }
    return 1;
 }
