@@ -38,7 +38,7 @@ def constants(path):
         if isinstance(statement, nodes.Assign):
             for target, value in zip(statement.targets, statement.values):
                 if isinstance(target, nodes.Name):
-                    if isinstance(value, nodes.Table) and target.id == 'properties':
+                    if isinstance(value, nodes.Table) and target.id in ('properties', 'mConfig'):
                         result[target.id] = {name_of(field.key): source_value(field.value, result) for field in value.fields}
                     else:
                         try:
@@ -105,6 +105,65 @@ def tick_values(definition, tick_hz):
     return values
 
 
+# the insect's placement properties (data/templates/enemy_insect.tx); its area is the rectangle.
+INSECT_PROPERTIES = ('script', 'sprite', 'damage', 'speed', 'walk_duration_min_ms', 'walk_duration_max_ms',
+                     'rest_duration_min_ms', 'rest_duration_max_ms', 'z')
+# the colour options: sprite sheets with the layout of insect.png.
+INSECT_SHEETS = {'data/sprites/insect.png': 'insect', 'data/sprites/insect-blue.png': 'insect-blue'}
+# include/deceptus/insect.h: times in 1/16 tick, speeds in 1/256 sub-pixel per tick.
+INSECT_TIME_ONE = 16
+INSECT_SPEED_ONE = 16 * 256
+
+
+def insect_settings(data, recipe, obj, tick_hz):
+    """The InsectSettings of include/deceptus/insect.h for one placement at tick_hz, with its sprite sheet.
+    The original ignores invalid numbers; the port refuses them."""
+    left, top = recipe['crop_pixels'][:2]
+    settings = obj['properties']
+    unknown = sorted(set(settings) - set(INSECT_PROPERTIES))
+    if unknown:
+        raise ContentError.at(f'insect: unknown properties {", ".join(unknown)}', recipe, obj,
+                              fix='remove them; the insect reads only ' + ', '.join(INSECT_PROPERTIES))
+    if obj['rotation'] or obj['shape'] != 'rectangle' or obj['width'] <= 0 or obj['height'] <= 0:
+        raise ContentError.at('insect: needs an unrotated rectangle for its area', recipe, obj,
+                              fix='draw the area the insect roams as a rectangle')
+    values = constants(Path(data) / 'scripts/enemies/insect.lua')
+    config = values['mConfig']
+    sprite = settings.get('sprite', values['properties']['sprite'])
+    if sprite not in INSECT_SHEETS or not (Path(data).parent / sprite).exists():
+        raise ContentError.at(f'insect: unknown sprite sheet {sprite}', recipe, obj,
+                              fix='use one of ' + ', '.join(INSECT_SHEETS))
+    if settings.get('damage', values['properties']['damage']) != 0:
+        raise ContentError.at('insect: contact damage is not ported', recipe, obj, fix='set damage to 0')
+    numbers = {key: settings.get(key, config[key]) for key in config if key.endswith('_ms') or key == 'speed'}
+    for key, number in numbers.items():
+        if isinstance(number, bool) or not isinstance(number, (int, float)) or not 0 < number < math.inf:
+            raise ContentError.at(f'insect: {key} must be a positive number', recipe, obj, fix=f'set {key} above 0')
+
+    def duration_range(name):
+        minimum, maximum = sorted((numbers[f'{name}_duration_min_ms'], numbers[f'{name}_duration_max_ms']))
+        times = [max(1, round(value * tick_hz * INSECT_TIME_ONE / 1000)) for value in (minimum, maximum)]
+        if times[1] > 0xFFFE:
+            raise ContentError.at(f'insect: {name} durations exceed the 16-bit time budget at {tick_hz} Hz', recipe, obj,
+                                  fix=f'keep {name}_duration_max_ms below {0xFFFE * 1000 // (tick_hz * INSECT_TIME_ONE)}')
+        return times
+
+    axis_speed = round(numbers['speed'] * INSECT_SPEED_ONE / tick_hz)
+    diagonal_speed = round(numbers['speed'] * INSECT_SPEED_ONE / tick_hz / math.sqrt(2))
+    if not 0 < diagonal_speed <= axis_speed <= 0xFFFF:
+        raise ContentError.at(f'insect: speed exceeds the fixed-step range at {tick_hz} Hz', recipe, obj,
+                              fix=f'keep speed below {0xFFFF * tick_hz // INSECT_SPEED_ONE} pixels per second')
+    # inset by half a frame so the whole sprite stays inside the rectangle, as the source does.
+    padding_x, padding_y = (min(12, size / 2) for size in (obj['width'], obj['height']))
+    bounds = [round((obj['x'] - left + padding_x) * 16), round((obj['y'] - top + padding_y) * 16),
+              round((obj['x'] - left + obj['width'] - padding_x) * 16),
+              round((obj['y'] - top + obj['height'] - padding_y) * 16)]
+    walk, rest = duration_range('walk'), duration_range('rest')
+    return dict(left=bounds[0], top=bounds[1], right=bounds[2], bottom=bounds[3], axis_speed=axis_speed,
+                diagonal_speed=diagonal_speed, walk_minimum=walk[0], walk_maximum=walk[1], rest_minimum=rest[0],
+                rest_maximum=rest[1], sheet=INSECT_SHEETS[sprite])
+
+
 def crop_enemies(data, recipe):
     left, top, width, height = recipe['crop_pixels']
     _, objects = map_objects(Path(data) / recipe['map'])
@@ -113,6 +172,14 @@ def crop_enemies(data, recipe):
         if obj['group'] != 'enemies' or not (left <= obj['x'] < left + width and top <= obj['y'] < top + height):
             continue
         script = obj['properties'].get('script')
+        if script == 'insect.lua':
+            width, height = recipe['crop_pixels'][2:]
+            area = [insect_settings(data, recipe, obj, tick_hz) for tick_hz in SUPPORTED_TICK_RATES][0]
+            inside = 0 <= area['left'] and 0 <= area['top'] and area['right'] <= width * 16 and area['bottom'] <= height * 16
+            unsupported.append(dict(id=obj['id'], script=script, reason=(
+                'insect: shared behaviour only (src/game/enemies/insect.c); console sprites and room wiring are not added'
+                if inside else 'insect area leaves loaded room')))
+            continue
         if script not in ('rat.lua', 'arrowtrap_2.lua', 'blob_2.lua', 'cannon_2.lua', 'orb.lua', 'frog_blue.lua') or obj['rotation']:
             unsupported.append(dict(id=obj['id'], script=script, reason='enemy behavior not ported'))
             continue
