@@ -503,6 +503,20 @@ phases, directions, positions and frames are compared with the original Lua.
 option (`insect.png` or `insect-blue.png`) and reports them as unsupported:
 sprites, the enemy dispatch in `enemies.c` and contact damage are not added.
 
+`src/game/enemies/angler.c` (header `include/deceptus/angler.h`) maps to
+`angler.lua`, the anglerfish boss of the flooded atrium, which lies outside the
+opening, so this too is shared behaviour only, built and tested on the host and
+listed in no console build. It holds the fight: the states and their timing, which
+attack comes next and from which pool, the path of the fish's centre, how visible
+it is, the lure as its only weak spot (`anglerStrike` tells a counting hit from a
+clank), its bites, the bubbles and the whirl that warn of each attack, and the
+fight's start and end, on which the level switches to the fight's own music and
+back. Its sprites and lure light, the orbs it spits, the pass through the back of
+the pool, the bones' fall and the drop are left to a console presentation.
+`tests/angler_tests.c` plays a whole fight against the original Lua and compares
+states, ticks, hits, bites, events, bubbles, path and visibility. `tools/enemies.py` checks the placement's pools and
+drop and reports it as unsupported.
+
 `mechanisms/wind.c` maps the source wind direction to a bounded player-force
 event. `player/playerwater.c` owns swim motion, exit impulse and the fixed-state
 one-shot splash. Delayed adventure notifications advance independently of the

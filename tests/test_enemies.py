@@ -4,7 +4,7 @@ import sys
 import unittest
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from enemies import constants, crop_enemies, insect_settings, tick_values
+from enemies import angler_settings, constants, crop_enemies, insect_settings, tick_values
 from content_error import ContentError
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / 'assets/game/data'
@@ -115,5 +115,47 @@ class EnemyImportTests(unittest.TestCase):
                                     (dict(speed=2000), 'speed exceeds the fixed-step range')):
             with self.subTest(properties=properties), self.assertRaisesRegex(ContentError, message):
                 insect_settings(DATA, recipe, self.insect(**properties), 60)
+
+    def angler(self, **properties):
+        return dict(id=40, group='enemies', name='angler', x=1000, y=300, width=576, height=96, rotation=0, shape='rectangle',
+                    properties=dict(script='angler.lua', **properties))
+
+    def wetsuit(self, spawn_required=True):
+        return dict(id=41, group='extras', name='wetsuit', x=1200, y=310, width=39, height=31, rotation=0, shape='rectangle',
+                    properties=dict(spawn_required=spawn_required))
+
+    def test_angler_settings_follow_the_placement(self):
+        recipe = dict(map='unused', crop_pixels=[900, 100, 800, 400])
+        settings = angler_settings(recipe, self.angler(pools='1336-1408, 1000-1072', drop='wetsuit'),
+                                   dict(wetsuit=self.wetsuit()))
+        self.assertEqual((settings['left'], settings['surface_y']), (100*16, 200*16))
+        self.assertEqual(settings['pools'], [[100*16, 172*16], [436*16, 508*16]])
+        self.assertEqual(settings['drop'], 'wetsuit')
+        self.assertEqual(angler_settings(recipe, self.angler(), {})['pools'], [[100*16, 676*16]])
+
+    def test_angler_is_reported_until_consoles_draw_it(self):
+        angler = self.angler(pools='1000-1072,1168-1240', drop='wetsuit')
+        with patch('enemies.map_objects', return_value=(None, [angler, self.wetsuit()])):
+            result = crop_enemies(DATA, dict(map='unused', crop_pixels=[900, 100, 800, 400]))
+        self.assertFalse(result['definitions'])
+        self.assertIn('orbs, fight music and room wiring are not added', result['unsupported'][0]['reason'])
+        with patch('enemies.map_objects', return_value=(None, [angler, self.wetsuit()])):
+            result = crop_enemies(DATA, dict(map='unused', crop_pixels=[900, 100, 300, 400]))
+        self.assertEqual(result['unsupported'][0]['reason'], 'angler pools leave loaded room')
+
+    def test_angler_refuses_what_the_port_cannot_read(self):
+        recipe = dict(map='unused', crop_pixels=[900, 100, 800, 400])
+        extras = dict(wetsuit=self.wetsuit(), lamp=self.wetsuit(spawn_required=False))
+        for properties, message in ((dict(wake='true'), 'unknown properties wake'),
+                                    (dict(pools='1000-1072,abc'), 'cannot read pool "abc"'),
+                                    (dict(pools='1072-1000'), 'cannot read pool'),
+                                    (dict(pools='1000-1100,1090-1200'), 'pools overlap'),
+                                    (dict(pools=','.join(f'{1000 + 20*i}-{1010 + 20*i}' for i in range(9))), '9 pools'),
+                                    (dict(drop='lamp'), 'drop lamp is no extra'),
+                                    (dict(drop='key'), 'drop key is no extra')):
+            with self.subTest(properties=properties), self.assertRaisesRegex(ContentError, message):
+                angler_settings(recipe, self.angler(**properties), extras)
+        with self.assertRaisesRegex(ContentError, 'unrotated rectangle'):
+            angler_settings(recipe, dict(self.angler(), rotation=90), extras)
 
 if __name__ == '__main__': unittest.main()
