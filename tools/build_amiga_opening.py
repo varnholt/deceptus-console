@@ -1,4 +1,4 @@
-"""Build the experimental 26-room Amiga opening without replacing the prototype."""
+"""Build the streamed 26-room Amiga opening for the A500 or the A1200."""
 
 import hashlib
 import json
@@ -21,7 +21,7 @@ from amiga_message_box import compile_message_boxes
 # both machines' rope is a straight line (src/platform/amiga/mechanisms/rigidrope.c): the A500 runs
 # out of time for the engine's solved chain, the A1200 at 50 pictures a second. it is drawn with
 # longer pieces, 20px instead of 8px, so a rope takes fewer blits.
-MACHINE_ROPE_LINK_LENGTH = {'a500': 20, 'a1200': 20}
+ROPE_LINK_LENGTH = 20
 
 OPENING_SOURCES = (
     'src/engine/compression.c', 'src/game/adventure.c', 'src/game/thunderstorm.c', 'src/game/soundcue.c', 'src/game/music.c', 'src/game/mechanismparts.c', 'src/game/appearance.c', 'src/game/ropelink.c',
@@ -199,11 +199,10 @@ def check_startup_memory(program):
 def build_opening(sdk, data, output, reuse_assets=False, machine='a500'):
     data, output = Path(data).resolve(), Path(output).resolve()
     generated = output / 'assets'
-    rope_link_length = MACHINE_ROPE_LINK_LENGTH.get(machine)
     tick_hz = MACHINE_TICK_HZ[machine]
     if reuse_assets:
         report = validate_assets(data, generated)
-        if report.get('rope_link_length') != rope_link_length or report.get('tick_hz', 25) != tick_hz:
+        if report.get('rope_link_length') != ROPE_LINK_LENGTH or report.get('tick_hz', 25) != tick_hz:
             raise ValueError('Amiga opening assets were built for another machine; rebuild without --reuse-assets')
         recipes, _ = ensure_original_imports(data, refresh_metadata=True)
         simulation = compile_rooms(amiga_recipes(recipes, tick_hz), generated / 'rooms')
@@ -211,7 +210,7 @@ def build_opening(sdk, data, output, reuse_assets=False, machine='a500'):
                      max(variant['max_sprite_bytes'] for room in report['rooms'] for variant in (room, room['sword'])),
                      max(room['clips'] for room in report['rooms']), tick_hz)
     else:
-        report = compile_opening(data, generated, rope_link_length=rope_link_length, tick_hz=tick_hz)
+        report = compile_opening(data, generated, rope_link_length=ROPE_LINK_LENGTH, tick_hz=tick_hz)
     prepare_native_assets(generated, report)
     message_boxes = compile_message_boxes(data, ROOT / 'assets/generated/gba', generated)
     budget = check_native_budget(generated, report, message_boxes['room_bytes'])
@@ -223,10 +222,9 @@ def build_opening(sdk, data, output, reuse_assets=False, machine='a500'):
                 raise ValueError(f"room {room['room']} exceeds the bounded Amiga resource banks")
     sources = [ROOT / name for name in SOURCES
                if name not in ('src/platform/amiga/main.c', 'src/platform/amiga/video/video.c')]
-    if rope_link_length:
-        # the rope is one rigid line instead of the engine's solved chain.
-        sources = [ROOT / 'src/platform/amiga/mechanisms/rigidrope.c'
-                   if source == ROOT / 'src/engine/mechanisms/grabropemotion.c' else source for source in sources]
+    # the rope is one rigid line instead of the engine's solved chain.
+    sources = [ROOT / 'src/platform/amiga/mechanisms/rigidrope.c'
+               if source == ROOT / 'src/engine/mechanisms/grabropemotion.c' else source for source in sources]
     sources.extend(ROOT / name for name in OPENING_SOURCES)
     if machine != 'a500':
         # the room's whole scenery in Chip RAM: the A500 has no memory for it.
@@ -235,7 +233,7 @@ def build_opening(sdk, data, output, reuse_assets=False, machine='a500'):
     sources.append(generated / 'amiga_native_assets.c')
     sources += compile_audio(data, generated, sdk)
     sources.append(generated / 'amiga_message_box.c')
-    build_report = dict(scope='experimental streamed 26-room Amiga opening',
+    build_report = dict(scope='streamed 26-room Amiga opening',
                         full_game=False, pixel_scale=1, dithering=False,
                         resource_normal_bytes=RESOURCE_NORMAL_BYTES, resource_chip_bytes=RESOURCE_CHIP_BYTES,
                         graphics=report, native_budget=budget, message_boxes=message_boxes)
@@ -245,8 +243,7 @@ def build_opening(sdk, data, output, reuse_assets=False, machine='a500'):
     if machine == 'a500':
         # the A500 shows less of some content (never a smaller screen) to keep its pace.
         defines.append('AMIGA_A500')
-    if rope_link_length:
-        defines.append(f'ROPE_LINK_LENGTH={rope_link_length}')
+    defines.append(f'ROPE_LINK_LENGTH={ROPE_LINK_LENGTH}')
     build_program(sdk, output, sources, build_report, generated, tuple(defines), MACHINE_CPUS[machine])
     if machine == 'a500':
         # the A1200 has 2 MiB of Chip RAM: only the A500's memory is tight.
