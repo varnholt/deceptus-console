@@ -50,10 +50,19 @@ The narrow chain API is declared in `include/deceptus/grabrope.h`:
 Arc lengths are cached during simulation. Drawing queries walk at most
 24 cached intervals and do not recompute square roots. The backend owns
 sprites, affine matrices, palettes and OAM; it does not update rope or
-attachment physics. GBA draws original seven-pixel-wide artwork with a
-native knot cap and native strand slices along queried tangents. Tiling
-the strand instead of stretching the original 141-pixel image preserves
-the original pixel grid.
+attachment physics. The consoles draw the original seven-pixel-wide
+artwork: the knot, then strand pieces turned along the rope. Tiling the
+strand instead of stretching the original 141-pixel image preserves the
+original pixel grid.
+
+The map's `pin` property names the image row tied to the anchor; the
+Mausoleum rope sets 11, the middle of its knot. The rows above it stand
+still above the anchor, so the knot hangs straight over it and the strand
+starts at the anchor. The original turns the knot's last rows below the
+pin with the rope; the consoles keep the whole knot upright. Every rope
+shares one pin (`ROPE_KNOT_PIN` in `include/deceptus/ropelink.h`), and the
+importer rejects a rope with another pin, an unknown property, or a
+`damping`, `weight` or `slide_friction` other than the original default.
 
 Initialization also checks immutable mechanism bounds against a padded
 rope reach. If no supported stationary solid can be reached, node queries

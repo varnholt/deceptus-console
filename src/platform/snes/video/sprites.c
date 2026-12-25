@@ -451,6 +451,10 @@ static DeceptusU8 snesRopeSprites(const DeceptusEngine* engine, DeceptusSpriteEm
    for (rope = 0; rope < engine->grab_ropes.count; ++rope)
    {
       length = deceptusGrabRopeLength(engine, rope);
+      if (length == 0)
+      {
+         continue;
+      }
       chain = &engine->grab_ropes.ropes[rope];
       steppable = snesRopeSteppable(chain);
       node = 1;
@@ -460,7 +464,7 @@ static DeceptusU8 snesRopeSprites(const DeceptusEngine* engine, DeceptusSpriteEm
       link = 0;
       previous_distance = 0;
       previous_x = previous_y = 0;
-      /* the points at 0, ROPE_KNOT_LENGTH, then every ROPE_LINK_LENGTH and at the rope's end. */
+      /* the points at 0, then every ROPE_LINK_LENGTH and at the rope's end; the knot hangs at the first. */
       height = 0;
       for (distance = 0; distance <= length; distance += height)
       {
@@ -514,30 +518,28 @@ static DeceptusU8 snesRopeSprites(const DeceptusEngine* engine, DeceptusSpriteEm
             }
             previous_total = total;
          }
-         if (distance != 0)
+         if (distance == 0)
+         {
+            sprite.frame = ROPE_LINK_IMAGE_KNOT;
+            cell_x = (DeceptusI16)(x - ROPE_LINK_CELL / 2);
+            cell_y = (DeceptusI16)(y - ROPE_LINK_CELL / 2);
+         }
+         else
          {
             sprite.frame = ropeLinkAngle((DeceptusI16)(x - previous_x), (DeceptusI16)(y - previous_y));
-            if (previous_distance == 0)
-            {
-               sprite.frame = (DeceptusU16)(sprite.frame + ROPE_LINK_IMAGE_KNOT);
-               ropeLinkCell(previous_x, previous_y, x, y, distance, ROPE_KNOT_LENGTH, &cell_x, &cell_y);
-            }
-            else
-            {
-               ropeLinkCell(previous_x, previous_y, x, y, (DeceptusU16)(distance - previous_distance), ROPE_LINK_LENGTH, &cell_x, &cell_y);
-            }
-            sprite.x = cell_x - engine->camera_x;
-            sprite.y = cell_y - engine->camera_y;
-            if (!emit(context, &sprite))
-            {
-               return 0;
-            }
+            ropeLinkCell(previous_x, previous_y, x, y, (DeceptusU16)(distance - previous_distance), ROPE_LINK_LENGTH, &cell_x, &cell_y);
+         }
+         sprite.x = cell_x - engine->camera_x;
+         sprite.y = cell_y - engine->camera_y;
+         if (!emit(context, &sprite))
+         {
+            return 0;
          }
          if (distance >= length)
          {
             break;
          }
-         height = distance ? ROPE_LINK_LENGTH : ROPE_KNOT_LENGTH;
+         height = ROPE_LINK_LENGTH;
          if (height > length - distance)
          {
             height = length - distance;

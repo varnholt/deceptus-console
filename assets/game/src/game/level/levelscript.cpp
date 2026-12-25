@@ -138,10 +138,8 @@ LevelScript::LevelScript()
 
    // add 'item added' callback
    auto& inventory = SaveState::getPlayerInfo()._inventory;
-   _inventory_added_callback = [this](const std::string& item) { luaPlayerReceivedItem(item); };
-   _inventory_used_callback = [this](const std::string& item) { return luaPlayerUsedItem(item); };
-   inventory._added_callbacks.push_back(_inventory_added_callback);
-   inventory._used_callbacks.push_back(_inventory_used_callback);
+   _inventory_added_callback_handle = inventory.addAddedCallback([this](const std::string& item) { luaPlayerReceivedItem(item); });
+   _inventory_used_callback_handle = inventory.addUsedCallback([this](const std::string& item) { return luaPlayerUsedItem(item); });
 
    GameMechanismObserver::clear();
 
@@ -161,8 +159,8 @@ LevelScript::~LevelScript()
 
    // remove 'item added' callback
    auto& inventory = SaveState::getPlayerInfo()._inventory;
-   inventory.removeAddedCallback(_inventory_added_callback);
-   inventory.removeUsedCallback(_inventory_used_callback);
+   inventory.removeAddedCallback(_inventory_added_callback_handle);
+   inventory.removeUsedCallback(_inventory_used_callback_handle);
 
    stopScript();
 }
@@ -406,6 +404,13 @@ void LevelScript::luaPlayerReceivedExtra(const std::string& extra_name)
 ///
 void LevelScript::luaPlayerReceivedItem(const std::string& item)
 {
+   // the script hooks into the inventory when it is constructed, but only gets its lua state once the
+   // level loader reaches setup(). keys are still read while a level loads, so an item can be used in between
+   if (_lua_state == nullptr)
+   {
+      return;
+   }
+
    lua_getglobal(_lua_state, FUNCTION_PLAYER_RECEIVED_ITEM);
    if (lua_isfunction(_lua_state, -1))
    {
@@ -427,6 +432,12 @@ void LevelScript::luaPlayerReceivedItem(const std::string& item)
 ///
 bool LevelScript::luaPlayerUsedItem(const std::string& item)
 {
+   // see luaPlayerReceivedItem
+   if (_lua_state == nullptr)
+   {
+      return false;
+   }
+
    lua_getglobal(_lua_state, FUNCTION_PLAYER_USED_ITEM);
    if (!lua_isfunction(_lua_state, -1))
    {

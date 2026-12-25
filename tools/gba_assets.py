@@ -306,7 +306,7 @@ def compile_mechanisms(data, output):
                       # checkpoint.cpp: the activation row, then the ticking row (CHECKPOINT_CLOCK_*).
                       ('checkpoint.png',CHECKPOINT_CLOCK_WIDTH,CHECKPOINT_CLOCK_HEIGHT,CHECKPOINT_CLOCK_ACTIVATION_FRAMES,
                        CHECKPOINT_CLOCK_ACTIVATION_FRAMES+CHECKPOINT_CLOCK_ACTIVE_FRAMES,52,40,True),
-                      # the turned rope links and knot pieces (ropelink.h).
+                      # the turned rope links and the knot (ropelink.h).
                       (rope_assets.LINKS_SHEET,rope_assets.LINK_CELL,rope_assets.LINK_CELL,rope_assets.LINK_IMAGES,rope_assets.LINK_IMAGES,52,4,True),
                       # the inventory item pictures (itemicon.h); the GBA menus draw their own.
                       (item_icon_assets.SHEET,item_icon_assets.ICON_CELL,item_icon_assets.ICON_CELL,item_icon_assets.ICON_COUNT,item_icon_assets.ICON_COUNT,52,40,True)]
@@ -548,7 +548,7 @@ def compile_assets(data, scene="lever", recipe_path=None):
                '#define GBA_HEADTORCH_FIRST 942', '#define GBA_HEADTORCH_BEAM_FIRST 944',
                '#define GBA_ORB_FIRST 945', '#define GBA_FROG_BLUE_FIRST 953', '#define GBA_BLUE_FIREBALL_FIRST 1016',
                '#define GBA_GRAB_ROPE_FIRST 1024', '#define GBA_PLAYER_ROPE_FIRST 1033', '#define GBA_MOVEABLE_BOX_FIRST 1039',
-               '#define GBA_CRUSHER_FIRST 1040', '#define GBA_FLOOR_SPIKES_FIRST 1066', '#define GBA_SPIKE_BALL_FIRST 1126', '#define GBA_CHECKPOINT_CLOCK_FIRST 1145', '#define GBA_ROPE_LINK_FIRST 1179', '#define GBA_ITEM_ICON_FIRST 1213',
+               '#define GBA_CRUSHER_FIRST 1040', '#define GBA_FLOOR_SPIKES_FIRST 1066', '#define GBA_SPIKE_BALL_FIRST 1126', '#define GBA_CHECKPOINT_CLOCK_FIRST 1145', '#define GBA_ROPE_LINK_FIRST 1179', '#define GBA_ITEM_ICON_FIRST 1197',
                f'#define GBA_MECHANISM_FRAME_COUNT {mechanism_frames}',
                '#define GBA_ACTOR_FRAME_BYTES 1536', f'#define GBA_ACTOR_FRAME_COUNT {ACTOR_FRAME_COUNT}', '#endif', '']
     (OUTPUT / 'data.s').write_text('\n'.join(assembly) + '\n')
