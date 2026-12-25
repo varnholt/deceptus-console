@@ -220,6 +220,7 @@ def crop_mechanisms(data, recipe):
             reason = 'enemy body is handled by its separate behavior importer'
         elif obj['group'] == 'grab_ropes':
             points = obj.get('points',[]);props = obj['properties']
+            check_grab_rope_properties(recipe, obj)
             if (obj['rotation'] or obj['shape'] != 'polyline' or len(points) != 2 or
                     list(points[0]) != [0,0] or points[1][0] != 0 or not -512 <= points[1][1] < 0 or
                     not 2 <= int(props.get('segments',7)) <= 24 or obj['width'] or
@@ -415,6 +416,29 @@ def _floor_spikes_define(name):
 CHECKPOINT_HIDDEN = _header_define('checkpointclock.h', 'CHECKPOINT_HIDDEN')
 CHECKPOINT_RAISED = _header_define('checkpointclock.h', 'CHECKPOINT_RAISED')
 CHECKPOINT_RAISE = _header_define('checkpointclock.h', 'CHECKPOINT_RAISE')
+
+
+# grabrope.cpp and rope.cpp: the properties a grab rope reads. the consoles draw every rope's knot
+# with the same pinned row (ropelink.h) and simulate the source's default weight and damping.
+ROPE_KNOT_PIN = _header_define('ropelink.h', 'ROPE_KNOT_PIN')
+GRAB_ROPE_PROPERTIES = {'z', 'segments', 'texture', 'sprite', 'push_strength', 'push_interval_s', 'push_duration_s',
+                        'player_impulse', 'damping', 'weight', 'slide_friction', 'pin'}
+GRAB_ROPE_DEFAULTS = {'damping': 3.0, 'weight': 0.0015, 'slide_friction': 4.0}
+
+
+def check_grab_rope_properties(recipe, obj):
+    props = obj['properties']
+    unknown = sorted(set(props) - GRAB_ROPE_PROPERTIES)
+    if unknown:
+        raise ContentError.at(f'grab rope has properties the console does not know: {", ".join(unknown)}', recipe, obj,
+                              fix='port the property to the console rope (src/engine/mechanisms/grabrope.c) or remove it')
+    if int(props.get('pin', 0)) != ROPE_KNOT_PIN:
+        raise ContentError.at(f'grab rope pins its image at row {props.get("pin", 0)}; the console knot is pinned at row {ROPE_KNOT_PIN}',
+                              recipe, obj, fix='set pin to ROPE_KNOT_PIN or change ROPE_KNOT_PIN (include/deceptus/ropelink.h)')
+    for name, default in GRAB_ROPE_DEFAULTS.items():
+        if name in props and float(props[name]) != default:
+            raise ContentError.at(f'grab rope sets {name} {props[name]}; the console simulates the default {default}', recipe, obj,
+                                  fix=f'remove {name} or port it to the console rope')
 
 
 # level.cpp draws the player at z 20, after everything else at that z: mechanisms with a higher z

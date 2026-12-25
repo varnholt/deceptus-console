@@ -18,29 +18,33 @@ LINK_ANGLES = header_define('ROPE_LINK_ANGLES')
 LINK_CELL = header_define('ROPE_LINK_CELL')
 LINK_LENGTH = header_define('ROPE_LINK_LENGTH')
 KNOT_LENGTH = header_define('ROPE_KNOT_LENGTH')
-LINK_IMAGES = 2 * LINK_ANGLES
+KNOT_PIN = header_define('ROPE_KNOT_PIN')
+LINK_IMAGES = LINK_ANGLES + 1
 # rope.cpp's strand: the knot in its first 16 rows, then the plain strand; the 2px strand runs down
 # columns 2 and 3 of the 7px texture.
 STRAND_CENTRE_X = 3
 
 
 def compile_rope_links(texture, output, link_length=LINK_LENGTH):
-    """One row of LINK_CELL cells: a plain link, then the knot piece, each turned from pointing left
-    through hanging down to pointing right (ropelink.h). Pieces are a pixel longer than the rope
-    between their points, so neighbouring pieces meet. A build drawing longer links passes their
-    length (its ROPE_LINK_LENGTH)."""
+    """One row of LINK_CELL cells: a plain link turned from pointing left through hanging down to
+    pointing right, then the knot hanging straight with its pinned row at the cell's centre, where
+    the anchor is (ropelink.h). Links are a pixel longer than the rope between their points, so
+    neighbouring pieces meet. A build drawing longer links passes their length (its ROPE_LINK_LENGTH)."""
     if link_length > LINK_CELL - 4:
         raise ValueError(f'a {link_length}px rope link does not fit its {LINK_CELL}px cell')
-    pieces = [texture.crop((0, KNOT_LENGTH, 7, KNOT_LENGTH + link_length + 2)), texture.crop((0, 0, 7, KNOT_LENGTH + 1))]
-    sheet = Image.new('RGBA', (LINK_CELL * LINK_IMAGES, LINK_CELL))
     centre = LINK_CELL // 2
+    if not 0 <= KNOT_PIN <= centre or KNOT_LENGTH - KNOT_PIN > centre:
+        raise ValueError(f'a knot pinned at row {KNOT_PIN} does not fit its {LINK_CELL}px cell')
+    link = texture.crop((0, KNOT_LENGTH, 7, KNOT_LENGTH + link_length + 2))
+    sheet = Image.new('RGBA', (LINK_CELL * LINK_IMAGES, LINK_CELL))
+    cell = Image.new('RGBA', (LINK_CELL, LINK_CELL))
+    cell.alpha_composite(link, (centre - STRAND_CENTRE_X, centre - link.height // 2))
     step = 180 / (LINK_ANGLES - 1)
-    for kind, piece in enumerate(pieces):
-        cell = Image.new('RGBA', (LINK_CELL, LINK_CELL))
-        cell.alpha_composite(piece, (centre - STRAND_CENTRE_X, centre - piece.height // 2))
-        for index in range(LINK_ANGLES):
-            turned = cell.rotate(-90 + index * step, resample=Image.Resampling.NEAREST, center=(centre, centre))
-            sheet.alpha_composite(turned, ((kind * LINK_ANGLES + index) * LINK_CELL, 0))
+    for index in range(LINK_ANGLES):
+        turned = cell.rotate(-90 + index * step, resample=Image.Resampling.NEAREST, center=(centre, centre))
+        sheet.alpha_composite(turned, (index * LINK_CELL, 0))
+    knot = texture.crop((0, 0, 7, KNOT_LENGTH))
+    sheet.alpha_composite(knot, (LINK_ANGLES * LINK_CELL + centre - STRAND_CENTRE_X, centre - KNOT_PIN))
     sheet.save(Path(output) / LINKS_SHEET)
 
 
@@ -102,6 +106,7 @@ def compile_rope(data, output, link_length=LINK_LENGTH):
                 source_hashes={path.relative_to(data.parent).as_posix():hashlib.sha256(path.read_bytes()).hexdigest() for path in paths},
                 resampling=False,dithering=False,
                 limitations=['native plain strand is tiled rather than stretching the original 141px texture over arbitrary rope lengths',
-                             'pieces are pre-turned in 11.25 degree steps (rope-links.png); not a full GPU triangle-strip rope renderer'])
+                             'pieces are pre-turned in 11.25 degree steps (rope-links.png); not a full GPU triangle-strip rope renderer',
+                             f'the knot hangs straight over the anchor, also its {KNOT_LENGTH - KNOT_PIN} rows below the pinned row, which the original turns with the rope'])
     (output/'rope.json').write_text(json.dumps(report,indent=2)+'\n')
     return report

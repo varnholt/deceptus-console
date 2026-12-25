@@ -28,6 +28,7 @@
 #include "game/io/texturepool.h"
 #include "game/level/levelregistry.h"
 #include "game/mechanisms/gamemechanismdeserializerconstants.h"
+#include "game/mechanisms/gamemechanismobserver.h"
 #include "game/mechanisms/watersurface.h"
 #include "game/level/luaconstants.h"
 #include "game/level/luainterface.h"
@@ -96,6 +97,19 @@ void LuaNode::setupTexture()
    _texture = TexturePool::getInstance().get(sprite_name);
    addSprite();
    setupNormalMap();
+}
+
+void LuaNode::applySpriteProperty()
+{
+   const auto& level_properties = _enemy_description._properties;
+   const auto sprite = std::ranges::find(level_properties, std::string{"sprite"}, &ScriptProperty::_name);
+   if (sprite == level_properties.end())
+   {
+      return;
+   }
+
+   // the script declares its sprite in the table it passes to updateProperties; the level's value wins
+   _properties["sprite"] = sprite->_value;
 }
 
 void LuaNode::setupNormalMap()
@@ -270,10 +284,12 @@ void LuaNode::setupLua()
    lua_register(_lua_state, "makeStatic", LuaNodeCallbacks::makeStatic);
    lua_register(_lua_state, "playDetonationAnimation", LuaNodeCallbacks::playDetonationAnimation);
    lua_register(_lua_state, "spawnBubbles", LuaNodeCallbacks::spawnBubbles);
+   lua_register(_lua_state, "addBubbleWhirl", LuaNodeCallbacks::addBubbleWhirl);
    lua_register(_lua_state, "splashWater", LuaNodeCallbacks::splashWater);
    lua_register(_lua_state, "playSample", LuaNodeCallbacks::playSample);
    lua_register(_lua_state, "queryAABB", LuaNodeCallbacks::queryAABB);
    lua_register(_lua_state, "queryRayCast", LuaNodeCallbacks::queryRayCast);
+   lua_register(_lua_state, "raiseEvent", LuaNodeCallbacks::raiseEvent);
    lua_register(_lua_state, "registerHitAnimation", LuaNodeCallbacks::registerHitAnimation);
    lua_register(_lua_state, "registerHitSamples", LuaNodeCallbacks::registerHitSamples);
    lua_register(_lua_state, "removePlayerSkill", LuaNodeCallbacks::removePlayerSkill);
@@ -358,6 +374,8 @@ void LuaNode::synchronizeProperties()
    //   int32_t i = std::get<int>(variant);
    //   w = std::get<int>(variant);
    //   w = std::get<0>(variant);
+
+   applySpriteProperty();
 
    // as soon as the texture is known, it can be set up
    setupTexture();
@@ -917,6 +935,18 @@ void LuaNode::boom(float x, float y, float intensity)
 void LuaNode::spawnBubbles(float x, float y, int32_t count, float spread_px, float duration_s)
 {
    LevelRegistry::getCurrent()->getRisingBubbles().burst({x, y}, count, spread_px, duration_s);
+}
+
+void LuaNode::addBubbleWhirl(float x, float y, float radius_px, float turns_per_s, float duration_s, float release_s, float release_lift_px_per_s)
+{
+   LevelRegistry::getCurrent()->getRisingBubbles().getWhirls().add(
+      {x, y}, radius_px, turns_per_s, duration_s, release_s, release_lift_px_per_s
+   );
+}
+
+void LuaNode::raiseEvent(const std::string& event_name, const std::string& value)
+{
+   GameMechanismObserver::onEvent(_name, "enemies", event_name, value);
 }
 
 void LuaNode::splashWater(float x, float y, float velocity_y_px_per_s)
