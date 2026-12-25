@@ -31,9 +31,11 @@
 #define MECHANISM_FLOOR_SPIKES 17
 /* a spiked ball swinging on a chain from its anchor tile (spikeball.h). */
 #define MECHANISM_SPIKE_BALL 18
-/* one bit per kind in DeceptusMechanismSet kinds; init refuses a kind at or above the limit. */
+/* one bit per kind in DeceptusMechanismSet kinds; init refuses a kind at or above the limit. the bit is
+ * a DeceptusU32: an unsigned long is 16 bits on the 65816, where 1UL << 16 and up gives no bit. */
 #define MECHANISM_KIND_LIMIT 32
-#define MECHANISM_KIND_PRESENT(set, kind) (((set)->kinds & (1UL << (kind))) != 0)
+#define MECHANISM_KIND_BIT(kind) ((DeceptusU32)1 << (kind))
+#define MECHANISM_KIND_PRESENT(set, kind) (((set)->kinds & MECHANISM_KIND_BIT(kind)) != 0)
 #define SPIKE_BALL_CAPACITY 2
 #define DECEPTUS_TIMED_ANIMATION 1
 #define DECEPTUS_TIMED_INTERVAL 2
