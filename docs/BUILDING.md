@@ -259,6 +259,21 @@ opening performance remains experimental and below display rate; the smaller
 standalone regressions remain available through `build_snes.py --scene prototype`
 and `build_smd.py --scene prototype`.
 
+## Amiga builds
+
+```powershell
+python tools/bootstrap_amiga.py
+python deceptus.py build gba                       # the Amiga converter reads its generated pages
+python tools/build_amiga.py --scene tutorial --machine a500
+python tools/build_amiga.py --scene tutorial --machine a1200 --output-dir build/amiga-a1200
+python tools/amiga_package.py --machine a500       # hard disk image and zip in build/amiga-package/
+```
+
+The A500 build also checks that every room and the program fit the memory of a stock
+Kickstart 1.3 A500 and fails if not. `--reuse-assets` skips the room conversion when only
+code changed. There is no Amiga route verifier in the repository; see
+[AMIGA.md](AMIGA.md#build) for the build switches and what is checked locally.
+
 ## Packaging
 
 `tools/package_preview.py` verifies and packages the curated four-area preview.

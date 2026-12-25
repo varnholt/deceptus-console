@@ -233,7 +233,7 @@ need explicit treatment.
 The simulation states its rates in real time (milliseconds, sub-pixels per
 second, sub-pixels per second squared) and each platform builds it for one tick
 rate, `DECEPTUS_TICK_HZ` in `deceptus/tickrate.h`: 60 unless the build sets it,
-50 on the Amiga. The content tools convert the room data for the same rate
+25 on the A500 and 50 on the A1200. The content tools convert the room data for the same rate
 (`docs/CONTENT_PIPELINE.md`); at 60 Hz every value is the one the simulation was
 tuned with. The game speed is independent of how fast a backend draws.
 `deceptus/pacing.h` turns the display frames that passed
@@ -266,15 +266,16 @@ with a limit of five dropped the Mega Drive from 26-38 to 2.5-3.5 presentations
 per second. A limit of two still helped there (20-37 presentations, 37-59 ticks
 per second), but in the Crossroads it fell from 14.6 to 6.0 presentations and
 from 14.6 to 11.9 ticks per second, and the SNES dropped to 2.2 presentations
-per second. Both therefore run one tick per presentation until their renderers
-are faster.
+per second. Both ran one tick per presentation until their renderers became
+faster; their opening builds now catch up with up to three ticks, and the
+SNES holds every picture for two display frames so the rhythm stays even.
 
 | Backend | Display frames from | Limit |
 | --- | --- | ---: |
 | GBA | timer 2 at F/64, 4389 counts per frame | 2 |
-| SNES | `snes_vblank_count`, 50 or 60 Hz from `snes_50hz` | 1 |
-| Mega Drive | SGDK `vtimer`, 50 or 60 Hz from `IS_PAL_SYSTEM` | 1 |
-| Amiga | vertical blank count, 50 Hz PAL or 60 Hz NTSC per machine | 3 |
+| SNES | `snes_vblank_count`, 50 or 60 Hz from `snes_50hz` | 3 (prototype 1) |
+| Mega Drive | SGDK `vtimer`, 50 or 60 Hz from `IS_PAL_SYSTEM` | 3 (prototype 1) |
+| Amiga | vertical blank count, 50 Hz PAL or 60 Hz NTSC per machine | 4 on the A500 (in 25 Hz ticks), 3 on the A1200 |
 
 On a 50 Hz display a presentation every two frames covers 2.4 ticks, so drawn at
 the latest tick the scene moves two ticks on some presentations and three on
@@ -469,8 +470,7 @@ bounded tile clips.
 Keep gameplay rules and source identities in shared code, then implement the
 new platform's input, graphics/resource layout, audio and save adapters. Reuse
 the lossless source import, not another console's reduced palettes or tiles.
-Mega Drive currently has no backend; adding one is future work, not a build
-option that already succeeds.
+DOS and STM32 are the next candidates; neither has a backend yet.
 
 ## Water and blob behavior
 
