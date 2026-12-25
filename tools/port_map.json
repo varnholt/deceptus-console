@@ -27,6 +27,7 @@
     "src/game/adventure.c": {"mirrors": ["data/level-catacombs/level.lua", "data/level-graveyard/level.lua"]},
     "src/game/deceptus.c": {"mirrors": ["src/game/player/player.cpp", "src/game/player/playerjump.cpp"], "reviewed": "455cb0c428198a743f9463149e81a07c97b09e2d"},
     "src/game/enemies.c": {"mirrors": ["src/game/level/level.cpp", "src/game/physics/gamecontactlistener.cpp", "data/scripts/enemies/rat.lua"]},
+    "src/game/enemies/angler.c": {"mirrors": ["data/scripts/enemies/angler.lua"]},
     "src/game/enemies/blob_2.c": {"mirrors": ["data/scripts/enemies/blob_2.lua"]},
     "src/game/enemies/cannon_2.c": {"mirrors": ["data/scripts/enemies/cannon_2.lua"]},
     "src/game/enemies/frog_blue.c": {"mirrors": ["data/scripts/enemies/frog_blue.lua"]},

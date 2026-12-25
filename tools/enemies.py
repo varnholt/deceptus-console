@@ -164,6 +164,55 @@ def insect_settings(data, recipe, obj, tick_hz):
                 rest_maximum=rest[1], sheet=INSECT_SHEETS[sprite])
 
 
+# the anglerfish's placement properties (angler.lua): its rectangle's top edge is the water surface.
+ANGLER_PROPERTIES = ('script', 'pools', 'drop')
+# include/deceptus/angler.h
+ANGLER_POOL_LIMIT = 8
+# without pools the rectangle is one pool at least this wide, as the source does.
+ANGLER_MINIMUM_POOL_WIDTH_PX = 48
+
+
+def angler_pools(recipe, obj):
+    """The pools in level pixels, sorted: the property "x0-x1,x0-x1,...". The original skips what it
+    cannot read; the port refuses it."""
+    text = obj['properties'].get('pools')
+    if text is None:
+        return [(obj['x'], obj['x'] + max(obj['width'], ANGLER_MINIMUM_POOL_WIDTH_PX))]
+    pools = []
+    for entry in str(text).split(','):
+        bounds = [part.strip() for part in entry.split('-')]
+        if len(bounds) != 2 or not all(part.isdigit() for part in bounds) or int(bounds[0]) >= int(bounds[1]):
+            raise ContentError.at(f'angler: cannot read pool "{entry.strip()}"', recipe, obj,
+                                  fix='write pools as left-right level pixel ranges, e.g. "9264-9336,9432-9504"')
+        pools.append((int(bounds[0]), int(bounds[1])))
+    pools.sort()
+    if len(pools) > ANGLER_POOL_LIMIT:
+        raise ContentError.at(f'angler: {len(pools)} pools; the port holds {ANGLER_POOL_LIMIT}', recipe, obj,
+                              fix=f'use at most {ANGLER_POOL_LIMIT} pools')
+    if any(right > next_left for (_, right), (next_left, _) in zip(pools, pools[1:])):
+        raise ContentError.at('angler: pools overlap', recipe, obj, fix='keep stone between the pools')
+    return pools
+
+
+def angler_settings(recipe, obj, extras):
+    """The AnglerSettings of include/deceptus/angler.h for one placement, in room sub-pixels, with
+    the extra it drops. extras: the map's extras by name."""
+    left, top = recipe['crop_pixels'][:2]
+    unknown = sorted(set(obj['properties']) - set(ANGLER_PROPERTIES))
+    if unknown:
+        raise ContentError.at(f'angler: unknown properties {", ".join(unknown)}', recipe, obj,
+                              fix='remove them; the anglerfish reads only ' + ', '.join(ANGLER_PROPERTIES))
+    if obj['rotation'] or obj['shape'] != 'rectangle' or obj['width'] <= 0 or obj['height'] <= 0:
+        raise ContentError.at('angler: needs an unrotated rectangle whose top edge lies on the water', recipe, obj,
+                              fix='draw the fish\'s area as a rectangle over the pools')
+    drop = obj['properties'].get('drop')
+    if drop is not None and not (drop in extras and extras[drop]['properties'].get('spawn_required') is True):
+        raise ContentError.at(f'angler: drop {drop} is no extra that waits to be spawned', recipe, obj,
+                              fix='name an extra with spawn_required set, or remove drop')
+    pools = [[round((pool_left - left) * 16), round((pool_right - left) * 16)] for pool_left, pool_right in angler_pools(recipe, obj)]
+    return dict(left=round((obj['x'] - left) * 16), surface_y=round((obj['y'] - top) * 16), pools=pools, drop=drop)
+
+
 def crop_enemies(data, recipe):
     left, top, width, height = recipe['crop_pixels']
     _, objects = map_objects(Path(data) / recipe['map'])
@@ -179,6 +228,16 @@ def crop_enemies(data, recipe):
             unsupported.append(dict(id=obj['id'], script=script, reason=(
                 'insect: shared behaviour only (src/game/enemies/insect.c); console sprites and room wiring are not added'
                 if inside else 'insect area leaves loaded room')))
+            continue
+        if script == 'angler.lua':
+            extras = {item['name']: item for item in objects if item['group'] == 'extras'}
+            settings = angler_settings(recipe, obj, extras)
+            room_width, room_height = (size * 16 for size in recipe['crop_pixels'][2:])
+            inside = (0 <= settings['surface_y'] < room_height and
+                      all(0 <= pool_left and pool_right <= room_width for pool_left, pool_right in settings['pools']))
+            unsupported.append(dict(id=obj['id'], script=script, reason=(
+                'angler: shared fight only (src/game/enemies/angler.c); console sprites, orbs, fight music and room wiring '
+                'are not added' if inside else 'angler pools leave loaded room')))
             continue
         if script not in ('rat.lua', 'arrowtrap_2.lua', 'blob_2.lua', 'cannon_2.lua', 'orb.lua', 'frog_blue.lua') or obj['rotation']:
             unsupported.append(dict(id=obj['id'], script=script, reason='enemy behavior not ported'))
