@@ -4,8 +4,8 @@
 #include "deceptus/engine.h"
 #include "deceptus/ropelink.h"
 
-/* room for a rope whose nodes lie up to a knot length apart; a rope with more pieces is drawn by
-   the shared walk directly. */
+/* room for the knot and a rope whose nodes lie up to a link apart; a rope with more pieces is drawn
+   by the shared walk directly. */
 #define ROPE_PIECES_MAX (DECEPTUS_GRAB_ROPE_NODES * 2 + 2)
 
 /* a piece in world pixels: the pieces do not depend on the camera. */
@@ -48,8 +48,8 @@ static __inline__ DeceptusI32 linkShare(DeceptusI32 delta, DeceptusU16 remaining
 static __attribute__((noinline)) void recordPieces(const DeceptusGrabRope* rope, RopeCache* cache)
 {
    RopePiece* piece;
-   DeceptusU16 distance, length, covered, full, total, remaining, link;
-   DeceptusU8 node, image;
+   DeceptusU16 distance, length, covered, total, remaining, link;
+   DeceptusU8 node;
    DeceptusI16 x0, y0, x1, y1, dx, dy;
    cache->piece_count = 0;
    cache->overflow = 0;
@@ -57,7 +57,7 @@ static __attribute__((noinline)) void recordPieces(const DeceptusGrabRope* rope,
    length = (DeceptusU16)((rope->total_length + 15) / 16);
    piece = cache->pieces;
    node = 1;
-   covered = full = 0;
+   covered = 0;
    x0 = y0 = 0;
    for (distance = 0;; distance += covered)
    {
@@ -86,43 +86,44 @@ static __attribute__((noinline)) void recordPieces(const DeceptusGrabRope* rope,
          x1 = deceptusFloor(rope->x[rope->node_count - 1]);
          y1 = deceptusFloor(rope->y[rope->node_count - 1]);
       }
-      if (distance)
+      if (cache->piece_count == ROPE_PIECES_MAX)
       {
-         if (cache->piece_count == ROPE_PIECES_MAX)
-         {
-            cache->overflow = 1;
-            return;
-         }
+         cache->overflow = 1;
+         return;
+      }
+      if (distance == 0)
+      {
+         /* the knot hangs straight over the anchor. */
+         piece->x = (DeceptusI16)(x1 - ROPE_LINK_CELL / 2);
+         piece->y = (DeceptusI16)(y1 - ROPE_LINK_CELL / 2);
+         piece->frame = ROPE_LINK_IMAGE_KNOT;
+      }
+      else
+      {
          dx = (DeceptusI16)(x1 - x0);
          dy = (DeceptusI16)(y1 - y0);
-         image = ropeLinkAngle(dx, dy);
-         if (distance == covered)
-         {
-            image = (DeceptusU8)(image + ROPE_LINK_IMAGE_KNOT);
-         }
          /* ropeLinkCell, inline; covered is never 0 here. */
-         if (covered == full)
+         if (covered == ROPE_LINK_LENGTH)
          {
             piece->x = (DeceptusI16)(x1 - dx / 2 - ROPE_LINK_CELL / 2);
             piece->y = (DeceptusI16)(y1 - dy / 2 - ROPE_LINK_CELL / 2);
          }
          else
          {
-            piece->x = (DeceptusI16)(x1 - (DeceptusI16)arithDivS32U16(arithMulS16(dx, (DeceptusI16)full), (DeceptusU16)(2 * covered)) -
+            piece->x = (DeceptusI16)(x1 - (DeceptusI16)arithDivS32U16(arithMulS16(dx, ROPE_LINK_LENGTH), (DeceptusU16)(2 * covered)) -
                                      ROPE_LINK_CELL / 2);
-            piece->y = (DeceptusI16)(y1 - (DeceptusI16)arithDivS32U16(arithMulS16(dy, (DeceptusI16)full), (DeceptusU16)(2 * covered)) -
+            piece->y = (DeceptusI16)(y1 - (DeceptusI16)arithDivS32U16(arithMulS16(dy, ROPE_LINK_LENGTH), (DeceptusU16)(2 * covered)) -
                                      ROPE_LINK_CELL / 2);
          }
-         piece->frame = image;
-         ++piece;
-         ++cache->piece_count;
+         piece->frame = ropeLinkAngle(dx, dy);
       }
+      ++piece;
+      ++cache->piece_count;
       if (distance >= length)
       {
          return;
       }
-      full = distance ? ROPE_LINK_LENGTH : ROPE_KNOT_LENGTH;
-      covered = full;
+      covered = ROPE_LINK_LENGTH;
       if (covered > length - distance)
       {
          covered = length - distance;

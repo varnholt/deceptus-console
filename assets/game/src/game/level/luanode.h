@@ -96,6 +96,10 @@ struct LuaNode : public GameMechanism, public GameNode
    /// \brief loads sprite texture from script properties and creates the first sprite.
    void setupTexture();
 
+   /// \brief lets a level give the enemy different artwork, such as a recoloured variant, through a "sprite" custom
+   ///        property that replaces the script's sprite before the texture is loaded
+   void applySpriteProperty();
+
    /// \brief loads the optional normal map (script property normal_map), laid out like the sprite sheet.
    void setupNormalMap();
 
@@ -169,6 +173,22 @@ struct LuaNode : public GameMechanism, public GameNode
    /// \param spread_px the bubbles appear up to this far from the center.
    /// \param duration_s the bubbles are released over this time.
    void spawnBubbles(float x, float y, int32_t count, float spread_px, float duration_s);
+
+   /// \brief tells the level script that something happened to this node; it arrives in the level script's
+   ///        mechanismEvent with the node's name and the group "enemies".
+   /// \param event_name what happened, for example "fight".
+   /// \param value the detail, for example "started".
+   void raiseEvent(const std::string& event_name, const std::string& value);
+
+   /// \brief stirs the water for a while: bubbles near the center circle round it instead of rising.
+   /// \param x center x in pixels.
+   /// \param y center y in pixels.
+   /// \param radius_px how far out the whirl reaches.
+   /// \param turns_per_s turns per second near the center; positive is clockwise on screen.
+   /// \param duration_s how long it lasts, its release included.
+   /// \param release_s over this last part its hold eases off.
+   /// \param release_lift_px_per_s while it lets go, the water wells up at up to this speed and carries the bubbles up.
+   void addBubbleWhirl(float x, float y, float radius_px, float turns_per_s, float duration_s, float release_s, float release_lift_px_per_s);
 
    /// \brief a body crossing the water line: the player's splash animation and a wave on the water surface there.
    /// \param x crossing x in pixels.

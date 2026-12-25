@@ -13,10 +13,10 @@
 static const DeceptusI16 angle_bounds[ROPE_LINK_ANGLES - 1] =
    {-2599, -844, -479, -312, -210, -137, -78, -25, 25, 78, 137, 210, 312, 479, 844, 2599};
 
-/* the pieces span at most the longer of the knot and a link, and a rope point rounds by a pixel either way: the
- * directions of every drawn piece fit this square, whose answers are found once and kept. a search per
- * piece took a tenth of the 65816's time in the grab rope room. */
-#define CACHED_REACH ((ROPE_LINK_LENGTH > ROPE_KNOT_LENGTH ? ROPE_LINK_LENGTH : ROPE_KNOT_LENGTH) + 2)
+/* the turned pieces span at most a link, and a rope point rounds by a pixel either way: the directions of
+ * every drawn piece fit this square, whose answers are found once and kept. a search per piece took a
+ * tenth of the 65816's time in the grab rope room. */
+#define CACHED_REACH (ROPE_LINK_LENGTH + 2)
 
 /* image + 1 per direction, with dy made non-negative as the search makes it; 0 when not found yet. */
 static DeceptusU8 cached_angles[CACHED_REACH + 1][2 * CACHED_REACH + 1];
@@ -128,35 +128,36 @@ DeceptusU8 isRopeOnScreen(const DeceptusEngine* engine, DeceptusU8 rope)
    );
 }
 
-/* each piece runs between two points along the rope: the knot piece from the anchor, then plain
- * links, the last one ending at the rope's end. */
+/* the knot hangs straight over the anchor, then each link runs between two points along the rope,
+ * the last one ending at the rope's end. */
 DeceptusU8 emitRopePieces(const DeceptusEngine* engine, DeceptusU8 rope, DeceptusSpriteEmitter emit, void* context)
 {
    DeceptusSpriteAppearance piece;
-   DeceptusU16 distance, length, covered, full;
-   DeceptusU8 node, image;
+   DeceptusU16 distance, length, covered;
+   DeceptusU8 node;
    DeceptusI16 x0, y0, x1, y1, x, y;
    piece.family = SPRITE_ROPE_LINK;
    piece.flip_x = 0;
    length = deceptusGrabRopeLength(engine, rope);
    node = 1;
    deceptusGrabRopePointFrom(engine, rope, 0, &node, &x0, &y0);
+   piece.frame = ROPE_LINK_IMAGE_KNOT;
+   piece.x = (DeceptusI16)(x0 - ROPE_LINK_CELL / 2 - engine->camera_x);
+   piece.y = (DeceptusI16)(y0 - ROPE_LINK_CELL / 2 - engine->camera_y);
+   if (!emit(context, &piece))
+   {
+      return 0;
+   }
    for (distance = 0; distance < length; distance += covered)
    {
-      full = distance ? ROPE_LINK_LENGTH : ROPE_KNOT_LENGTH;
-      covered = full;
+      covered = ROPE_LINK_LENGTH;
       if (covered > length - distance)
       {
          covered = length - distance;
       }
       deceptusGrabRopePointFrom(engine, rope, distance + covered, &node, &x1, &y1);
-      image = ropeLinkAngle((DeceptusI16)(x1 - x0), (DeceptusI16)(y1 - y0));
-      if (distance == 0)
-      {
-         image = (DeceptusU8)(image + ROPE_LINK_IMAGE_KNOT);
-      }
-      ropeLinkCell(x0, y0, x1, y1, covered, full, &x, &y);
-      piece.frame = image;
+      ropeLinkCell(x0, y0, x1, y1, covered, ROPE_LINK_LENGTH, &x, &y);
+      piece.frame = ropeLinkAngle((DeceptusI16)(x1 - x0), (DeceptusI16)(y1 - y0));
       piece.x = (DeceptusI16)(x - engine->camera_x);
       piece.y = (DeceptusI16)(y - engine->camera_y);
       if (!emit(context, &piece))
@@ -168,4 +169,3 @@ DeceptusU8 emitRopePieces(const DeceptusEngine* engine, DeceptusU8 rope, Deceptu
    }
    return 1;
 }
-

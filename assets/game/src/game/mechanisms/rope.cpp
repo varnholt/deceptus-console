@@ -33,6 +33,8 @@ static constexpr std::array rope_properties{
    PropertyInfo{.name = "z", .type = "int", .default_value = int32_t{20}},
    PropertyInfo{.name = "texture", .type = "string", .default_value = default_rope_texture},
    PropertyInfo{.name = "sprite", .type = "int", .default_value = int32_t{1}},
+   PropertyInfo{.name = "damping", .type = "float", .default_value = 0.0f},
+   PropertyInfo{.name = "pin", .type = "int", .default_value = int32_t{0}},
 };
 static constexpr MechanismSchema rope_schema{
    .type_name = "Rope",
@@ -103,6 +105,11 @@ void Rope::updateSpritePositions()
       return;
    }
 
+   _strip = buildStrip(readDrawnChainPoints());
+}
+
+std::vector<Rope::DrawnPoint> Rope::readDrawnChainPoints() const
+{
    // the chain positions this frame is drawn at, between the last two simulation steps. They are
    // interpolated in meters and converted to pixels when the vertex is built, so the rounding to
    // whole pixels happens once, on the vertex itself
@@ -124,19 +131,51 @@ void Rope::updateSpritePositions()
       return b2Vec2{previous_m.x + (current_m.x - previous_m.x) * alpha, previous_m.y + (current_m.y - previous_m.y) * alpha};
    };
 
+   std::vector<DrawnPoint> points;
+
+   // the part of the image above the pin is tied above the anchor and does not move
+   if (_pin_row_px > 0)
+   {
+      const auto rows_above_anchor_in_elements = static_cast<float>(_pin_row_px) / readImageRowsPerElement();
+      const auto anchor_m = b2Vec2{static_cast<float>(_position_px.x * MPP), static_cast<float>(_position_px.y * MPP)};
+      points.push_back({anchor_m - b2Vec2{0.0f, rows_above_anchor_in_elements * _segment_length_m}, -rows_above_anchor_in_elements});
+   }
+
+   for (auto i = 0u; i < _chain_elements.size(); i++)
+   {
+      points.push_back({interpolated(i), static_cast<float>(i)});
+   }
+
+   return points;
+}
+
+float Rope::readImageRowsPerElement() const
+{
+   return static_cast<float>(_texture_rect_px.size.y - _pin_row_px) / static_cast<float>(_segment_count);
+}
+
+std::vector<sf::Vertex> Rope::buildStrip(const std::vector<DrawnPoint>& points) const
+{
+   const auto rows_per_element = readImageRowsPerElement();
+
    std::optional<b2Vec2> q1_prev;
    std::optional<b2Vec2> q4_prev;
 
-   _strip.clear();
+   std::vector<sf::Vertex> strip;
 
-   for (auto i = 0u; i < _chain_elements.size() - 1; i++)
+   for (auto i = 0u; i + 1 < points.size(); i++)
    {
-      const auto c1_pos_m = interpolated(i);
-      const auto c2_pos_m = interpolated(i + 1);
+      const auto c1_pos_m = points[i]._position_m;
+      const auto c2_pos_m = points[i + 1]._position_m;
 
       const auto thickness_m = static_cast<float>(_texture_rect_px.size.x) * MPP * 0.5f;
 
       const auto dist = (c2_pos_m - c1_pos_m);
+      if (dist.LengthSquared() < b2_epsilon)
+      {
+         continue;
+      }
+
       auto normal_vec = b2Vec2(dist.y, -dist.x);
       normal_vec.Normalize();
 
@@ -148,29 +187,25 @@ void Rope::updateSpritePositions()
       q1_prev = q2;
       q4_prev = q3;
 
-      auto u0 = static_cast<float>(i) / static_cast<float>(_segment_count);
-      auto u1 = static_cast<float>(i + 1) / static_cast<float>(_segment_count);
+      const auto row_0_px = static_cast<float>(_pin_row_px) + points[i]._element_position * rows_per_element;
+      const auto row_1_px = static_cast<float>(_pin_row_px) + points[i + 1]._element_position * rows_per_element;
 
       const auto v1 = sf::Vertex(
          sf::Vector2f(q1.x * PPM, q1.y * PPM),
          sf::Color::White,
-         sf::Vector2f(
-            static_cast<float>(_texture_rect_px.position.x), static_cast<float>(_texture_rect_px.position.y + u0 * _texture_rect_px.size.y)
-         )
+         sf::Vector2f(static_cast<float>(_texture_rect_px.position.x), static_cast<float>(_texture_rect_px.position.y + row_0_px))
       );
       const auto v2 = sf::Vertex(
          sf::Vector2f(q2.x * PPM, q2.y * PPM),
          sf::Color::White,
-         sf::Vector2f(
-            static_cast<float>(_texture_rect_px.position.x), static_cast<float>(_texture_rect_px.position.y + u1 * _texture_rect_px.size.y)
-         )
+         sf::Vector2f(static_cast<float>(_texture_rect_px.position.x), static_cast<float>(_texture_rect_px.position.y + row_1_px))
       );
       const auto v3 = sf::Vertex(
          sf::Vector2f(q3.x * PPM, q3.y * PPM),
          sf::Color::White,
          sf::Vector2f(
             static_cast<float>(_texture_rect_px.position.x + _texture_rect_px.size.x),
-            static_cast<float>(_texture_rect_px.position.y + u1 * _texture_rect_px.size.y)
+            static_cast<float>(_texture_rect_px.position.y + row_1_px)
          )
       );
       const auto v4 = sf::Vertex(
@@ -178,20 +213,32 @@ void Rope::updateSpritePositions()
          sf::Color::White,
          sf::Vector2f(
             static_cast<float>(_texture_rect_px.position.x + _texture_rect_px.size.x),
-            static_cast<float>(_texture_rect_px.position.y + u0 * _texture_rect_px.size.y)
+            static_cast<float>(_texture_rect_px.position.y + row_0_px)
          )
       );
 
-      _strip.push_back(v1);
-      _strip.push_back(v2);
-      _strip.push_back(v4);
-      _strip.push_back(v3);
+      strip.push_back(v1);
+      strip.push_back(v2);
+      strip.push_back(v4);
+      strip.push_back(v3);
    }
+
+   return strip;
 }
 
 void Rope::draw(sf::RenderTarget& color, sf::RenderTarget& normal, const sf::RenderStates& incoming_states)
 {
-   if (_strip.empty())
+   drawStrip(color, normal, incoming_states, _strip);
+}
+
+void Rope::drawStrip(
+   sf::RenderTarget& color,
+   sf::RenderTarget& normal,
+   const sf::RenderStates& incoming_states,
+   const std::vector<sf::Vertex>& strip
+)
+{
+   if (strip.empty())
    {
       return;
    }
@@ -200,26 +247,27 @@ void Rope::draw(sf::RenderTarget& color, sf::RenderTarget& normal, const sf::Ren
    sf::RenderStates states = incoming_states;
    states.texture = _texture.get();
 #ifdef DECEPTUS_VRSFML
-   color.draw(std::span<const sf::Vertex>{_strip.data(), _strip.size()}, sf::PrimitiveType::TriangleStrip, states);
+   color.draw(std::span<const sf::Vertex>{strip.data(), strip.size()}, sf::PrimitiveType::TriangleStrip, states);
 #else
-   color.draw(_strip.data(), _strip.size(), sf::PrimitiveType::TriangleStrip, states);
+   color.draw(strip.data(), strip.size(), sf::PrimitiveType::TriangleStrip, states);
 #endif
 
    // render normal map (same geometry, different texture)
    states.texture = _normal_map.get();
 #ifdef DECEPTUS_VRSFML
-   normal.draw(std::span<const sf::Vertex>{_strip.data(), _strip.size()}, sf::PrimitiveType::TriangleStrip, states);
+   normal.draw(std::span<const sf::Vertex>{strip.data(), strip.size()}, sf::PrimitiveType::TriangleStrip, states);
 #else
-   normal.draw(_strip.data(), _strip.size(), sf::PrimitiveType::TriangleStrip, states);
+   normal.draw(strip.data(), strip.size(), sf::PrimitiveType::TriangleStrip, states);
 #endif
 }
 
 void Rope::pushChain(float impulse)
 {
-   auto* last_element = _chain_elements.back();
+   // each piece is pushed through its own centre; a push through any other point also spins the piece,
+   // and since the joints hold the next piece a whole segment away, that spin folds the rope into a zigzag
    for (auto* element : _chain_elements)
    {
-      element->ApplyLinearImpulse(b2Vec2{impulse, 0.0f}, last_element->GetWorldCenter(), true);
+      element->ApplyLinearImpulseToCenter(b2Vec2{impulse, 0.0f}, true);
    }
 }
 
@@ -307,6 +355,7 @@ void Rope::setup(const GameDeserializeData& data)
       ValueReader::readValue<int32_t>("sprite", property_map).value_or(1) - 1, 0, static_cast<int32_t>(rope_texture_rects.size()) - 1
    );
    _texture_rect_px = rope_texture_rects[rope_sprite_index];
+   _pin_row_px = std::clamp(ValueReader::readValue<int32_t>("pin", property_map).value_or(_pin_row_px), 0, _texture_rect_px.size.y - 1);
 
    // read properties
    const auto push_interval_it = data._tmx_object->_properties->_map.find("push_interval_s");
@@ -379,7 +428,7 @@ void Rope::setup(const GameDeserializeData& data)
       // create chain element
       b2BodyDef chain_body_def;
       chain_body_def.type = b2_dynamicBody;
-      chain_body_def.position.Set(pos_m.x, pos_m.y + 0.01f + i * _segment_length_m);
+      chain_body_def.position.Set(pos_m.x, pos_m.y + chain_element_pivot_offset_m + i * _segment_length_m);
       auto* chain_body = data._world->CreateBody(&chain_body_def);
       auto* chain_fixture = chain_body->CreateFixture(&_rope_element_fixture_def);
       chain_fixture->SetSensor(true);
@@ -394,6 +443,14 @@ void Rope::setup(const GameDeserializeData& data)
       // store chain elements
       previous_body = chain_body;
       _chain_elements.push_back(chain_body);
+   }
+
+   // how quickly the rope calms down once nothing pushes it any more
+   _damping = ValueReader::readValue<float>("damping", property_map).value_or(_damping);
+   for (auto* chain_element : _chain_elements)
+   {
+      chain_element->SetLinearDamping(_damping);
+      chain_element->SetAngularDamping(_damping);
    }
 }
 
