@@ -2,6 +2,7 @@
 #include "deceptus/checkpointclock.h"
 #include "deceptus/crusher.h"
 #include "deceptus/enemies.h"
+#include "deceptus/extra.h"
 #include "deceptus/floorspikes.h"
 #include "deceptus/game.h"
 #include "deceptus/moveablebox.h"
@@ -103,6 +104,16 @@ static void updateCamera(DeceptusEngine* engine)
    engine->camera_y = target;
 }
 
+/* the health the player starts a room with, and gets back on respawn or from a health extra. */
+static DeceptusU8 fullHealth(const DeceptusRoom* room)
+{
+   if (room->max_health)
+   {
+      return room->max_health;
+   }
+   return 3;
+}
+
 void deceptusInit(DeceptusEngine* engine, const DeceptusRoom* room, const DeceptusVideoCaps* video)
 {
    DeceptusVideoCaps saved_video;
@@ -110,7 +121,7 @@ void deceptusInit(DeceptusEngine* engine, const DeceptusRoom* room, const Decept
    memset(engine, 0, sizeof(*engine));
    engine->room = room;
    engine->video = saved_video;
-   engine->health = room->max_health ? room->max_health : 3;
+   engine->health = fullHealth(room);
    engine->checkpoint_x = room->spawn_x;
    engine->checkpoint_y = room->spawn_y;
    engine->content_error = !deceptusMechanismsInit(
@@ -121,6 +132,7 @@ void deceptusInit(DeceptusEngine* engine, const DeceptusRoom* room, const Decept
    floorSpikesInit(&engine->mechanisms);
    spikeBallsInit(&engine->mechanisms);
    checkpointClocksInit(&engine->mechanisms);
+   extrasInit(&engine->mechanisms);
    if ((deceptusGrabRopesInit(engine) == 0) || (deceptusMoveableBoxesInit(engine) == 0))
    {
       engine->content_error = 9;
@@ -357,7 +369,7 @@ static void hurt(DeceptusEngine* engine, DeceptusU16 damage)
    if (!engine->health)
    {
       ++engine->deaths;
-      engine->health = engine->room->max_health ? engine->room->max_health : 3;
+      engine->health = fullHealth(engine->room);
       respawn(engine);
    }
    else if (!engine->room->max_health)
@@ -528,6 +540,13 @@ void deceptusTick(DeceptusEngine* engine, DeceptusU16 buttons)
       {
          hurt(engine, mechanism_event->value);
       }
+   }
+   if (extrasTick(&engine->mechanisms, &player_rect) != 0)
+   {
+      /* extra.cpp: a health extra refills health. the consoles keep their fixed maximum, so the
+       * maximum it adds is not applied (docs/PORTING_BACKLOG.md). */
+      engine->health = fullHealth(engine->room);
+      deceptusEventPush(engine, DECEPTUS_EVENT_ITEM);
    }
    if (crushersTick(&engine->mechanisms, &player_rect) | spikeBallsTick(&engine->mechanisms, &player_rect))
    {

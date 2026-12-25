@@ -59,6 +59,7 @@ add_library(
     src/engine/mechanisms.c
     src/engine/mechanisms/checkpointclock.c
     src/engine/mechanisms/crusher.c
+    src/engine/mechanisms/extra.c
     src/engine/mechanisms/floorspikes.c
     src/engine/mechanisms/grabrope.c
     src/engine/mechanisms/grabropemotion.c

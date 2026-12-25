@@ -172,6 +172,7 @@ counterparts live under `deceptus_engine/src/game/mechanisms/`.
 | `blockingrect.cpp` | `blockingrect.c` | Common dynamic-solid query for supported blocker families |
 | `door.cpp` | `door.c` | Reusable-key opening, source frame timing, cooldown and collision |
 | `destructibleblockingrect.cpp` | `destructibleblockingrect.c` | Sword damage, destruction animation and persistent removed blockers |
+| `extra.cpp` (health extras) | `extra.c` | Heart animation loop, taken on touch, taken state saved with the room |
 | `rope.cpp`, `grabrope.cpp` | `grabrope.c` | Bounded chain constraints, static/dynamic collision, cached arc lengths and render-point queries |
 
 `switchanimation.c` holds the shared on/off/spike animation queue implementation.

@@ -19,7 +19,10 @@ and the spike balls of the opening rooms (a fixed-point pendulum fitted to the s
 chain swings the ball, which kills on contact; the ball is drawn from 17 turned images and the
 chain as straight links instead of a spline; balls with non-default properties are not imported), and the checkpoint clocks (the source's
 activation and ticking animations; the activation glow is reduced to the opaque pixels and,
-on GBA, 40 colours; clocks may stand at their rectangle or one tile above it; no tick sounds yet).
+on GBA, 40 colours; clocks may stand at their rectangle or one tile above it; no tick sounds yet), and the
+two heart extras of rooms 6 and 14 (extras with `health_max_add`: the source's 24-frame heart loop, taken on
+touch with the item pickup sound, gone for good once taken; taking one refills health, but the consoles keep
+their fixed maximum health of 100 instead of the source's quarter hearts, so the maximum it adds is not applied).
 Wind has 15 placements but only a subset of its
 force/presentation behavior is ported. Selected water, dialogue, pickup, shader
 and lighting features also exist; these do not establish family-wide parity.
@@ -31,7 +34,7 @@ and lighting features also exist; these do not establish family-wide parity.
 | Button rectangles | 3 | Contact state, linked actions and original script callbacks |
 | Crushers / spike balls / bubble cubes | 2 / 4 / 3 | Crushers pointing up or sideways or without a chain, a standable crusher block; spike balls with their own chain, push or spline properties; bubble cube motion and damage |
 | Gateways / level transitions | 1 / 2 | Complete room/level graph, progression conditions and persistence |
-| Dialogues / extras / treasure chests | 41 / 8 / 3 | Complete source interactions, callbacks and inventory transactions |
+| Dialogues / extras / treasure chests | 41 / 6 / 3 | Complete source interactions, callbacks and inventory transactions |
 | Water surfaces / emitters | 9 / 14 | Source links, disturbance events and water gameplay beyond baked presentation |
 | Sound emitters | 4 | Spatial looping, gain curves and playback ownership |
 | Ropes with light / static lights / shader quads | 31 / 295 / 49 | Target-specific lighting/effects; selected approximations are insufficient |

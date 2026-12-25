@@ -34,7 +34,8 @@
 #define SPRITE_CHECKPOINT_CLOCK 28
 #define SPRITE_ROPE_LINK 29
 #define SPRITE_ITEM_ICON 30
-#define DECEPTUS_SPRITE_FAMILY_COUNT 31
+#define SPRITE_EXTRA_HEART 31
+#define DECEPTUS_SPRITE_FAMILY_COUNT 32
 
 /* logical original-source frames; target palettes, tiles and DMA stay in backends. */
 typedef struct DeceptusSpriteAppearance

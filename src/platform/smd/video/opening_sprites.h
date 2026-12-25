@@ -391,7 +391,8 @@ static DeceptusU8 smdObjAppearance(void* context, const DeceptusSpriteAppearance
       SMD_SPIKE_BALL_FIRST,
       SMD_CHECKPOINT_CLOCK_FIRST,
       SMD_ROPE_LINK_FIRST,
-      SMD_ITEM_ICON_FIRST
+      SMD_ITEM_ICON_FIRST,
+      SMD_EXTRA_HEART_FIRST
    };
    (void)context;
    if (sprite->family >= DECEPTUS_SPRITE_FAMILY_COUNT)

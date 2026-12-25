@@ -3,6 +3,7 @@
 #include "deceptus/appearance.h"
 #include "deceptus/checkpointclock.h"
 #include "deceptus/crusher.h"
+#include "deceptus/extra.h"
 #include "deceptus/floorspikes.h"
 #include "deceptus/spikeball.h"
 #include "deceptus/tickrate.h"
@@ -107,6 +108,17 @@ DeceptusU8 mechanismPartCount(const DeceptusEngine* engine, DeceptusU16 index)
          return isSpikeBallOnScreen(engine, index) ? SPIKE_BALL_PART_COUNT : 0;
       case DECEPTUS_MECH_CHECKPOINT:
          return checkpointClockVisible(&engine->mechanisms, index);
+      case MECHANISM_EXTRA:
+         /* most of the time the hearts lie off screen: they show nothing there. */
+         return isAreaOnScreen(
+                   engine,
+                   definition->bounds.x,
+                   definition->bounds.y,
+                   (DeceptusI32)definition->bounds.x + definition->bounds.width,
+                   (DeceptusI32)definition->bounds.y + definition->bounds.height
+                )
+                   ? 1
+                   : 0;
       default:
          return 0;
    }
@@ -184,6 +196,11 @@ void mechanismPart(const DeceptusEngine* engine, DeceptusU16 index, DeceptusU8 p
       case DECEPTUS_MECH_CHECKPOINT:
          result->family = SPRITE_CHECKPOINT_CLOCK;
          checkpointClockPart(&engine->mechanisms, index, &image, &result->x, &result->y);
+         result->image = image;
+         break;
+      case MECHANISM_EXTRA:
+         result->family = SPRITE_EXTRA_HEART;
+         extraPart(&engine->mechanisms, index, &image, &result->x, &result->y);
          result->image = image;
          break;
       default:

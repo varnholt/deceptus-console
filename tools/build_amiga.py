@@ -12,7 +12,7 @@ from assets import ROOT
 
 SOURCES = (
     'src/engine/player/playerwater.c', 'src/engine/player/playerrope.c',
-    'src/engine/mechanisms/grabrope.c', 'src/engine/mechanisms/grabropemotion.c', 'src/engine/mechanisms/moveablebox.c', 'src/engine/mechanisms/crusher.c', 'src/engine/mechanisms/floorspikes.c', 'src/engine/mechanisms/spikeball.c', 'src/engine/mechanisms/checkpointclock.c', 'src/engine/animation.c',
+    'src/engine/mechanisms/grabrope.c', 'src/engine/mechanisms/grabropemotion.c', 'src/engine/mechanisms/moveablebox.c', 'src/engine/mechanisms/crusher.c', 'src/engine/mechanisms/floorspikes.c', 'src/engine/mechanisms/spikeball.c', 'src/engine/mechanisms/checkpointclock.c', 'src/engine/mechanisms/extra.c', 'src/engine/animation.c',
     'src/engine/world.c', 'src/engine/entities.c', 'src/engine/events.c', 'src/engine/mechanisms.c',
     'src/engine/logic.c', 'src/engine/pacing.c', 'src/engine/renderblend.c', 'src/engine/arith.c', 'src/platform/m68k/arith_root.c', 'src/game/enemies.c', 'src/game/deceptus.c',
     'src/platform/amiga/system/runtime.c',
@@ -113,6 +113,9 @@ def build_program(sdk, output, sources, report, generated, defines=(), cpu=('-m6
         if source.name == 'spikeball.c':
             # -O3 unrolled the swing for both balls, divides and all, for about 800 bytes of startup memory.
             source_flags = [flag for flag in flags if flag != '-O3'] + ['-O2']
+        if source.name == 'extra.c':
+            # a few hearts in the whole opening, one cheap check a tick each: small, not fast.
+            source_flags = [flag for flag in flags if flag != '-O3'] + ['-Os']
         if source.name == 'moveablebox.c':
             # a box at rest costs next to nothing and moves at most a few pixels a tick: small, not fast.
             source_flags = [flag for flag in flags if flag != '-O3'] + ['-Os']
