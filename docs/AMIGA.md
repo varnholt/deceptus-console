@@ -84,7 +84,7 @@ The A500 build is limited by memory more than by speed.
   otherwise.
 - Every byte of program code comes out of the room data bank. Code that runs once per room,
   per page turn or per line is therefore compiled for size (`ROOM_CODE`, `BOX_CODE`,
-  `LOADING_CODE`, `LINE_CODE`, `KEPT_BOB_CODE` in `opening_streamed.c`, and the per-file
+  `LOADING_CODE`, `LINE_CODE`, `KEPT_BOB_CODE` in `opening_renderer.h`, and the per-file
   flags in `tools/build_amiga.py`). `__attribute__((cold))` cannot be used: the split
   `.text.unlikely` parts make the program fail at startup.
 - The packaged hard disk image asks for five filesystem buffers. Without that, the ROM
@@ -93,7 +93,10 @@ The A500 build is limited by memory more than by speed.
 
 ## Renderer
 
-`src/platform/amiga/video/opening_streamed.c` draws the opening. In short:
+`src/platform/amiga/video/opening_streamed.c` draws the opening; the files beside it each
+handle one part, and `opening_renderer.h` holds what they share. Their link order in
+`tools/build_amiga_opening.py` matters: without a linker plugin, the link-time optimizer
+places code by it, and a different order changed the per-picture code by about 1.5 KB. In short:
 
 - **Scroll surface.** A ring of 23 x 15 cells (16 x 16 pixels) per page, four bitplanes,
   interleaved. Scrolling paints only the cells that come into view (`scrollsurface.c`).
@@ -116,6 +119,9 @@ The A500 build is limited by memory more than by speed.
 - **Ropes.** Both machines draw the grab rope as one straight line
   (`mechanisms/rigidrope.c`) with 20-pixel links. `video/ropecache.c` keeps a rope's
   pieces while the rope does not move.
+- **Message box.** Dialogue pages are shown from their own bitplane region, which the
+  copper switches to on the box rows (`messagebox.c`). Its memory is lent by the bob frame
+  arena while a box is open.
 - **Interface.** Room titles and prompts are rendered once into one-plane bands and
   blitted each picture (`opening_ui.c`, `roomlabel.c`).
 - **Pictures.** Each picture is planned for the display frame two frames (A500) or one
