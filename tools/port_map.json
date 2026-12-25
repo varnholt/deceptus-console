@@ -30,6 +30,7 @@
     "src/game/enemies/blob_2.c": {"mirrors": ["data/scripts/enemies/blob_2.lua"]},
     "src/game/enemies/cannon_2.c": {"mirrors": ["data/scripts/enemies/cannon_2.lua"]},
     "src/game/enemies/frog_blue.c": {"mirrors": ["data/scripts/enemies/frog_blue.lua"]},
+    "src/game/enemies/insect.c": {"mirrors": ["data/scripts/enemies/insect.lua"]},
     "src/game/enemies/orb.c": {"mirrors": ["data/scripts/enemies/orb.lua"]},
     "src/game/items/itemheadtorch.c": {"mirrors": ["src/game/items/itemheadtorch.cpp"]},
     "src/game/mechanismparts.c": {"mirrors": ["src/game/mechanisms/collapsingplatform.cpp", "src/game/mechanisms/destructibleblockingrect.cpp", "src/game/mechanisms/moveablebox.cpp"]},

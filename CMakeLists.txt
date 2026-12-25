@@ -96,6 +96,7 @@ add_library(
     src/game/campaign.c
     src/game/deceptus.c
     src/game/enemies.c
+    src/game/enemies/insect.c
     src/game/items/itemheadtorch.c
     src/game/mechanismparts.c
     src/game/player/playeranimation.c
@@ -204,6 +205,15 @@ if(BUILD_TESTING)
         target_link_libraries(enemy_tests PRIVATE lua_reference)
     endif()
     add_test(NAME enemies COMMAND enemy_tests)
+    add_executable(insect_tests tests/insect_tests.c)
+    target_link_libraries(insect_tests PRIVATE deceptus_game)
+    if(TARGET lua_reference)
+        target_compile_definitions(
+            insect_tests PRIVATE DECEPTUS_HAVE_LUA_REFERENCE
+                                 DECEPTUS_SOURCE_ROOT="${DECEPTUS_SOURCE_ROOT}")
+        target_link_libraries(insect_tests PRIVATE lua_reference)
+    endif()
+    add_test(NAME insects COMMAND insect_tests)
     add_executable(campaign_tests tests/campaign_tests.c)
     target_link_libraries(campaign_tests PRIVATE deceptus_game)
     add_test(NAME campaign COMMAND campaign_tests)

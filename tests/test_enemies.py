@@ -4,7 +4,8 @@ import sys
 import unittest
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from enemies import constants, crop_enemies, tick_values
+from enemies import constants, crop_enemies, insect_settings, tick_values
+from content_error import ContentError
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / 'assets/game/data'
 
@@ -76,5 +77,43 @@ class EnemyImportTests(unittest.TestCase):
         self.assertTrue(all('no original physics contour' in enemy['reason'] for enemy in result['unsupported']))
         self.assertEqual(result['ignored_room_scripts'][0]['script'], 'bat_guard.lua')
         self.assertIn('layer_level_solid.obj', result['source_hashes'])
+
+    def insect(self, **properties):
+        return dict(id=30, group='enemies', name='', x=40, y=24, width=96, height=72, rotation=0, shape='rectangle',
+                    properties=dict(script='insect.lua', **properties))
+
+    def test_insect_settings_follow_the_source_defaults(self):
+        recipe = dict(map='unused', crop_pixels=[16, 8, 256, 224])
+        settings = insect_settings(DATA, recipe, self.insect(), 60)
+        self.assertEqual((settings['left'], settings['top'], settings['right'], settings['bottom']),
+                         (36*16, 28*16, 108*16, 76*16))
+        self.assertEqual((settings['axis_speed'], settings['diagonal_speed']), (819, 579))
+        self.assertEqual((settings['walk_minimum'], settings['walk_maximum'], settings['rest_minimum'], settings['rest_maximum']),
+                         (960, 1920, 2880, 3840))
+        self.assertEqual(settings['sheet'], 'insect')
+        blue = insect_settings(DATA, recipe, self.insect(sprite='data/sprites/insect-blue.png', speed=8,
+                                                         walk_duration_min_ms=1000, walk_duration_max_ms=500), 50)
+        self.assertEqual((blue['sheet'], blue['axis_speed'], blue['walk_minimum'], blue['walk_maximum']),
+                         ('insect-blue', 655, 400, 800))
+
+    def test_insect_is_reported_until_consoles_draw_it(self):
+        with patch('enemies.map_objects', return_value=(None, [self.insect()])):
+            result = crop_enemies(DATA, dict(map='unused', crop_pixels=[0, 0, 256, 224]))
+        self.assertFalse(result['definitions'])
+        self.assertIn('console sprites and room wiring are not added', result['unsupported'][0]['reason'])
+        with patch('enemies.map_objects', return_value=(None, [self.insect()])):
+            result = crop_enemies(DATA, dict(map='unused', crop_pixels=[0, 0, 120, 224]))
+        self.assertEqual(result['unsupported'][0]['reason'], 'insect area leaves loaded room')
+
+    def test_insect_refuses_what_the_port_cannot_show(self):
+        recipe = dict(map='unused', crop_pixels=[0, 0, 256, 224])
+        for properties, message in ((dict(region_width_px=48), 'unknown properties region_width_px'),
+                                    (dict(sprite='data/sprites/insect-red.png'), 'unknown sprite sheet'),
+                                    (dict(damage=1), 'contact damage is not ported'),
+                                    (dict(speed=0), 'speed must be a positive number'),
+                                    (dict(rest_duration_max_ms=-1), 'rest_duration_max_ms must be a positive number'),
+                                    (dict(speed=2000), 'speed exceeds the fixed-step range')):
+            with self.subTest(properties=properties), self.assertRaisesRegex(ContentError, message):
+                insect_settings(DATA, recipe, self.insect(**properties), 60)
 
 if __name__ == '__main__': unittest.main()

@@ -493,6 +493,16 @@ lifecycle. Ground-patrol sprite transitions are compared against execution of
 the original Lua with identical position inputs. Jumping and ceiling-drop
 variants are reported as unsupported rather than being approximated as patrols.
 
+`src/game/enemies/insect.c` (header `include/deceptus/insect.h`) maps to
+`insect.lua`: a wall insect roams its rectangle, walking one of eight directions
+for a random time and resting in between. No opening room places an insect, so
+this is shared behaviour only. It is its own source file, built and tested on the
+host but not listed in any console build, so it costs no console memory. Its
+phases, directions, positions and frames are compared with the original Lua.
+`tools/enemies.py` checks insect placements, their properties and the colour
+option (`insect.png` or `insect-blue.png`) and reports them as unsupported:
+sprites, the enemy dispatch in `enemies.c` and contact damage are not added.
+
 `mechanisms/wind.c` maps the source wind direction to a bounded player-force
 event. `player/playerwater.c` owns swim motion, exit impulse and the fixed-state
 one-shot splash. Delayed adventure notifications advance independently of the
