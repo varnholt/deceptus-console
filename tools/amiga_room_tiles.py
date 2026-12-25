@@ -224,11 +224,6 @@ def animation_tiles(world, overlays, foreground, colors, masks, numbers):
             + struct.pack(f'>{len(offsets)}I', *offsets) + records)
 
 
-def room_tiles(base, width, height):
-    """Package a flattened static room without animated frame sets."""
-    return _room_tiles(base, width, height)[0]
-
-
 def opening_tiles(base, width, height, world, overlays, raw_growth=RAW_GROWTH_BYTES):
     """Return a shared native atlas and its separate animation-cell catalogue."""
     return _room_tiles(base, width, height, world, overlays, raw_growth)

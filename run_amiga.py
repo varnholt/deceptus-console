@@ -1,4 +1,4 @@
-"""Launch the experimental one-room Amiga 500 build."""
+"""Launch an Amiga build in WinUAE: the one-room prototype, or the opening with --scene tutorial."""
 
 from pathlib import Path
 import sys
