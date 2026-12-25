@@ -115,7 +115,8 @@ places code by it, and a different order changed the per-picture code by about 1
   the per-bob request.
 - **Player.** The player is three attached hardware sprite pairs (48 pixels wide). The
   foreground and objects in front of him are cut out of the sprite data. Left-facing
-  frames are mirrored into a small cache.
+  frames are mirrored into a small cache (`playersprite.c`; the per-picture steps stay in
+  the renderer, where they are inlined).
 - **Ropes.** Both machines draw the grab rope as one straight line
   (`mechanisms/rigidrope.c`) with 20-pixel links. `video/ropecache.c` keeps a rope's
   pieces while the rope does not move.
