@@ -46,10 +46,10 @@ python deceptus.py verify gba             # gba, snes or smd
 
 `doctor` names each missing piece and the bootstrap command that installs it, and exits
 non-zero until everything is present. `play` calls the `run_<target>.py` launcher
-(`--scene` selects another scene, `--prepare` builds without opening a window); for the
-Amiga it selects the opening. `build` runs
-`tools/build_consoles.py` for GBA, SNES and Mega Drive, then `tools/build_amiga.py
---scene tutorial` and `tools/amiga_package.py` for the Amiga.
+(`--scene` selects another scene, `--prepare` builds without opening a window); the
+Amiga has only the opening. `build` runs
+`tools/build_consoles.py` for GBA, SNES and Mega Drive, then `tools/build_amiga.py`
+and `tools/amiga_package.py` for the Amiga.
 `verify` builds a cartridge with `DECEPTUS_PACING_LOCKED=1` into `build/<target>-verify/`,
 leaving the normal build alone, and runs that target's route verifier
 (`verify_opening.py`, `emulator.py` or `verify_smd_opening.py`). There is no Amiga
@@ -264,8 +264,8 @@ and `build_smd.py --scene prototype`.
 ```powershell
 python tools/bootstrap_amiga.py
 python deceptus.py build gba                       # the Amiga converter reads its generated pages
-python tools/build_amiga.py --scene tutorial --machine a500
-python tools/build_amiga.py --scene tutorial --machine a1200 --output-dir build/amiga-a1200
+python tools/build_amiga.py --machine a500
+python tools/build_amiga.py --machine a1200 --output-dir build/amiga-a1200
 python tools/amiga_package.py --machine a500       # hard disk image and zip in build/amiga-package/
 ```
 

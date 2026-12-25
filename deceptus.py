@@ -175,8 +175,7 @@ def build(args, config):
             print('See build/consoles/<target>.log for the failing step.', file=sys.stderr)
     if 'amiga' in targets:
         # build_consoles.py has no Amiga worker; the Amiga build runs after the others.
-        if run(python('tools/build_amiga.py', '--scene', 'tutorial',
-                      '--sdk', amiga_sdk(config), '--data', data)):
+        if run(python('tools/build_amiga.py', '--sdk', amiga_sdk(config), '--data', data)):
             print('amiga: FAILED (build)', file=sys.stderr)
             result = 1
         elif run(python('tools/amiga_package.py')):
