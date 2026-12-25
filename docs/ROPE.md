@@ -24,8 +24,10 @@ The importer accepts the source's straight, vertical, plain rope with
 zero automatic push strength. Other variants remain explicit unsupported
 content, rather than silently becoming this rope.
 
-`src/engine/mechanisms/grabrope.c` owns chain integration, boundary
-collision and constraints. `deceptus_engine.grab_ropes` holds the
+`src/engine/mechanisms/grabrope.c` and `grabropemotion.c` own chain
+integration and constraints. As in the original, the chain touches
+nothing: no walls, no mechanisms. The player holds on through his hand
+alone. `deceptus_engine.grab_ropes` holds the
 caller-owned positions, previous positions and cached arc lengths for at
 most two ropes of at most 24 bodies each. No heap storage is used.
 
@@ -64,21 +66,17 @@ shares one pin (`ROPE_KNOT_PIN` in `include/deceptus/ropelink.h`), and the
 importer rejects a rope with another pin, an unknown property, or a
 `damping`, `weight` or `slide_friction` other than the original default.
 
-Initialization also checks immutable mechanism bounds against a padded
-rope reach. If no supported stationary solid can be reached, node queries
-skip the dynamic mechanism scan while retaining static grid collision.
-Nearby solids and unknown future families retain the complete query.
-
 ## Console solver differences
 
 The original uses Box2D chain bodies and distance joints. The C port uses
 12.4 Verlet positions, two bounded distance-constraint passes and
-integer square roots. Chain nodes collide with boundary cells through
-two-pixel point boxes; player attachment uses the original hand offset,
+integer square roots. Player attachment uses the original hand offset,
 a shortening link and an anchor-radius constraint. This is a bounded
-approximation, not a claim of identical Box2D trajectories. Damping is
-quantized once per second, and velocity is capped below one eight-pixel
-collision cell per tick. Lengths above 512 pixels and more than 24 chain
+approximation, not a claim of identical Box2D trajectories. The chain
+is damped every tick like the original grab rope (3 per second, the air
+it moves through), so the free end trails behind a swinging player and a
+let-go rope calms down within about a second. Velocity is capped below
+one eight-pixel collision cell per tick. Lengths above 512 pixels and more than 24 chain
 bodies are rejected.
 
 `tests/playerrope_tests.c` checks source geometry, cached endpoint

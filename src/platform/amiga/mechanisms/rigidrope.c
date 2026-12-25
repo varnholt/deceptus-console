@@ -1,9 +1,9 @@
 /* the Amiga's grab rope: replaces src/engine/mechanisms/grabropemotion.c in the Amiga builds. the
-   engine's rope is a chain of points solved twice per tick against the walls; on a stock A500 that
+   engine's rope is a chain of points solved twice per tick; on a stock A500 that
    cost a fifth of every picture in the rope room, and the A1200 at 50 ticks a second lost most of its
    late pictures to it. here the rope is one straight line from the anchor:
    free, its end swings as a pendulum; held, it runs through the player's hand. at rest its points
-   are exactly the engine's, so a hanging rope is grabbed the same way. it does not touch walls.
+   are exactly the engine's, so a hanging rope is grabbed the same way. like it, it touches nothing.
 
    every node keeps its rest distance from the anchor in cumulative_length, so the rope's length and
    the drawn pieces along it stay fixed; a node's place on the line is that distance's share of the
@@ -13,8 +13,6 @@
 #include "deceptus/physics.h"
 #include "deceptus/tickrate.h"
 
-/* the rope loses a tenth of its speed once a second, as the engine's does. */
-#define ROPE_DAMPING_TICKS DECEPTUS_TICKS_MS(1000)
 /* the rope's end moves less than one collision cell per tick, as the engine's nodes do. */
 #define ROPE_END_LIMIT (DECEPTUS_FIXED(DECEPTUS_CELL_SIZE) - 1)
 /* a node's rest distance from the anchor as a share of the whole rope, in 1/SHARE_ONE. */
@@ -97,7 +95,7 @@ void grabRopeMeasure(DeceptusGrabRope* rope)
    rope->total_length = rope->cumulative_length[rope->node_count - 1];
 }
 
-static void swingFreely(const DeceptusEngine* engine, DeceptusU8 index, DeceptusGrabRope* rope, DeceptusU8 damp)
+static void swingFreely(const DeceptusEngine* engine, DeceptusU8 index, DeceptusGrabRope* rope)
 {
    const DeceptusU16* shares;
    DeceptusI32 dx, dy;
@@ -112,12 +110,8 @@ static void swingFreely(const DeceptusEngine* engine, DeceptusU8 index, Deceptus
    vx = (DeceptusI16)(end_x - rope->previous_x[last]);
    vy = (DeceptusI16)(end_y - rope->previous_y[last]);
    still = vx == 0 && vy == 0;
-   if (damp)
-   {
-      vx -= vx / 10;
-      vy -= vy / 10;
-   }
-   vx = limitedSpeed(vx);
+   vx = limitedSpeed(grabRopeDamped(vx));
+   vy = grabRopeDamped(vy);
    vy = limitedSpeed((DeceptusI16)(vy + grabRopeGravity(engine)));
    /* the end moves on, then back onto the circle the rope's length allows around the anchor. */
    dx = (DeceptusI32)end_x + vx - rope->x[0];
@@ -143,18 +137,13 @@ static void swingFreely(const DeceptusEngine* engine, DeceptusU8 index, Deceptus
 void deceptusGrabRopesTick(DeceptusEngine* engine)
 {
    DeceptusGrabRope* rope;
-   DeceptusU8 index, damp;
+   DeceptusU8 index;
    for (index = 0; index < engine->grab_ropes.count; ++index)
    {
       rope = &engine->grab_ropes.ropes[index];
       if (!engine->mechanisms.states[rope->mechanism_index].enabled)
       {
          continue;
-      }
-      damp = ++rope->damping_ticks >= ROPE_DAMPING_TICKS;
-      if (damp)
-      {
-         rope->damping_ticks = 0;
       }
       /* a held rope is placed by the player's hand after the player moved (deceptusGrabRopePin). */
       if (engine->player_rope.attached && engine->player_rope.rope_index == index)
@@ -166,7 +155,7 @@ void deceptusGrabRopesTick(DeceptusEngine* engine)
       {
          continue;
       }
-      swingFreely(engine, index, rope, damp);
+      swingFreely(engine, index, rope);
    }
 }
 

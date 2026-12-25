@@ -35,13 +35,11 @@ int main(void)
    DeceptusU16 tick;
    DeceptusI16 x, y;
    DeceptusFixed still_x, still_y;
-   DeceptusMechanismDef definitions[2];
    DeceptusFrame frame;
    setup();
    assert(!engine.content_error && engine.grab_ropes.count == 1);
    assert(engine.mechanisms.states[0].visible);
    assert(engine.grab_ropes.ropes[0].node_count == 22);
-   assert(!engine.grab_ropes.ropes[0].dynamic_solids);
    assert(deceptusGrabRopePointAt(&engine, 0, 0, &x, &y) && x == 320 && y == 48);
    /* the rope starts hanging at rest, its links stretched by the default gravity. */
    assert(deceptusGrabRopePointAt(&engine, 0, 1000, &x, &y) && y == 300);
@@ -78,24 +76,6 @@ int main(void)
    engine.entities[0].grounded = 1;
    deceptusTick(&engine, 0);
    assert(!engine.player_rope.attached);
-   definitions[0] = rope;
-   memset(&definitions[1], 0, sizeof(definitions[1]));
-   definitions[1].kind = DECEPTUS_MECH_DOOR;
-   definitions[1].bounds.x = 800;
-   definitions[1].bounds.y = 100;
-   definitions[1].bounds.width = 24;
-   definitions[1].bounds.height = 72;
-   engine.mechanisms.definitions = definitions;
-   engine.mechanisms.count = 2;
-   assert(deceptusGrabRopesInit(&engine));
-   assert(!engine.grab_ropes.ropes[0].dynamic_solids);
-   definitions[1].bounds.x = 500;
-   assert(deceptusGrabRopesInit(&engine));
-   assert(engine.grab_ropes.ropes[0].dynamic_solids);
-   definitions[1].kind = 255;
-   definitions[1].bounds.x = 800;
-   assert(deceptusGrabRopesInit(&engine));
-   assert(engine.grab_ropes.ropes[0].dynamic_solids);
    rope.value = 25;
    setup();
    assert(engine.content_error);
