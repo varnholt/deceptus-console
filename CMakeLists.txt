@@ -34,13 +34,6 @@ add_custom_target(
     COMMENT "building the one-room Mega Drive proof of concept")
 
 add_custom_target(
-    amiga_poc
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_amiga.py" --data
-            "${DECEPTUS_DATA_DIR}"
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    COMMENT "building the one-room Amiga 500 prototype")
-
-add_custom_target(
     console_roms
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_consoles.py" --data
             "${DECEPTUS_DATA_DIR}"

@@ -17,9 +17,6 @@ Both builds keep the game speed: game time is fixed, and a late picture is caugh
 extra ticks, never by slowing the game down
 ([simulation timing](ARCHITECTURE.md#simulation-timing)).
 
-A small one-room prototype from the start of the port is still built with
-`--scene prototype`; see [Prototype](#prototype).
-
 ## Run
 
 On Windows x64, from the repository root:
@@ -44,8 +41,8 @@ moving and jumping. Hold both mouse buttons to quit back to the system.
 
 ```powershell
 python tools/bootstrap_amiga.py
-python tools/build_amiga.py --scene tutorial --machine a500
-python tools/build_amiga.py --scene tutorial --machine a1200 --output-dir build/amiga-a1200
+python tools/build_amiga.py --machine a500
+python tools/build_amiga.py --machine a1200 --output-dir build/amiga-a1200
 python tools/amiga_package.py --machine a500
 ```
 
@@ -177,13 +174,6 @@ boundary before the renderer uses an archive.
 
 Colours: four bitplanes, 16 colours per room, fitted with Oklab distance and no
 dithering. Artwork keeps its original pixel size.
-
-## Prototype
-
-`--scene prototype` builds the first one-room test (`src/platform/amiga/main.c`,
-`video/video.c`, `video/graphics.c`) into `build/amiga/`. `run_amiga.py` starts it
-when no `--scene tutorial` is given, and the CMake target `amiga_poc` builds it. It has
-no menus, audio or streaming. Its history and measurements are in the repository history.
 
 ## Source layout
 

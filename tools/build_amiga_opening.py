@@ -220,8 +220,7 @@ def build_opening(sdk, data, output, reuse_assets=False, machine='a500'):
             if (variant['world_bytes'] >= RESOURCE_CHIP_BYTES
                     or variant['bytes'] + variant['max_sprite_bytes'] > RESOURCE_NORMAL_BYTES + RESOURCE_CHIP_BYTES):
                 raise ValueError(f"room {room['room']} exceeds the bounded Amiga resource banks")
-    sources = [ROOT / name for name in SOURCES
-               if name not in ('src/platform/amiga/main.c', 'src/platform/amiga/video/video.c')]
+    sources = [ROOT / name for name in SOURCES]
     # the rope is one rigid line instead of the engine's solved chain.
     sources = [ROOT / 'src/platform/amiga/mechanisms/rigidrope.c'
                if source == ROOT / 'src/engine/mechanisms/grabropemotion.c' else source for source in sources]

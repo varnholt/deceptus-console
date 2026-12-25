@@ -1,4 +1,4 @@
-"""Prepare and launch the one-room Amiga 500 prototype."""
+"""Prepare and launch the Amiga 500 opening."""
 
 import argparse
 from pathlib import Path
@@ -25,11 +25,10 @@ def prepare_drive(executable, output):
 AROS_FAST_MIB = 1
 
 
-def write_config(executable, output, kickstart=None, slowmem=512, scene="prototype"):
+def write_config(executable, output, kickstart=None, slowmem=512):
     drive = prepare_drive(executable, output)
     settings = dict(
-        config_description=('Deceptus Amiga 500 opening' if scene == 'tutorial'
-                            else 'Deceptus Amiga 500 one-room prototype'),
+        config_description='Deceptus Amiga 500 opening',
         use_gui='no', quickstart='a500,1',
         kickstart_rom_file=str(kickstart) if kickstart else ':AROS',
         cpu_model='68000', cpu_cycle_exact='true',
@@ -56,7 +55,8 @@ def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build', action='store_true')
     parser.add_argument('--prepare', action='store_true')
-    parser.add_argument('--scene', choices=('prototype', 'tutorial'), default='prototype')
+    # the opening is the only Amiga scene; the option stays so existing commands keep working.
+    parser.add_argument('--scene', choices=('tutorial',), default='tutorial')
     parser.add_argument('--reuse-assets', action='store_true')
     parser.add_argument('--sdk', type=Path)
     parser.add_argument('--data', type=Path, default=ROOT / 'assets/game/data')
@@ -67,7 +67,7 @@ def main(arguments=None):
     args = parser.parse_args(arguments)
     if args.kickstart and not args.kickstart.is_file():
         parser.error('Kickstart ROM file does not exist')
-    output = ROOT / ('build/amiga-native-opening' if args.scene == 'tutorial' else 'build/amiga')
+    output = ROOT / 'build/amiga-native-opening'
     executable = output / 'deceptus-amiga.exe'
     building = args.build or not executable.is_file()
     result = ensure_python('amiga', arguments, building)
@@ -75,20 +75,15 @@ def main(arguments=None):
         return result
     sdk = args.sdk.resolve() if args.sdk else ensure_sdk()
     if building:
-        if args.scene == 'tutorial':
-            from build_amiga_opening import build_opening
-            build_opening(sdk, args.data.resolve(), output, args.reuse_assets)
-        else:
-            from build_amiga import build
-            build(sdk, args.data.resolve(), output)
+        from build_amiga_opening import build_opening
+        build_opening(sdk, args.data.resolve(), output, args.reuse_assets)
     kickstart = args.kickstart.resolve() if args.kickstart else None
-    config = write_config(executable, output, kickstart, args.slowmem, args.scene)
+    config = write_config(executable, output, kickstart, args.slowmem)
     print(f'Executable: {executable}', flush=True)
     if args.prepare:
         return 0
     print('Cursor keys move, Z or right Ctrl jumps. Hold both mouse buttons to exit.',
           flush=True)
-    if args.scene == 'tutorial':
-        print('Up interacts, Space attacks, Tab opens inventory, Esc pauses/backs, Return accepts.', flush=True)
+    print('Up interacts, Space attacks, Tab opens inventory, Esc pauses/backs, Return accepts.', flush=True)
     return subprocess.call([str(sdk / 'winuae-gdb.exe'), '-f', str(config)],
                            cwd=output)

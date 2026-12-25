@@ -1,4 +1,4 @@
-"""Build the one-room Amiga 500 prototype with Bartman's GCC toolchain."""
+"""Build the Amiga opening with Bartman's GCC toolchain: the shared sources and the compile and link steps."""
 
 import argparse
 import hashlib
@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import subprocess
 
-from amiga_assets import convert
 from assets import ROOT
 
 
@@ -16,9 +15,8 @@ SOURCES = (
     'src/engine/mechanisms/grabrope.c', 'src/engine/mechanisms/grabropemotion.c', 'src/engine/mechanisms/moveablebox.c', 'src/engine/mechanisms/crusher.c', 'src/engine/mechanisms/floorspikes.c', 'src/engine/mechanisms/spikeball.c', 'src/engine/mechanisms/checkpointclock.c', 'src/engine/animation.c',
     'src/engine/world.c', 'src/engine/entities.c', 'src/engine/events.c', 'src/engine/mechanisms.c',
     'src/engine/logic.c', 'src/engine/pacing.c', 'src/engine/renderblend.c', 'src/engine/arith.c', 'src/platform/m68k/arith_root.c', 'src/game/enemies.c', 'src/game/deceptus.c',
-    'src/platform/amiga/system/runtime.c', 'src/platform/amiga/main.c',
+    'src/platform/amiga/system/runtime.c',
     'src/platform/amiga/system/input.c', 'src/platform/amiga/system/keyboard.c',
-    'src/platform/amiga/video/video.c',
     'src/platform/amiga/system/system.c',
 )
 
@@ -92,7 +90,7 @@ def build_program(sdk, output, sources, report, generated, defines=(), cpu=('-m6
             platform_flags = ['-Wa,--register-prefix-optional']
         # keep read-only graphics outside LTO's writable Chip RAM section.
         source_flags = flags
-        if source.name in ('amiga_assets.c', 'opening_content.c', 'amiga_native_assets.c'):
+        if source.name in ('opening_content.c', 'amiga_native_assets.c'):
             source_flags = [flag for flag in flags if flag != '-flto']
         if ((source.name in ('rooms.c', 'graphics.c', 'opening_ui.c', 'roomlabel.c', 'system.c') and 'amiga' in source.parts)
                 or source.name in ('roomcontent.c', 'renderblend.c')):
@@ -156,28 +154,18 @@ def build_program(sdk, output, sources, report, generated, defines=(), cpu=('-m6
     print(executable)
 
 
-def build(sdk, data, output):
-    generated = output.resolve() / 'generated'
-    report = convert(data, generated)
-    sources = [ROOT / name for name in SOURCES] + [
-        generated / 'room.c', generated / 'amiga_assets.c']
-    return build_program(sdk, output, sources, report, generated)
-
-
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sdk', type=Path, default=ROOT /
                         '.tools/amiga-debug/extension/bin/win32')
     parser.add_argument('--data', type=Path, default=ROOT / 'assets/game/data')
     parser.add_argument('--output-dir', type=Path)
-    parser.add_argument('--scene', choices=('prototype', 'tutorial'), default='prototype')
+    # the opening is the only Amiga scene; the option stays so existing commands keep working.
+    parser.add_argument('--scene', choices=('tutorial',), default='tutorial')
     parser.add_argument('--reuse-assets', action='store_true')
     parser.add_argument('--machine', choices=sorted(MACHINE_CPUS), default='a500',
-                        help='target machine of the tutorial build')
+                        help='target machine')
     args = parser.parse_args()
-    if args.scene == 'tutorial':
-        from build_amiga_opening import build_opening
-        build_opening(args.sdk, args.data, args.output_dir or ROOT / 'build/amiga-native-opening', args.reuse_assets,
-                      args.machine)
-    else:
-        build(args.sdk, args.data, args.output_dir or ROOT / 'build/amiga')
+    from build_amiga_opening import build_opening
+    build_opening(args.sdk, args.data, args.output_dir or ROOT / 'build/amiga-native-opening', args.reuse_assets,
+                  args.machine)
