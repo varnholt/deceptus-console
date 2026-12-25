@@ -183,6 +183,8 @@ typedef struct DeceptusMechanismSet
       area they hurt in together, and MECHANISM_SPIKES_* for all of them. */
    DeceptusU8 floor_spike_first, floor_spike_end, floor_spike_rest;
    DeceptusRect floor_spike_area;
+   /* extras (extra.h): their indices lie in [extra_first, extra_end). */
+   DeceptusU8 extra_first, extra_end;
    DeceptusU32 solid_mask, solid_outside;
    DeceptusU32 solid_columns[DECEPTUS_SOLID_BIN_COUNT];
    DeceptusU32 solid_rows[DECEPTUS_SOLID_BIN_COUNT];

@@ -22,6 +22,8 @@ static DeceptusU8 touches(const DeceptusRect* extra, const DeceptusRect* player)
 void extrasInit(DeceptusMechanismSet* set)
 {
    DeceptusU16 index;
+   set->extra_first = set->count;
+   set->extra_end = 0;
    if (!MECHANISM_KIND_PRESENT(set, MECHANISM_EXTRA))
    {
       return;
@@ -32,6 +34,11 @@ void extrasInit(DeceptusMechanismSet* set)
       {
          continue;
       }
+      if (set->extra_first > index)
+      {
+         set->extra_first = (DeceptusU8)index;
+      }
+      set->extra_end = (DeceptusU8)(index + 1);
       set->states[index].timer = 0;
    }
 }
@@ -41,11 +48,8 @@ DeceptusU16 extrasTick(DeceptusMechanismSet* set, const DeceptusRect* player)
    DeceptusMechanismState* state;
    DeceptusU16 index, added;
    added = 0;
-   if (!MECHANISM_KIND_PRESENT(set, MECHANISM_EXTRA))
-   {
-      return 0;
-   }
-   for (index = 0; index < set->count; ++index)
+   /* a room holds a few extras among many mechanisms: only their run of indices is visited. */
+   for (index = set->extra_first; index < set->extra_end; ++index)
    {
       state = &set->states[index];
       if ((set->definitions[index].kind != MECHANISM_EXTRA) || (state->visible == 0))

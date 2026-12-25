@@ -136,10 +136,12 @@ static DeceptusU8 mechanismIndexSprites(const DeceptusEngine* engine, DeceptusAp
    return 1;
 }
 
-/* spikes and blocks show one frame of one source tile at their position. */
+/* spikes and blocks show one frame of one source tile at their position; an extra shows one frame
+ * within its rectangle, which is larger than a tile. */
 #define SOURCE_TILE 24
 #define TILE_FRAME_KINDS \
-   (MECHANISM_KIND_BIT(DECEPTUS_MECH_SPIKES) | MECHANISM_KIND_BIT(MECHANISM_FLOOR_SPIKES) | MECHANISM_KIND_BIT(DECEPTUS_MECH_BLOCK))
+   (MECHANISM_KIND_BIT(DECEPTUS_MECH_SPIKES) | MECHANISM_KIND_BIT(MECHANISM_FLOOR_SPIKES) | MECHANISM_KIND_BIT(DECEPTUS_MECH_BLOCK) | \
+    MECHANISM_KIND_BIT(MECHANISM_EXTRA))
 
 /* whether the room holds mechanisms isTileFrameOffScreen can skip. */
 static DeceptusU8 hasTileFrames(const DeceptusEngine* engine)
@@ -147,12 +149,13 @@ static DeceptusU8 hasTileFrames(const DeceptusEngine* engine)
    return (engine->mechanisms.kinds & TILE_FRAME_KINDS) != 0;
 }
 
-/* a mechanism showing one tile's frame at its position, wholly off screen: it shows nothing, so a room's
- * many spikes and blocks skip working out their frame. */
+/* a mechanism showing one frame at its position (a tile, or an extra in its rectangle), wholly off
+ * screen: it shows nothing, so a room's many spikes and blocks, and its extras, skip working out their frame. */
 static DeceptusU8 isTileFrameOffScreen(const DeceptusEngine* engine, const DeceptusMechanismDef* definition)
 {
    const DeceptusRect* bounds;
-   if ((definition->kind != DECEPTUS_MECH_SPIKES) && (definition->kind != MECHANISM_FLOOR_SPIKES) && (definition->kind != DECEPTUS_MECH_BLOCK))
+   if ((definition->kind != DECEPTUS_MECH_SPIKES) && (definition->kind != MECHANISM_FLOOR_SPIKES) && (definition->kind != DECEPTUS_MECH_BLOCK) &&
+       (definition->kind != MECHANISM_EXTRA))
    {
       return 0;
    }
