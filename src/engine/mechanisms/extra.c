@@ -21,7 +21,6 @@ static DeceptusU8 touches(const DeceptusRect* extra, const DeceptusRect* player)
 
 void extrasInit(DeceptusMechanismSet* set)
 {
-   DeceptusMechanismState* state;
    DeceptusU16 index;
    if (!MECHANISM_KIND_PRESENT(set, MECHANISM_EXTRA))
    {
@@ -33,9 +32,7 @@ void extrasInit(DeceptusMechanismSet* set)
       {
          continue;
       }
-      state = &set->states[index];
-      state->frame = 0;
-      state->timer = 0;
+      set->states[index].timer = 0;
    }
 }
 
@@ -55,12 +52,12 @@ DeceptusU16 extrasTick(DeceptusMechanismSet* set, const DeceptusRect* player)
       {
          continue;
       }
+      /* only the time advances here: extraPart works out the frame when the heart is drawn. */
       ++state->timer;
       if (state->timer == EXTRA_LOOP_TICKS)
       {
          state->timer = 0;
       }
-      state->frame = (DeceptusU8)(DECEPTUS_CLOCK_FRAME(state->timer, EXTRA_FRAMES_PER_SECOND, 1) % EXTRA_HEART_FRAMES);
       if (touches(&set->definitions[index].bounds, player))
       {
          state->visible = 0;
@@ -72,7 +69,7 @@ DeceptusU16 extrasTick(DeceptusMechanismSet* set, const DeceptusRect* player)
 
 void extraPart(const DeceptusMechanismSet* set, DeceptusU16 index, DeceptusU8* image, DeceptusI16* x, DeceptusI16* y)
 {
-   *image = set->states[index].frame;
+   *image = (DeceptusU8)(DECEPTUS_CLOCK_FRAME(set->states[index].timer, EXTRA_FRAMES_PER_SECOND, 1) % EXTRA_HEART_FRAMES);
    *x = set->definitions[index].bounds.x;
    *y = set->definitions[index].bounds.y;
 }

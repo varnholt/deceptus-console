@@ -109,7 +109,16 @@ DeceptusU8 mechanismPartCount(const DeceptusEngine* engine, DeceptusU16 index)
       case DECEPTUS_MECH_CHECKPOINT:
          return checkpointClockVisible(&engine->mechanisms, index);
       case MECHANISM_EXTRA:
-         return 1;
+         /* most of the time the hearts lie off screen: they show nothing there. */
+         return isAreaOnScreen(
+                   engine,
+                   definition->bounds.x,
+                   definition->bounds.y,
+                   (DeceptusI32)definition->bounds.x + definition->bounds.width,
+                   (DeceptusI32)definition->bounds.y + definition->bounds.height
+                )
+                   ? 1
+                   : 0;
       default:
          return 0;
    }
