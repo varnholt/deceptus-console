@@ -24,8 +24,8 @@ The clips are real-time recordings of the same start of a New Game in the first 
 the Game Boy Advance, Snes9x for the SNES SA-1 cartridge, Genesis Plus GX for the Mega Drive and
 cycle-exact WinUAE for the Amiga (stock A500, Kickstart 1.3, 512 KiB Chip + 512 KiB slow RAM).
 The input is [`docs/media/showcase-route.json`](docs/media/showcase-route.json). The Mega Drive
-still runs one game tick per picture, so it plays slower than real time until its performance
-pass.
+clip predates its catch-up ticks; it now reaches about 62% game speed in that room
+([status](docs/STATUS.md)).
 
 ## Why this engine
 
@@ -49,17 +49,15 @@ pass.
 | System | Hardware target | Opening |
 | --- | --- | --- |
 | Game Boy Advance | 16.78 MHz ARM7, 288 KiB RAM | Complete route, full speed |
-| Amiga 500 | 7.09 MHz 68000, OCS, 512 KiB Chip + 512 KiB slow RAM, Kickstart 1.3 | Complete route, 32 fps averaged over all rooms |
+| Amiga 500 | 7.09 MHz 68000, OCS, 512 KiB Chip + 512 KiB slow RAM, Kickstart 1.3 | Complete route, about 24.8 of 25 fps over all rooms (an A1200 build runs 49.7 of 50) |
 | Mega Drive | 7.67 MHz 68000, 64 KiB RAM, 4 MiB cartridge | Complete route, being optimised |
 | Super Nintendo | 3.58 MHz 65816, 128 KiB RAM, 8 MiB ExHiROM | Complete route, being optimised |
 
-The GBA and Amiga keep the game's 60 Hz simulation when a frame runs late; the Mega Drive and SNES
-run one simulation tick per frame until their renderers are faster
-([simulation timing](docs/ARCHITECTURE.md#simulation-timing)). The GBA, the SNES and the Amiga play tracked music
-([music](docs/ARCHITECTURE.md#music)) and the original's sound effects
-([sound effects](docs/ARCHITECTURE.md#sound-effects)); audio on the other consoles, save games and the
-game beyond the opening are not implemented yet; see [status](docs/STATUS.md) and
-[parity with the original](docs/PARITY.md).
+Every backend catches up a late frame with extra simulation ticks
+([simulation timing](docs/ARCHITECTURE.md#simulation-timing)); the Mega Drive's tick is still too slow for full
+speed. All four play tracked music ([music](docs/ARCHITECTURE.md#music)) and the original's sound effects
+([sound effects](docs/ARCHITECTURE.md#sound-effects)). Save games and the game beyond the opening are not
+implemented yet; see [status](docs/STATUS.md) and [parity with the original](docs/PARITY.md).
 
 ## Quick start
 
@@ -98,8 +96,8 @@ key, seal or the rubies. Sword attacks require a fresh shoulder-button press.
 
 The older four-area preview and SNES prototype use Select to restart instead
 of opening inventory. A wall jump needs a fresh jump press while touching a wall.
-State is held in RAM. Closing the emulator loses progression; save storage and
-audio playback are not implemented yet.
+State is held in RAM. Closing the emulator loses progression; save storage is not
+implemented yet.
 
 ## Current development build
 

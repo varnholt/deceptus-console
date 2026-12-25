@@ -1,6 +1,6 @@
 # Remaining port work
 
-Source inventory checked on 14 November 2026 against the three levels in
+Source inventory checked on 14 November 2026 (mechanism list updated December 2026) against the three levels in
 `deceptus_engine/data/config/levels.json`: catacombs, intro and graveyard. They
 contain 979 objects, 145 room rectangles and 66 enemy placements. Unconfigured
 test maps are excluded. Counts below describe source content, not verified
@@ -54,67 +54,35 @@ three orb placements with no intersecting source contour. See
 [Sealed Cells](SEALED_ENEMIES.md). Full-game persistence must handle 145 source
 rooms; the current bounded opening room cache is not that implementation.
 
-## Reusable menus and audio
+## Menus and audio
 
-The source already separates `MusicPlayer` transition logic from `MusicBackend`,
-and `Audio` sample ownership from `AudioBackend`. Preserve those names and
-responsibilities in C90, replacing allocation/threads with caller-owned state
-and bounded commands. Source music supports immediate change, finish-current,
-crossfade, fade-then-new, looping and playlists. `SoundRotation` uses playback
-generation handles to avoid acting on a recycled voice. Preserve that rule.
+Music and sound effects play on all four platforms: the consoles play tracked modules in
+place of the original's recorded tracks, with the original's room tracks and music zones,
+and the original sound files as cues ([music](ARCHITECTURE.md#music),
+[sound effects](ARCHITECTURE.md#sound-effects)). Still missing:
 
-Source menus include the main/pause/options/audio/control/file screens and the
-in-game Map, Inventory and Archives pages. Extract navigation and named actions
-from the current adventure menu switch without moving platform drawing or SDK
-code into shared runtime. Audio settings need master/music/SFX gain and updates
-to active playback, not silent controls.
+- Ambience and the four spatial sound emitters (looping, gain over distance).
+- Crossfades and the other music transitions of the source `MusicPlayer`; the consoles
+  switch tracks directly.
+- Audio settings: master, music and effect volume in the options menu.
+- Source pause, resume and in-game menu sounds.
 
-Measured with `ffprobe`: all source audio is 44.1kHz Vorbis. Music has four files
-(three tracks plus one-second silence), **10,826,780 bytes** and 633.77 seconds;
-all are stereo. Sounds have **115 files, 11,387,379 bytes**, 453.07 seconds;
-112 are stereo and three mono. The longest ambience files are about a minute.
-
-| Music asset | Bytes | Duration |
-| --- | ---: | ---: |
-| `level_test_track_muffler_awakening.ogg` | 3,243,641 | 198.87s |
-| `level_test_track_muffler_ancestors.ogg` | 4,503,973 | 241.89s |
-| `menu_test_track_muffler_callisto.ogg` | 3,075,051 | 192.00s |
-
-The source selects Callisto for menus, Awakening by default in catacombs and
-Ancestors in the sewers music zone, including checkpoint-based restoration.
-Original recordings are not tracker/module sources; a successful graphics ROM
-does not establish a music decoder or console arrangement.
-
-Existing engine events already identify jump, hurt, door, checkpoint, item,
-lever, handle insertion, dialogue, step and land. Bind source sound assets to
-those first: `player_jump_liftoff`, `player_jump_land`, the stone/grass sets in
-`config/footsteps.json`, `mechanism_switch_on/off` and handle insertion. Add
-explicit attack, impact, death, pause and menu actions where events are missing.
-Source pause/resume sounds and five in-game menu sounds already have direct
-bindings in `GameAudio` and `InGameMenuAudio`.
-
-Keep lossless source audio separate from target conversion. Plan GBA timed PCM
-mixing/DMA independently of the VBlank graphics transfers. SNES can use the
-installed PVSnesLib BRR/soundbank interfaces; reserve and measure sound-driver
-memory and music/effect voices explicitly. Mega Drive still needs its own real
-backend. Shared commands must not encode hardware channels or falsely report
-unsupported playback as successful.
+The source menus also include file screens and the in-game Map and Archives pages. Keep
+menu navigation and named actions in shared code and drawing in the platforms.
 
 ## Suggested implementation order
 
-1. Short source SFX and menu navigation/volume services; verify real emulator
-   audio output and bound voice/command overflow. Preserve source credits.
-2. The spike cells outside the intro rooms, four moving platforms, buttons and collision categories;
-   verify carrying, underside contact and damage against source placements.
-3. Moving boxes, crushers, spike balls and bubble cubes using shared fixed-point
-   geometry, while retaining each original mechanism's own state machine.
-4. Complete interaction/transition callbacks and compact persistent state keyed
-   by source ids, then expand the room graph beyond the opening.
-5. Music zones, ambience and remaining weather/light/effect families, with
-   measured target budgets and reviewed adaptations. Offline loudness envelopes
-   can preserve the source wind/leaf coupling without runtime floating point.
+1. The spike cells outside the intro rooms, the four moving platforms, buttons and
+   collision categories; verify carrying, underside contact and damage against source
+   placements.
+2. Moveable boxes of other sizes, crushers pointing up or sideways, spike balls with their
+   own properties and bubble cubes, each with the original mechanism's own state machine.
+3. Interaction and transition callbacks and compact persistent state keyed by source ids,
+   then the room graph beyond the opening.
+4. Ambience, sound emitters, weather, light and effect families, with measured target
+   budgets and reviewed adaptations.
 
 Evidence: original mechanism deserializer constants and configured TMX files;
 `src/game/audio/`, `src/game/ingamemenu/`, `src/menus/`, `playeraudio.cpp`,
 `level-catacombs/level.lua`, `config/footsteps.json`; current portable headers and
-backend code. Repeat native, GBA and SNES integration checks for shared changes.
+backend code. Repeat the route checks of all four platforms for shared changes.

@@ -30,10 +30,10 @@ source fidelity require separate evidence.
 
 | Check | GBA | SNES | Mega Drive | Amiga |
 | --- | --- | --- | --- | --- |
-| Scripted opening progression through sword acquisition/attack | Passed | Passed | Passed | Passed, accelerated replay in 1 MiB |
-| Whole-opening real-time playability | Needs route-wide timing evidence | Below target | Below target | Cell has 60 Hz simulation and 18.4 fps drawing; route-wide evidence pending |
+| Scripted opening progression through sword acquisition/attack | Passed | Passed | Passed | Passed, local WinUAE replay |
+| Whole-opening real-time playability | Smooth | Below target outside the first room | Below target | A500 about 24.8 of 25 fps over the route, A1200 49.7 of 50 (local route measurements) |
 | Complete original cutscenes/effects/presentation | Partial | Partial | Partial | Partial |
-| Sound effects and music playback | Missing | Missing | Missing | Missing |
+| Sound effects and music playback | Tracked music, source effects | Tracked music, source effects | Tracked music, source effects | Tracked music, source effects |
 | Persistent save storage | Missing | Missing | Missing | Missing |
 | Full original-game workflow beyond the curated opening | Incomplete | Incomplete | Incomplete | Incomplete |
 | Physical-hardware verification | Not established | Not established | Not established | Not established |
@@ -79,7 +79,7 @@ additional checkout dependencies for normal builds.
 | `game_physics/readme.md` | [Architecture](ARCHITECTURE.md), [Ropes](ROPE.md), [Sword](SWORD.md) | Fixed-point C services replace desktop physics; additional abilities, dynamic bodies and collision fidelity need verification |
 | `level_design/visual_effects.md`, `level_design/advanced_topics.md` | [Content pipeline](CONTENT_PIPELINE.md), platform guides | Native-size artwork retained; lighting, weather, particles and shaders have gaps or bounded approximations |
 | `development_hotkeys.md` | [Controls](../README.md#controls), platform guides | Game controls documented; desktop editor/debug hotkeys are not portable runtime features |
-| Audio and music behavior in source code / level scripts | [Status](STATUS.md#remaining-work) | No playback yet; game chooses cue/track IDs, backends may use tracker/sequenced or streamed resources; timing must be independent of rendering |
+| Audio and music behavior in source code / level scripts | [Architecture](ARCHITECTURE.md#music) | Tracked music and source sound cues on all four platforms; no crossfades, ambience or volume settings yet |
 | Saving and later-game workflow | [Status](STATUS.md), [Porting backlog](PORTING_BACKLOG.md) | Persistent storage and complete later-level progression remain unfinished |
 
 Platform instructions: [GBA/build setup](BUILDING.md), [SNES](SNES.md),
