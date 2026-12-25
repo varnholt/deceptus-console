@@ -1,0 +1,6 @@
+#ifndef DECEPTUS_STM32F769I_DISCOVERY_MAIN_H
+#define DECEPTUS_STM32F769I_DISCOVERY_MAIN_H
+
+#include "stm32f7xx_hal.h"
+
+#endif

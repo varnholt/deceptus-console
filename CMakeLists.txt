@@ -55,8 +55,20 @@ add_custom_target(
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     COMMENT "converting assets from the main engine checkout")
 
-add_library(
-    deceptus_engine STATIC
+add_custom_target(
+    stm32_firmware
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_stm32.py"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    COMMENT "building the STM32F769I-DISCO firmware")
+
+add_custom_target(convert_stm32_assets
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/stm32_assets.py"
+    BYPRODUCTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/generated/stm32/stm32_preview_assets.c" "${CMAKE_CURRENT_SOURCE_DIR}/assets/generated/stm32/stm32_preview_assets.h"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    COMMENT "converting the STM32 preview scene to RGB565 tables")
+add_dependencies(convert_stm32_assets convert_assets)
+
+add_library(deceptus_engine STATIC
     src/engine/animation.c
     src/engine/arith.c
     src/engine/compression.c
@@ -217,6 +229,32 @@ if(BUILD_TESTING)
     add_executable(engine_tests tests/engine_tests.c)
     target_link_libraries(engine_tests PRIVATE deceptus_game)
     add_test(NAME engine COMMAND engine_tests)
+    set_source_files_properties(assets/generated/stm32/stm32_preview_assets.c PROPERTIES GENERATED TRUE)
+    add_executable(stm32_tests tests/stm32_tests.c src/platform/stm32/stm32_runtime.c
+        src/platform/stm32/stm32_renderer.c assets/generated/stm32/stm32_preview_assets.c
+        assets/generated/room.c)
+    target_include_directories(stm32_tests PRIVATE include src/platform/stm32 assets/generated/stm32)
+    target_link_libraries(stm32_tests PRIVATE deceptus_game)
+    add_dependencies(stm32_tests convert_stm32_assets)
+    if(MSVC)
+        target_compile_options(stm32_tests PRIVATE /W4 /WX)
+    else()
+        target_compile_options(stm32_tests PRIVATE -Wall -Wextra -Werror -pedantic)
+    endif()
+    add_test(NAME stm32 COMMAND stm32_tests)
+    if(WIN32)
+        add_executable(stm32_sim src/platform/stm32/stm32_sim_win32.c src/platform/stm32/stm32_runtime.c
+            src/platform/stm32/stm32_renderer.c assets/generated/stm32/stm32_preview_assets.c
+            assets/generated/room.c)
+        target_include_directories(stm32_sim PRIVATE include src/platform/stm32 assets/generated/stm32)
+        target_link_libraries(stm32_sim PRIVATE deceptus_game gdi32 user32)
+        add_dependencies(stm32_sim convert_stm32_assets)
+        if(MSVC)
+            target_compile_options(stm32_sim PRIVATE /W4 /WX)
+        else()
+            target_compile_options(stm32_sim PRIVATE -Wall -Wextra -Werror -pedantic)
+        endif()
+    endif()
     add_test(NAME converters COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s tests -p
                                      test_*.py)
     set_tests_properties(converters PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

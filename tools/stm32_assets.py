@@ -1,0 +1,186 @@
+"""Pack the shared preview scene for the STM32 backend as RGB565 C tables.
+
+The STM32 backend uses plain RGB565 pixels so its renderer does not depend on
+any target-specific palette or tile format.  Inputs are the converted preview
+assets produced by tools/assets.py:
+
+* room-preview.png          composed 512x224 background
+* actors.pic / actors.pal   four-bit planar actor tiles and two 16-colour palettes
+
+This is the proof-of-concept scene, not the original-resolution opening
+content.  Keep conversion here so every STM32 board consumes the same bytes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+GENERATED = ROOT / "assets" / "generated"
+OUTPUT = GENERATED / "stm32"
+
+# RGB565 colour used for pixels without actor art.  The generator rejects a
+# sheet that also uses this value for an opaque pixel.
+TRANSPARENT = 0xF81F
+ACTOR_COLUMNS = 4
+ACTOR_ROWS = 5
+ACTOR_FRAME_WIDTH = 32
+ACTOR_FRAME_HEIGHT = 48
+ACTOR_SHEET_WIDTH = 128
+ACTOR_SHEET_HEIGHT = 240
+VIEW_WIDTH = 256
+VIEW_HEIGHT = 224
+
+
+def rgb565(red: int, green: int, blue: int) -> int:
+    return ((red >> 3) << 11) | ((green >> 2) << 5) | (blue >> 3)
+
+
+def rgb555_to_565(value: int) -> int:
+    red = value & 31
+    green = (value >> 5) & 31
+    blue = (value >> 10) & 31
+    green6 = (green << 1) | (green >> 4)
+    return (red << 11) | (green6 << 5) | blue
+
+
+def background_pixels(generated: Path) -> tuple[int, int, list[int]]:
+    image = Image.open(generated / "room-preview.png").convert("RGB")
+    pixels = []
+    for red, green, blue in image.getdata():
+        value = rgb565(red, green, blue)
+        if value == TRANSPARENT:
+            raise ValueError("background uses the transparent colour key")
+        pixels.append(value)
+    return image.width, image.height, pixels
+
+
+def decode_tile(data: bytes, tile: int) -> list[int]:
+    """Return the 64 palette indices of one SNES 4bpp planar tile."""
+    base = tile * 32
+    values = []
+    for y in range(8):
+        for x in range(8):
+            value = 0
+            for plane in range(4):
+                byte = data[base + (plane // 2) * 16 + y * 2 + (plane % 2)]
+                value |= ((byte >> (7 - x)) & 1) << plane
+            values.append(value)
+    return values
+
+
+def actor_pixels(generated: Path) -> tuple[list[int], list[int]]:
+    patterns = (generated / "actors.pic").read_bytes()
+    palette_bytes = (generated / "actors.pal").read_bytes()
+    if len(patterns) * 2 != ACTOR_SHEET_WIDTH * ACTOR_SHEET_HEIGHT:
+        # 4bpp means two pixels per byte.
+        raise ValueError("unexpected actor pattern size")
+    if len(palette_bytes) != 32 * 2:
+        raise ValueError("unexpected actor palette size")
+    palettes = []
+    for palette_index in range(2):
+        palettes.append([
+            rgb555_to_565(int.from_bytes(palette_bytes[(palette_index * 16 + i) * 2:
+                                                       (palette_index * 16 + i) * 2 + 2], "little"))
+            for i in range(16)
+        ])
+    tiles_x = ACTOR_SHEET_WIDTH // 8
+    tiles_y = ACTOR_SHEET_HEIGHT // 8
+    tile_indices = [decode_tile(patterns, tile) for tile in range(tiles_x * tiles_y)]
+    sheets = []
+    for palette in palettes:
+        if TRANSPARENT in palette[1:]:
+            raise ValueError("actor palette uses the transparent colour key")
+        sheet = []
+        for y in range(ACTOR_SHEET_HEIGHT):
+            for x in range(ACTOR_SHEET_WIDTH):
+                tile = tile_indices[(y // 8) * tiles_x + x // 8]
+                index = tile[(y % 8) * 8 + x % 8]
+                sheet.append(TRANSPARENT if index == 0 else palette[index])
+        sheets.append(sheet)
+    return sheets[0], sheets[1]
+
+
+def c_array(values: list[int], per_line: int = 16) -> str:
+    lines = []
+    for offset in range(0, len(values), per_line):
+        chunk = values[offset:offset + per_line]
+        lines.append("   " + ",".join(f"0x{value:04X}" for value in chunk) + ",")
+    return "\n".join(lines)
+
+
+def write_assets(output: Path, width: int, height: int, background: list[int],
+                 actors0: list[int], actors1: list[int]) -> dict:
+    output.mkdir(parents=True, exist_ok=True)
+    header = output / "stm32_preview_assets.h"
+    source = output / "stm32_preview_assets.c"
+    header.write_text(
+        "#ifndef DECEPTUS_STM32_PREVIEW_ASSETS_H\n"
+        "#define DECEPTUS_STM32_PREVIEW_ASSETS_H\n\n"
+        '#include "stm32_assets.h"\n\n'
+        f"#define DECEPTUS_STM32_PREVIEW_VIEW_WIDTH {VIEW_WIDTH}\n"
+        f"#define DECEPTUS_STM32_PREVIEW_VIEW_HEIGHT {VIEW_HEIGHT}\n"
+        f"#define DECEPTUS_STM32_PREVIEW_ACTOR_COLUMNS {ACTOR_COLUMNS}\n"
+        f"#define DECEPTUS_STM32_PREVIEW_ACTOR_ROWS {ACTOR_ROWS}\n"
+        "/* shared preview scene as RGB565 pixels; generated by tools/stm32_assets.py. */\n"
+        "extern const DeceptusStm32Assets deceptusStm32PreviewAssets;\n\n"
+        "#endif\n"
+    )
+    source.write_text(
+        '#include "stm32_assets.h"\n'
+        '#include "stm32_preview_assets.h"\n\n'
+        f"static const DeceptusU16 stm32_preview_background[{len(background)}] = {{\n"
+        + c_array(background) + "\n};\n\n"
+        + f"static const DeceptusU16 stm32_preview_actors_0[{len(actors0)}] = {{\n"
+        + c_array(actors0) + "\n};\n\n"
+        + f"static const DeceptusU16 stm32_preview_actors_1[{len(actors1)}] = {{\n"
+        + c_array(actors1) + "\n};\n\n"
+        "static const DeceptusStm32Scene stm32_preview_scene = {\n"
+        f"   {width}, {height}, stm32_preview_background\n"
+        "};\n\n"
+        "static const DeceptusStm32Actors stm32_preview_actors = {\n"
+        f"   {ACTOR_FRAME_WIDTH}, {ACTOR_FRAME_HEIGHT}, {ACTOR_COLUMNS}, {ACTOR_ROWS}, 0x{TRANSPARENT:04X},\n"
+        "   {stm32_preview_actors_0, stm32_preview_actors_1}\n"
+        "};\n\n"
+        "const DeceptusStm32Assets deceptusStm32PreviewAssets = {\n"
+        f"   {VIEW_WIDTH}, {VIEW_HEIGHT}, &stm32_preview_scene, &stm32_preview_actors\n"
+        "};\n"
+    )
+    payload = source.read_bytes() + header.read_bytes()
+    return {
+        "scene": "room-preview.png",
+        "scene_pixels": len(background),
+        "scene_bytes": len(background) * 2,
+        "actor_pixels": len(actors0),
+        "actor_bytes": (len(actors0) + len(actors1)) * 2,
+        "transparent_rgb565": f"0x{TRANSPARENT:04X}",
+        "sha256": hashlib.sha256(payload).hexdigest(),
+    }
+
+
+def compile_stm32_assets(generated: Path = GENERATED, output: Path = OUTPUT) -> dict:
+    width, height, background = background_pixels(generated)
+    actors0, actors1 = actor_pixels(generated)
+    report = write_assets(output, width, height, background, actors0, actors1)
+    (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    return report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--generated", type=Path, default=GENERATED,
+                        help="converted preview asset directory (default: assets/generated)")
+    parser.add_argument("--output", type=Path, default=OUTPUT,
+                        help="STM32 asset output directory (default: assets/generated/stm32)")
+    arguments = parser.parse_args()
+    report = compile_stm32_assets(arguments.generated, arguments.output)
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    main()
