@@ -14,6 +14,7 @@
  * during vertical blanking so the display never shows a partly drawn frame. */
 #include "stm32f769i_discovery.h"
 #include "stm32f769i_discovery_lcd.h"
+#include "stm32f769i_discovery_qspi.h"
 #include "stm32f769i_discovery_sdram.h"
 #include "stm32f769i_discovery_ts.h"
 
@@ -43,6 +44,18 @@ void HAL_LTDC_ReloadEventCallback(LTDC_HandleTypeDef* hltdc)
 static void boardInit(void)
 {
    if (BSP_SDRAM_Init() != SDRAM_OK)
+   {
+      for (;;)
+      {
+      }
+   }
+   if (BSP_QSPI_Init() != QSPI_OK)
+   {
+      for (;;)
+      {
+      }
+   }
+   if (BSP_QSPI_EnableMemoryMappedMode() != QSPI_OK)
    {
       for (;;)
       {
@@ -144,13 +157,14 @@ static void boardPresent(void)
    back_buffer = swap;
 }
 
-/* Touch layout, in panel coordinates:
- *   left quarter, bottom half    -> LEFT
- *   second quarter, bottom half  -> RIGHT
- *   right quarter, bottom half   -> JUMP
- *   right quarter, top half      -> PAUSE
- *   left quarter, top half       -> UP (interact)
- * The user button is JUMP so one hardware button is enough to test jumps. */
+/* Touch layout, in panel coordinates (invisible zones over the 800x480 panel):
+ *   left third:  top    UP (left half) / DOWN (right half)
+ *                bottom LEFT (left half) / RIGHT (right half)
+ *   middle:      top 30% -> RESTART (inventory)
+ *   right third: top    PAUSE (left half) / JUMP+BACK (right half)
+ *                bottom ATTACK (left half) / JUMP+ACCEPT (right half)
+ * The user button is JUMP+ACCEPT so one hardware button starts the game and
+ * jumps. */
 static DeceptusU16 touchButtons(DeceptusU16 x, DeceptusU16 y)
 {
    DeceptusU16 width;
@@ -158,17 +172,25 @@ static DeceptusU16 touchButtons(DeceptusU16 x, DeceptusU16 y)
 
    width = display_width;
    height = display_height;
-   if (x < width / 4)
+   if (x < width * 3 / 10)
    {
-      return (y >= height / 2) ? DECEPTUS_LEFT : DECEPTUS_UP;
+      if (y < height / 2)
+      {
+         return (x < width * 3 / 20) ? DECEPTUS_UP : DECEPTUS_DOWN;
+      }
+      return (x < width * 3 / 20) ? DECEPTUS_LEFT : DECEPTUS_RIGHT;
    }
-   if (x < width / 2)
+   if (x >= width * 7 / 10)
    {
-      return (y >= height / 2) ? DECEPTUS_RIGHT : 0;
+      if (y < height / 2)
+      {
+         return (x < width * 17 / 20) ? DECEPTUS_PAUSE : (DECEPTUS_JUMP | DECEPTUS_BACK);
+      }
+      return (x < width * 17 / 20) ? DECEPTUS_ATTACK : (DECEPTUS_JUMP | DECEPTUS_ACCEPT);
    }
-   if (x >= (width / 4) * 3)
+   if (y < height * 3 / 10)
    {
-      return (y >= height / 2) ? DECEPTUS_JUMP : DECEPTUS_PAUSE;
+      return DECEPTUS_RESTART;
    }
    return 0;
 }
@@ -182,7 +204,7 @@ static DeceptusU16 boardButtons(void)
    buttons = 0;
    if (BSP_PB_GetState(BUTTON_USER) != GPIO_PIN_RESET)
    {
-      buttons |= DECEPTUS_JUMP;
+      buttons |= DECEPTUS_JUMP | DECEPTUS_ACCEPT;
    }
    touch.touchDetected = 0;
    if (touch_ready != 0U && BSP_TS_GetState(&touch) == TS_OK)

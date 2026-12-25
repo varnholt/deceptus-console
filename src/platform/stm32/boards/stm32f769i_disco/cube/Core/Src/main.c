@@ -1,7 +1,6 @@
 #include "main.h"
 #include "stm32_board.h"
-#include "stm32_preview_assets.h"
-#include "stm32_runtime.h"
+#include "stm32_opening.h"
 
 /* STM32F769I-DISCO Cube entry point.
  *
@@ -59,6 +58,20 @@ static void MPU_Config(void)
    MPU_InitStruct.Number = MPU_REGION_NUMBER2;
    MPU_InitStruct.TypeExtField = MPU_TEX_LEVEL0;
    MPU_InitStruct.SubRegionDisable = 0x0;
+   MPU_InitStruct.DisableExec = MPU_INSTRUCTION_ACCESS_DISABLE;
+   HAL_MPU_ConfigRegion(&MPU_InitStruct);
+
+   /* QSPI flash memory-mapped image at 0x90000000: 64 MB read-only image. */
+   MPU_InitStruct.Enable = MPU_REGION_ENABLE;
+   MPU_InitStruct.BaseAddress = 0x90000000U;
+   MPU_InitStruct.Size = MPU_REGION_SIZE_64MB;
+   MPU_InitStruct.AccessPermission = MPU_REGION_FULL_ACCESS;
+   MPU_InitStruct.IsBufferable = MPU_ACCESS_NOT_BUFFERABLE;
+   MPU_InitStruct.IsCacheable = MPU_ACCESS_CACHEABLE;
+   MPU_InitStruct.IsShareable = MPU_ACCESS_NOT_SHAREABLE;
+   MPU_InitStruct.Number = MPU_REGION_NUMBER3;
+   MPU_InitStruct.TypeExtField = MPU_TEX_LEVEL0;
+   MPU_InitStruct.SubRegionDisable = 0x00;
    MPU_InitStruct.DisableExec = MPU_INSTRUCTION_ACCESS_DISABLE;
    HAL_MPU_ConfigRegion(&MPU_InitStruct);
 
@@ -121,7 +134,7 @@ int main(void)
    CPU_CACHE_Enable();
    HAL_Init();
    SystemClock_Config();
-   deceptusStm32Run(&deceptusStm32BoardStm32f769iDisco, &deceptusStm32PreviewAssets);
+   deceptusStm32OpeningRun(&deceptusStm32BoardStm32f769iDisco, (const DeceptusU8*)0x90000000U, (DeceptusU8*)0xC0200000U);
    for (;;)
    {
    }

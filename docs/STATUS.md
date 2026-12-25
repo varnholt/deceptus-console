@@ -13,13 +13,16 @@ Updated for the engine/game separation and four-platform opening milestone,
 | Amiga | Same 26-room opening on a stock A500 (Kickstart 1.3, 512 KiB Chip + 512 KiB slow RAM): 32 frame-weighted fps across the room tour with the 60 Hz simulation kept down to 20 fps; separate PAL OCS one-room prototype at nominal 50 fps |
 | Native host | Shared simulation and small preview, plus engine/converter tests |
 | Mega Drive | Same 26-room opening in a flat 4 MiB cartridge budget; normal-input route passes, performance remains experimental; separate small prototype retains its measured 60 Hz result |
+| STM32F769I-DISCO | Same 26-room opening in a 9.3 MB QSPI flash image plus internal-flash firmware; 240x160 software view scaled 3x to the 800x480 panel; simulator and firmware builds pass, physical board check pending |
 
 ## Active parity milestone
 
 The engine stays reusable. Story progression, inventory and equipment rules,
 enemy behaviors and level callbacks belong in the Deceptus game layer or its
 imported content. Hardware backends render and accept input without deciding
-progression. DOS and STM32 remain later targets.
+progression. DOS remains a later target. The STM32F769I-DISCO port runs the same
+26-room opening from one memory-mapped QSPI image, with a Windows simulator; its
+physical display, touch and performance checks are still pending.
 
 The first shared workflow must cover the tutorial, solar seal and locked box,
 headtorch acquisition with visible helmet and light, graveyard ruby pickup,

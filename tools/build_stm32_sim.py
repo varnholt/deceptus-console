@@ -96,7 +96,7 @@ def build(clang_cl: Path, sdk: Path, sdk_version: str) -> None:
 
     for relative in sources:
         obj = object_dir / (relative.replace("/", "_").replace(".c", ".obj"))
-        run([str(clang_cl), "/nologo", "/TC", "/O2", "/W3", "/c", str(ROOT / relative), f"/Fo{obj}"])
+        run([str(clang_cl), "/nologo", "/TC", "/O2", "/W3", "/DDECEPTUS_STM32_SIMULATION", "/c", str(ROOT / relative), f"/Fo{obj}"])
         objects.append(str(obj))
     run([str(clang_cl), "/nologo", f"/Fe{OUTPUT / 'stm32_sim.exe'}", *objects, "gdi32.lib", "user32.lib"])
     print(f"simulation: {OUTPUT / 'stm32_sim.exe'}")

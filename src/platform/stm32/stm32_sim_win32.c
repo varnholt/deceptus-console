@@ -1,10 +1,9 @@
-#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <windows.h>
 #include "deceptus/engine.h"
-#include "stm32_preview_assets.h"
-#include "stm32_runtime.h"
+#include "stm32_opening.h"
 
 /* Windows simulation of the STM32 board port.
  *
@@ -23,6 +22,9 @@
 static DeceptusU16 display[SIM_WIDTH * SIM_HEIGHT];
 static DeceptusU32 sim_milliseconds;
 static DWORD frame_pixels[SIM_WIDTH * SIM_HEIGHT];
+static DeceptusU8* opening_data;
+static DeceptusU8* opening_scratch;
+static DeceptusU32 opening_size;
 
 static void simInit(void)
 {
@@ -38,7 +40,7 @@ static DeceptusU16 simHeight(void)
    return SIM_HEIGHT;
 }
 
-static DeceptusU16 *simFramebuffer(void)
+static DeceptusU16* simFramebuffer(void)
 {
    return display;
 }
@@ -84,14 +86,8 @@ static DeceptusU32 simReadMilliseconds(void)
    return sim_milliseconds;
 }
 
-static const DeceptusStm32Board simBoard = {"simulation",
-                                            simInit,
-                                            simWidth,
-                                            simHeight,
-                                            simFramebuffer,
-                                            simReadButtons,
-                                            simReadMilliseconds,
-                                            0};
+static const DeceptusStm32Board simBoard =
+   {"simulation", simInit, simWidth, simHeight, simFramebuffer, simReadButtons, simReadMilliseconds, 0};
 
 static void convertFrame(void)
 {
@@ -121,32 +117,45 @@ static LRESULT CALLBACK simWindowProc(HWND window, UINT message, WPARAM wparam, 
    (void)lparam;
    switch (message)
    {
-   case WM_PAINT:
-   {
-      PAINTSTRUCT paint;
-      HDC context;
-      RECT client;
-      BITMAPINFO info;
+      case WM_PAINT:
+      {
+         PAINTSTRUCT paint;
+         HDC context;
+         RECT client;
+         BITMAPINFO info;
 
-      context = BeginPaint(window, &paint);
-      GetClientRect(window, &client);
-      memset(&info, 0, sizeof(info));
-      info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-      info.bmiHeader.biWidth = SIM_WIDTH;
-      info.bmiHeader.biHeight = -SIM_HEIGHT;
-      info.bmiHeader.biPlanes = 1;
-      info.bmiHeader.biBitCount = 32;
-      info.bmiHeader.biCompression = BI_RGB;
-      StretchDIBits(context, 0, 0, client.right - client.left, client.bottom - client.top, 0, 0, SIM_WIDTH, SIM_HEIGHT,
-                    frame_pixels, &info, DIB_RGB_COLORS, SRCCOPY);
-      EndPaint(window, &paint);
-      return 0;
-   }
-   case WM_DESTROY:
-      PostQuitMessage(0);
-      return 0;
-   default:
-      return DefWindowProcA(window, message, wparam, lparam);
+         context = BeginPaint(window, &paint);
+         GetClientRect(window, &client);
+         memset(&info, 0, sizeof(info));
+         info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+         info.bmiHeader.biWidth = SIM_WIDTH;
+         info.bmiHeader.biHeight = -SIM_HEIGHT;
+         info.bmiHeader.biPlanes = 1;
+         info.bmiHeader.biBitCount = 32;
+         info.bmiHeader.biCompression = BI_RGB;
+         StretchDIBits(
+            context,
+            0,
+            0,
+            client.right - client.left,
+            client.bottom - client.top,
+            0,
+            0,
+            SIM_WIDTH,
+            SIM_HEIGHT,
+            frame_pixels,
+            &info,
+            DIB_RGB_COLORS,
+            SRCCOPY
+         );
+         EndPaint(window, &paint);
+         return 0;
+      }
+      case WM_DESTROY:
+         PostQuitMessage(0);
+         return 0;
+      default:
+         return DefWindowProcA(window, message, wparam, lparam);
    }
 }
 
@@ -165,14 +174,27 @@ static void presentWindow(HWND window)
    info.bmiHeader.biPlanes = 1;
    info.bmiHeader.biBitCount = 32;
    info.bmiHeader.biCompression = BI_RGB;
-   StretchDIBits(context, 0, 0, client.right - client.left, client.bottom - client.top, 0, 0, SIM_WIDTH, SIM_HEIGHT,
-                 frame_pixels, &info, DIB_RGB_COLORS, SRCCOPY);
+   StretchDIBits(
+      context,
+      0,
+      0,
+      client.right - client.left,
+      client.bottom - client.top,
+      0,
+      0,
+      SIM_WIDTH,
+      SIM_HEIGHT,
+      frame_pixels,
+      &info,
+      DIB_RGB_COLORS,
+      SRCCOPY
+   );
    ReleaseDC(window, context);
 }
 
-static int writeBitmap(const char *path)
+static int writeBitmap(const char* path)
 {
-   FILE *file;
+   FILE* file;
    BITMAPFILEHEADER header;
    BITMAPINFOHEADER info;
    unsigned char row[SIM_WIDTH * 3];
@@ -215,10 +237,53 @@ static int writeBitmap(const char *path)
    return 1;
 }
 
-int main(int argc, char **argv)
+static int loadOpening(void)
+{
+   const char* path;
+   FILE* file;
+   long length;
+
+   path = "assets/generated/stm32/opening.bin";
+   file = fopen(path, "rb");
+   if (file == 0)
+   {
+      fprintf(stderr, "cannot open %s\n", path);
+      return 0;
+   }
+   fseek(file, 0, SEEK_END);
+   length = ftell(file);
+   fseek(file, 0, SEEK_SET);
+   if (length <= 0)
+   {
+      fclose(file);
+      fprintf(stderr, "empty %s\n", path);
+      return 0;
+   }
+   opening_size = (DeceptusU32)length;
+   opening_data = (DeceptusU8*)malloc(opening_size);
+   opening_scratch = (DeceptusU8*)malloc(DECEPTUS_STM32_SCRATCH_BYTES);
+   if (opening_data == 0 || opening_scratch == 0)
+   {
+      fclose(file);
+      fprintf(stderr, "out of memory for the opening image\n");
+      return 0;
+   }
+   if (fread(opening_data, 1, opening_size, file) != opening_size)
+   {
+      fclose(file);
+      fprintf(stderr, "cannot read %s\n", path);
+      return 0;
+   }
+   fclose(file);
+   return 1;
+}
+
+int main(int argc, char** argv)
 {
    int frames_to_dump;
-   const char *dump_path;
+   int start_room;
+   const char* dump_path;
+   const char* script_text;
    WNDCLASSA window_class;
    HWND window;
    DWORD previous;
@@ -226,7 +291,9 @@ int main(int argc, char **argv)
    int index;
 
    frames_to_dump = 0;
+   start_room = -1;
    dump_path = 0;
+   script_text = 0;
    for (index = 1; index < argc; ++index)
    {
       if (strcmp(argv[index], "--frames") == 0 && index + 1 < argc)
@@ -239,17 +306,71 @@ int main(int argc, char **argv)
          ++index;
          dump_path = argv[index];
       }
+      else if (strcmp(argv[index], "--room") == 0 && index + 1 < argc)
+      {
+         ++index;
+         start_room = atoi(argv[index]);
+      }
+      else if (strcmp(argv[index], "--script") == 0 && index + 1 < argc)
+      {
+         ++index;
+         script_text = argv[index];
+      }
    }
 
+   if (!loadOpening())
+   {
+      return 1;
+   }
    sim_milliseconds = 0;
-   deceptusStm32Init(&simBoard, &deceptusStm32PreviewAssets);
+   deceptusStm32OpeningInit(&simBoard, opening_data, opening_scratch);
+   if (start_room >= 0 && start_room < DECEPTUS_ADVENTURE_ROOMS)
+   {
+      deceptusStm32OpeningSimRoom((DeceptusU8)start_room);
+   }
 
    if (frames_to_dump > 0 && dump_path != 0)
    {
+      int entry;
+      int remaining;
+      int mask;
+      const char* cursor;
+
+      cursor = script_text;
+      entry = 0;
+      remaining = 0;
+      mask = 0;
       for (index = 0; index < frames_to_dump; ++index)
       {
+         if (remaining == 0 && cursor != 0 && *cursor)
+         {
+            char* end;
+            long count;
+            long value;
+
+            count = strtol(cursor, &end, 10);
+            if (*end == ':')
+            {
+               value = strtol(end + 1, &end, 0);
+               mask = (int)value;
+               remaining = (int)count;
+               cursor = end;
+               if (*cursor == ',' || *cursor == ';')
+               {
+                  ++cursor;
+               }
+            }
+            else
+            {
+               cursor = 0;
+            }
+         }
+         if (remaining > 0)
+         {
+            --remaining;
+         }
          sim_milliseconds += 16;
-         deceptusStm32Update(0, 16);
+         deceptusStm32OpeningUpdate((DeceptusU16)mask, 16);
       }
       convertFrame();
       if (!writeBitmap(dump_path))
@@ -268,9 +389,19 @@ int main(int argc, char **argv)
    window_class.hCursor = LoadCursorA(0, IDC_ARROW);
    window_class.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
    RegisterClassA(&window_class);
-   window = CreateWindowA("DeceptusStm32Sim", "Deceptus STM32 simulation - 800x480 panel", WS_OVERLAPPEDWINDOW,
-                          CW_USEDEFAULT, CW_USEDEFAULT, SIM_WIDTH + 16, SIM_HEIGHT + 39, 0, 0,
-                          window_class.hInstance, 0);
+   window = CreateWindowA(
+      "DeceptusStm32Sim",
+      "Deceptus STM32 simulation - 800x480 panel",
+      WS_OVERLAPPEDWINDOW,
+      CW_USEDEFAULT,
+      CW_USEDEFAULT,
+      SIM_WIDTH + 16,
+      SIM_HEIGHT + 39,
+      0,
+      0,
+      window_class.hInstance,
+      0
+   );
    if (window == 0)
    {
       fprintf(stderr, "cannot create window\n");
@@ -314,7 +445,7 @@ int main(int argc, char **argv)
 
          steps = accumulated / 16;
          accumulated -= steps * 16;
-         deceptusStm32Update(simReadButtons(), steps * 16);
+         deceptusStm32OpeningUpdate(simReadButtons(), steps * 16);
          convertFrame();
          presentWindow(window);
       }

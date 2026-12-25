@@ -2,8 +2,10 @@
 
 The target is the original Deceptus game workflow on GBA, SNES, Mega Drive and
 Amiga, with reusable engine services kept separate from game rules. A buildable
-backend or passing scripted route does not establish feature parity. DOS and
-STM32 remain later targets.
+backend or passing scripted route does not establish feature parity. DOS remains
+a later target. The STM32F769I-DISCO port runs the same 26-room opening from a
+QSPI image and has a Windows simulator, but its physical-hardware and
+performance checks are still pending.
 
 ## Equivalent progress across supported platforms
 
@@ -44,9 +46,10 @@ and audio slices across all four together. Each slice includes its platform
 instructions and authoring/API documentation. Current evidence and conditions
 live in the linked platform guides and [status](STATUS.md).
 
-DOS and STM32 are future targets. An initial implementation remains a prototype
-until it reaches the shared milestone and passes the same acceptance criteria;
-it is not described as an equally supported backend while still catching up.
+DOS remains a future target. The STM32F769I-DISCO port shares the opening
+implementation and asset build with the GBA target, but it remains outside the
+four-platform parity baseline until physical-hardware, touch, audio and
+performance evidence exists.
 
 ## What counts as complete
 

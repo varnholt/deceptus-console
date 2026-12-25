@@ -58,10 +58,10 @@ PORTABLE_SOURCES = (
     "src/game/music.c",
     "src/game/thunderstorm.c",
     "src/game/weapons/playersword.c",
-    "src/platform/stm32/stm32_runtime.c",
-    "src/platform/stm32/stm32_renderer.c",
-    "assets/generated/stm32/stm32_preview_assets.c",
-    "assets/generated/room.c",
+    "src/platform/stm32/stm32_opening.c",
+    "assets/generated/stm32/opening_assets.c",
+    "assets/generated/stm32/opening_content.c",
+    "assets/generated/stm32/gba_stubs.c",
 )
 
 BOARD_SOURCES = (
@@ -86,6 +86,7 @@ HAL_SOURCES = (
     "stm32f7xx_hal_ltdc.c",
     "stm32f7xx_hal_ltdc_ex.c",
     "stm32f7xx_hal_pwr.c",
+    "stm32f7xx_hal_qspi.c",
     "stm32f7xx_hal_pwr_ex.c",
     "stm32f7xx_hal_rcc.c",
     "stm32f7xx_hal_rcc_ex.c",
@@ -97,6 +98,7 @@ HAL_SOURCES = (
 BSP_SOURCES = (
     "Drivers/BSP/STM32F769I-Discovery/stm32f769i_discovery.c",
     "Drivers/BSP/STM32F769I-Discovery/stm32f769i_discovery_lcd.c",
+    "Drivers/BSP/STM32F769I-Discovery/stm32f769i_discovery_qspi.c",
     "Drivers/BSP/STM32F769I-Discovery/stm32f769i_discovery_sdram.c",
     "Drivers/BSP/STM32F769I-Discovery/stm32f769i_discovery_ts.c",
     "Drivers/BSP/Components/ft6x06/ft6x06.c",
@@ -138,9 +140,16 @@ def ensure_assets() -> None:
     if not (GENERATED / "room.c").is_file() or not (GENERATED / "room-preview.png").is_file():
         if run([sys.executable, ROOT / "tools" / "assets.py", "--import-data", DATA]) != 0:
             raise SystemExit("asset conversion failed")
-    if not (STM32_GENERATED / "stm32_preview_assets.c").is_file():
-        if run([sys.executable, ROOT / "tools" / "stm32_assets.py"]) != 0:
-            raise SystemExit("STM32 asset conversion failed")
+    opening_assets = STM32_GENERATED / "opening_assets.c"
+    opening_script = ROOT / "tools" / "stm32_opening_assets.py"
+    gba_room = GENERATED / "gba" / "room.c"
+    if (
+        not opening_assets.is_file()
+        or opening_assets.stat().st_mtime < opening_script.stat().st_mtime
+        or (gba_room.is_file() and opening_assets.stat().st_mtime < gba_room.stat().st_mtime)
+    ):
+        if run([sys.executable, str(opening_script)]) != 0:
+            raise SystemExit("STM32 opening asset conversion failed")
 
 
 def compile_source(gcc: Path, source: Path, target: Path, flags: list[str], includes: list[Path]) -> None:

@@ -259,6 +259,30 @@ opening performance remains experimental and below display rate; the smaller
 standalone regressions remain available through `build_snes.py --scene prototype`
 and `build_smd.py --scene prototype`.
 
+## STM32 build and flash
+
+The STM32F769I-DISCO port uses the shared GBA tutorial assets. `tools/stm32_opening_assets.py`
+packs the graphics into `assets/generated/stm32/opening.bin` and generates the room tables.
+
+```powershell
+python tools/build_stm32.py        # internal-flash firmware, build/stm32/deceptus-stm32.bin
+python tools/build_stm32_sim.py    # Windows simulator, build/stm32_sim/stm32_sim.exe
+```
+
+The simulator loads `assets/generated/stm32/opening.bin` from the repository root. Without arguments
+it opens an 800x480 window; Z/Space = JUMP+ACCEPT, X = JUMP+BACK, A = ATTACK, P = PAUSE,
+R = RESTART. `--frames N --out file.bmp` dumps frames, `--room N` starts at a room, and
+`--script "10:132,40:0"` runs scripted input masks (LEFT 1, RIGHT 2, JUMP 4, UP 8, PAUSE 16,
+RESTART 32, DOWN 64, ACCEPT 128, BACK 256, ATTACK 512).
+
+Flash the QSPI image with the STM32CubeProgrammer external loader for the MX25L512, then flash the
+firmware:
+
+```powershell
+STM32_Programmer_CLI -c port=SWD -el MX25L512G_STM32F769I-DISCO.stldr -w assets/generated/stm32/opening.bin 0x90000000 -v -rst
+STM32_Programmer_CLI -c port=SWD -w build/stm32/deceptus-stm32.bin 0x08000000 -v -rst
+```
+
 ## Packaging
 
 `tools/package_preview.py` verifies and packages the curated four-area preview.
