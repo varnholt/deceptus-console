@@ -1,4 +1,5 @@
 #include "rooms.h"
+#include "../system/bigendian.h"
 #include "../system/keyboard.h"
 #include "../system/system.h"
 #include "amiga_native_assets.h"
@@ -141,16 +142,6 @@ DeceptusU8 amigaRoomSwordGraphics(void)
    return sword_graphics;
 }
 
-static DeceptusU16 nativeWord(const DeceptusU8* bytes)
-{
-   return ((DeceptusU16)bytes[0] << 8) | bytes[1];
-}
-
-static DeceptusU32 nativeLong(const DeceptusU8* bytes)
-{
-   return ((DeceptusU32)nativeWord(bytes) << 16) | nativeWord(bytes + 2);
-}
-
 static DeceptusU8 loadTileGraphics(DeceptusU8 room, DeceptusU8 sword)
 {
    const DeceptusU32* sizes;
@@ -185,8 +176,8 @@ static DeceptusU8 loadTileGraphics(DeceptusU8 room, DeceptusU8 sword)
    }
    available = resource_normal_bytes - sprites_at;
    split = sprite_bytes;
-   table = nativeLong(normal + 40);
-   if (table > metadata || (DeceptusU32)nativeWord(normal + 10) * 28 > metadata - table)
+   table = readBigEndianLong(normal + 40);
+   if (table > metadata || (DeceptusU32)readBigEndianWord(normal + 10) * 28 > metadata - table)
    {
       return 0;
    }
@@ -195,13 +186,13 @@ static DeceptusU8 loadTileGraphics(DeceptusU8 room, DeceptusU8 sword)
       /* split only at an independent compressed block boundary. hardware frames (their mark at byte
          23 of the record, graphics.c) lie in their own payload: their ends are no boundaries of this one. */
       split = 0;
-      for (index = 0; index < nativeWord(normal + 10); ++index)
+      for (index = 0; index < readBigEndianWord(normal + 10); ++index)
       {
          if (normal[table + index * 28 + 23])
          {
             continue;
          }
-         end = nativeLong(normal + table + index * 28 + 14) + nativeLong(normal + table + index * 28 + 18);
+         end = readBigEndianLong(normal + table + index * 28 + 14) + readBigEndianLong(normal + table + index * 28 + 18);
          if (end <= available && end > split)
          {
             split = end;

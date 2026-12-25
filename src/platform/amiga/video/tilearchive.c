@@ -1,20 +1,11 @@
 #include "tilearchive.h"
 #include <string.h>
+#include "../system/bigendian.h"
 #include "../system/lz4.h"
 #include "deceptus/compression.h"
 
 /* magic, nine word fields (sizes and counts), seven long table offsets. */
 #define HEADER_BYTES 50
-
-static DeceptusU16 readWord(const DeceptusU8* bytes)
-{
-   return ((DeceptusU16)bytes[0] << 8) | bytes[1];
-}
-
-static DeceptusU32 readLong(const DeceptusU8* bytes)
-{
-   return ((DeceptusU32)readWord(bytes) << 16) | readWord(bytes + 2);
-}
 
 static DeceptusU16 bankCount(DeceptusU16 tiles)
 {
@@ -25,13 +16,13 @@ static DeceptusU8 validateBanks(const AmigaTileArchive* archive, DeceptusU32 tab
 {
    DeceptusU16 bank;
    DeceptusU32 next;
-   if (readLong(archive->bytes + table) != *previous)
+   if (readBigEndianLong(archive->bytes + table) != *previous)
    {
       return 0;
    }
    for (bank = 0; bank < count; ++bank)
    {
-      next = readLong(archive->bytes + table + ((DeceptusU32)bank + 1) * 4);
+      next = readBigEndianLong(archive->bytes + table + ((DeceptusU32)bank + 1) * 4);
       if (next <= *previous || next > archive->size - archive->payload)
       {
          return 0;
@@ -60,22 +51,22 @@ __attribute__((optimize("Os"))) DeceptusU8 amigaTileArchiveInit(AmigaTileArchive
    memset(&candidate, 0, sizeof(candidate));
    candidate.bytes = bytes;
    candidate.size = size;
-   candidate.width = readWord(bytes + 4);
-   candidate.height = readWord(bytes + 6);
-   candidate.columns = readWord(bytes + 8);
-   candidate.rows = readWord(bytes + 10);
-   candidate.colors = readWord(bytes + 12);
-   candidate.masks = readWord(bytes + 14);
-   candidate.cells = readWord(bytes + 16);
-   candidate.quads = readWord(bytes + 18);
-   candidate.masked = readWord(bytes + 20);
-   candidate.color_map = readLong(bytes + 22);
-   candidate.foreground_map = readLong(bytes + 26);
-   candidate.cell_table = readLong(bytes + 30);
-   candidate.quad_table = readLong(bytes + 34);
-   candidate.masked_table = readLong(bytes + 38);
-   candidate.color_table = readLong(bytes + 42);
-   candidate.mask_table = readLong(bytes + 46);
+   candidate.width = readBigEndianWord(bytes + 4);
+   candidate.height = readBigEndianWord(bytes + 6);
+   candidate.columns = readBigEndianWord(bytes + 8);
+   candidate.rows = readBigEndianWord(bytes + 10);
+   candidate.colors = readBigEndianWord(bytes + 12);
+   candidate.masks = readBigEndianWord(bytes + 14);
+   candidate.cells = readBigEndianWord(bytes + 16);
+   candidate.quads = readBigEndianWord(bytes + 18);
+   candidate.masked = readBigEndianWord(bytes + 20);
+   candidate.color_map = readBigEndianLong(bytes + 22);
+   candidate.foreground_map = readBigEndianLong(bytes + 26);
+   candidate.cell_table = readBigEndianLong(bytes + 30);
+   candidate.quad_table = readBigEndianLong(bytes + 34);
+   candidate.masked_table = readBigEndianLong(bytes + 38);
+   candidate.color_table = readBigEndianLong(bytes + 42);
+   candidate.mask_table = readBigEndianLong(bytes + 46);
    cells = (DeceptusU32)candidate.columns * candidate.rows;
    if (!candidate.width || !candidate.height || !candidate.colors || !candidate.masks || !candidate.cells || !candidate.quads ||
        !candidate.masked || candidate.columns != ((DeceptusU32)candidate.width + 15) / 16 ||
@@ -102,30 +93,30 @@ __attribute__((optimize("Os"))) DeceptusU8 amigaTileArchiveInit(AmigaTileArchive
    }
    for (index = 0; index < cells; ++index)
    {
-      if (readWord(bytes + candidate.color_map + index * 2) >= candidate.cells ||
-          !amigaTileArchiveValidNumber(&candidate, readWord(bytes + candidate.foreground_map + index * 2)))
+      if (readBigEndianWord(bytes + candidate.color_map + index * 2) >= candidate.cells ||
+          !amigaTileArchiveValidNumber(&candidate, readBigEndianWord(bytes + candidate.foreground_map + index * 2)))
       {
          return 0;
       }
    }
    for (index = 0; index < (DeceptusU32)candidate.cells * 4; ++index)
    {
-      if (readWord(bytes + candidate.cell_table + index * 2) >= candidate.colors)
+      if (readBigEndianWord(bytes + candidate.cell_table + index * 2) >= candidate.colors)
       {
          return 0;
       }
    }
    for (index = 0; index < (DeceptusU32)candidate.quads * 4; ++index)
    {
-      if (readWord(bytes + candidate.quad_table + index * 2) >= candidate.masks)
+      if (readBigEndianWord(bytes + candidate.quad_table + index * 2) >= candidate.masks)
       {
          return 0;
       }
    }
    for (index = 2; index < (DeceptusU32)candidate.masked * 2; index += 2)
    {
-      if (readWord(bytes + candidate.masked_table + index * 2) >= candidate.cells ||
-          readWord(bytes + candidate.masked_table + index * 2 + 2) >= candidate.quads)
+      if (readBigEndianWord(bytes + candidate.masked_table + index * 2) >= candidate.cells ||
+          readBigEndianWord(bytes + candidate.masked_table + index * 2 + 2) >= candidate.quads)
       {
          return 0;
       }
@@ -182,9 +173,9 @@ const DeceptusU8* amigaTileArchiveRawBank(const AmigaTileArchive* archive, Decep
       remaining = AMIGA_NATIVE_TILES_PER_BANK;
    }
    table = (mask_bank ? archive->mask_table : archive->color_table) + (DeceptusU32)bank * 4;
-   first = readLong(archive->bytes + table);
+   first = readBigEndianLong(archive->bytes + table);
    bytes = (DeceptusU32)remaining * (mask_bank ? AMIGA_NATIVE_MASK_BYTES : AMIGA_NATIVE_TILE_BYTES);
-   span = readLong(archive->bytes + table + 4) - first;
+   span = readBigEndianLong(archive->bytes + table + 4) - first;
    /* a raw bank that would start at an odd offset carries one leading pad byte, so its tiles stay
       word aligned for long reads; an lz4 block is always shorter than the raw bank. */
    if (span == bytes + 1 && (first & 1))
@@ -224,8 +215,8 @@ DeceptusU8 amigaTileArchiveDecode(
       return 0;
    }
    table = (mask_bank ? archive->mask_table : archive->color_table) + (DeceptusU32)bank * 4;
-   first = readLong(archive->bytes + table);
-   last = readLong(archive->bytes + table + 4);
+   first = readBigEndianLong(archive->bytes + table);
+   last = readBigEndianLong(archive->bytes + table + 4);
    if (last - first == bytes || (last - first == bytes + 1 && (first & 1)))
    {
       memcpy(destination, archive->bytes + archive->payload + last - bytes, bytes);
