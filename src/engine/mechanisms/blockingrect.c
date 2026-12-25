@@ -56,15 +56,20 @@ static void bindSolidMechanism(DeceptusMechanismSet* set, DeceptusU16 index)
 
 void solidMechanismMoved(DeceptusMechanismSet* set, DeceptusU16 index, const DeceptusRect* previous, const DeceptusRect* current)
 {
+   DeceptusU32 mask;
    DeceptusU8 candidate;
+   /* the mask doubles with the candidate: a 32-bit shift by a variable needs a helper the SNES
+      compiler's library lacks. */
+   mask = 1;
    for (candidate = 0; candidate < set->solid_count; ++candidate)
    {
       if (set->solid_indices[candidate] == index)
       {
-         toggleSolidBins(set, (DeceptusU32)1 << candidate, previous);
-         toggleSolidBins(set, (DeceptusU32)1 << candidate, current);
+         toggleSolidBins(set, mask, previous);
+         toggleSolidBins(set, mask, current);
          return;
       }
+      mask += mask;
    }
 }
 

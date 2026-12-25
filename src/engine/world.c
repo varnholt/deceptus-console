@@ -135,7 +135,7 @@ static DeceptusU8 cellsBlock(
          cells += room->columns;
       }
    }
-   if ((mechanisms == 0) || (mechanisms->count == 0) || !blockMayHoldMechanism(mechanisms, left, top, right, bottom))
+   if ((mechanisms == 0) || (mechanisms->count == 0) || (blockMayHoldMechanism(mechanisms, left, top, right, bottom) == 0))
    {
       return 0;
    }
