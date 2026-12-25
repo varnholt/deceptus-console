@@ -624,6 +624,17 @@ second) fits 16 bits, and the function returns 16 bits, so the product
 in the native route check. Shared code first stores such a value in a
 32-bit variable and multiplies that.
 
+### Compiler: `1UL << n` past bit 15
+
+A `long` is 16 bits in 816-tcc, so `1UL << 16` and higher is 0 (the compiler
+only warns "large integer implicitly truncated"). The room's mechanism kinds
+are 32 bits, one per kind, and the crusher, floor spike and spike ball kinds
+(16 to 18) never got theirs: crushers and floor spikes skipped every tick on
+the SNES. Shared code builds such bits from a `DeceptusU32`
+(`MECHANISM_KIND_BIT`). A 32-bit shift by a variable amount needs a runtime
+helper the SNES library does not have (`tcc__ashldi3`, the link fails), so a
+kind known only at run time doubles a 32-bit value in a loop instead.
+
 ### Compiler: `p->x = a && b`
 
 816-tcc also miscompiles the value of an `&&`, `||` or `?:` expression stored

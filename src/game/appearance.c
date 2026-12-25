@@ -138,7 +138,8 @@ static DeceptusU8 mechanismIndexSprites(const DeceptusEngine* engine, DeceptusAp
 
 /* spikes and blocks show one frame of one source tile at their position. */
 #define SOURCE_TILE 24
-#define TILE_FRAME_KINDS ((1UL << DECEPTUS_MECH_SPIKES) | (1UL << MECHANISM_FLOOR_SPIKES) | (1UL << DECEPTUS_MECH_BLOCK))
+#define TILE_FRAME_KINDS \
+   (MECHANISM_KIND_BIT(DECEPTUS_MECH_SPIKES) | MECHANISM_KIND_BIT(MECHANISM_FLOOR_SPIKES) | MECHANISM_KIND_BIT(DECEPTUS_MECH_BLOCK))
 
 /* whether the room holds mechanisms isTileFrameOffScreen can skip. */
 static DeceptusU8 hasTileFrames(const DeceptusEngine* engine)

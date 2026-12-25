@@ -37,11 +37,23 @@ static void emit(DeceptusMechanismSet* set, DeceptusU16 source_id, DeceptusU8 ki
 
 /* the kinds deceptusMechanismsTick has work for whatever their timings: a tick of their own, or a
    reaction to the player. */
-#define KIND_BIT(kind) (1UL << (kind))
-#define TICKING_KINDS                                                                                                                     \
-   (KIND_BIT(DECEPTUS_MECH_DOOR) | KIND_BIT(DECEPTUS_MECH_DESTRUCTIBLE) | KIND_BIT(DECEPTUS_MECH_LEVER) |                                 \
-    KIND_BIT(DECEPTUS_MECH_CHECKPOINT) | KIND_BIT(DECEPTUS_MECH_SENSOR) | KIND_BIT(DECEPTUS_MECH_WIND) | KIND_BIT(DECEPTUS_MECH_DAMAGE) | \
-    KIND_BIT(DECEPTUS_MECH_SPIKES))
+#define TICKING_KINDS                                                                                                                   \
+   (MECHANISM_KIND_BIT(DECEPTUS_MECH_DOOR) | MECHANISM_KIND_BIT(DECEPTUS_MECH_DESTRUCTIBLE) | MECHANISM_KIND_BIT(DECEPTUS_MECH_LEVER) | \
+    MECHANISM_KIND_BIT(DECEPTUS_MECH_CHECKPOINT) | MECHANISM_KIND_BIT(DECEPTUS_MECH_SENSOR) | MECHANISM_KIND_BIT(DECEPTUS_MECH_WIND) |  \
+    MECHANISM_KIND_BIT(DECEPTUS_MECH_DAMAGE) | MECHANISM_KIND_BIT(DECEPTUS_MECH_SPIKES))
+
+/* a kind's bit for a kind known only at run time: the 65816 compiler has no 32-bit shift by a variable
+   amount, and both callers run once per room. */
+static DeceptusU32 kindBit(DeceptusU8 kind)
+{
+   DeceptusU32 bit = 1;
+   while (kind != 0)
+   {
+      bit <<= 1;
+      --kind;
+   }
+   return bit;
+}
 
 /* lists the mechanisms deceptusMechanismsTick visits. the others would only record whether the
    player overlaps them, which only checkpoints and sensors read. a switch whose only work is its
@@ -64,7 +76,7 @@ static void listTickMechanisms(DeceptusMechanismSet* set)
             set->tick_entries[set->tick_count++] = (DeceptusU8)(index | MECHANISM_TICK_SPIKE_BLOCKS);
          }
       }
-      else if (((TICKING_KINDS & KIND_BIT(kind)) != 0) || ((set->timings != 0) && (kind == DECEPTUS_MECH_COLLAPSING)))
+      else if (((TICKING_KINDS & kindBit(kind)) != 0) || ((set->timings != 0) && (kind == DECEPTUS_MECH_COLLAPSING)))
       {
          set->tick_entries[set->tick_count++] = index;
       }
@@ -161,7 +173,7 @@ DeceptusU8 deceptusMechanismsInit(
          default:
             break;
       }
-      set->kinds |= KIND_BIT(definitions[index].kind);
+      set->kinds |= kindBit(definitions[index].kind);
       set->states[index].enabled = definitions[index].enabled != 0;
       set->states[index].visible = 1;
       set->states[index].active = set->states[index].enabled;
