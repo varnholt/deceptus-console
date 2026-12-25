@@ -50,6 +50,9 @@ python tools/play.py --rom build/gba/deceptus-platforms.gba
 ```
 
 `--scene cell` and `--scene preview` build the individual enemy/whole-room areas.
+`--scene tonight` and `--scene platforms` currently stop in the content check: their
+catacombs crops hold spike tiles drawn with the under-water frames, which the floor
+spike import does not support yet (`floor_spike_tiles` in `tools/content.py`).
 The SNES prototype remains separate and retains its clock/patrol/portal scene.
 
 ## Source content
