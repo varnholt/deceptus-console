@@ -108,6 +108,10 @@ def build_program(sdk, output, sources, report, generated, defines=(), cpu=('-m6
         if source.name == 'grabrope.c':
             # grab rope setup runs at room start (its per-tick motion is grabropemotion.c): small, not fast.
             source_flags = [flag for flag in flags if flag != '-O3'] + ['-Os']
+        if source.name == 'playerrope.c':
+            # runs only while the player holds a rope, once a tick: -O3 more than doubled it, for about 2.4 KB
+            # of startup memory.
+            source_flags = [flag for flag in flags if flag != '-O3'] + ['-Os']
         if source.name == 'spikeball.c':
             # -O3 unrolled the swing for both balls, divides and all, for about 800 bytes of startup memory.
             source_flags = [flag for flag in flags if flag != '-O3'] + ['-O2']

@@ -32,7 +32,7 @@ static void setup(void)
 
 int main(void)
 {
-   DeceptusU16 tick;
+   DeceptusU16 tick, radius;
    DeceptusI16 x, y;
    DeceptusFixed still_x, still_y;
    DeceptusFrame frame;
@@ -61,6 +61,26 @@ int main(void)
       deceptusTick(&engine, DECEPTUS_UP | DECEPTUS_DOWN);
    }
    assert(engine.entities[0].x == still_x && engine.entities[0].y == still_y);
+   /* up climbs: his hold moves up the rope at 0.3 m/s, but stops 0.75 m below the anchor. down climbs back. */
+   engine = baseline;
+   radius = engine.player_rope.radius;
+   for (tick = 0; tick < 60; ++tick)
+   {
+      deceptusTick(&engine, DECEPTUS_UP);
+   }
+   assert(engine.player_rope.attached && engine.player_rope.radius < radius - DECEPTUS_FIXED(12));
+   for (tick = 0; tick < 1200; ++tick)
+   {
+      deceptusTick(&engine, DECEPTUS_UP);
+   }
+   assert(engine.player_rope.attached && engine.player_rope.radius > DECEPTUS_FIXED(36));
+   assert(engine.player_rope.radius < DECEPTUS_FIXED(36 + 10));
+   radius = engine.player_rope.radius;
+   for (tick = 0; tick < 60; ++tick)
+   {
+      deceptusTick(&engine, DECEPTUS_DOWN);
+   }
+   assert(engine.player_rope.attached && engine.player_rope.radius > radius + DECEPTUS_FIXED(12));
    engine = baseline;
    for (tick = 0; tick < 45; ++tick)
    {
@@ -68,9 +88,12 @@ int main(void)
    }
    assert(engine.player_rope.attached && engine.entities[0].x > still_x + DECEPTUS_FIXED(12));
    assert(engine.health == 100 && !engine.content_error);
+   x = engine.entities[0].velocity_x;
    deceptusTick(&engine, DECEPTUS_JUMP | DECEPTUS_RIGHT);
    assert(!engine.player_rope.attached && engine.player_rope.regrab_ticks == 60);
    assert(engine.player_rope.grace_ticks == 36);
+   /* jumping off pushes him the way he holds. */
+   assert(engine.entities[0].velocity_x > x + 10);
    deceptusPlacePlayer(&engine, 320, 288);
    assert(!engine.player_rope.attached && !engine.player_rope.regrab_ticks);
    engine.entities[0].grounded = 1;

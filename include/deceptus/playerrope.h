@@ -6,8 +6,11 @@
 
 typedef struct DeceptusPlayerRope
 {
-   DeceptusU16 radius, link_length;
-   DeceptusU8 attached, rope_index, node_index, regrab_ticks, grace_ticks, control_fraction;
+   /* radius: how far his hands may be from the anchor, the rope above them and its slack, in sub-pixels.
+      slide_speed: his speed down the rope after the catch, in 1/256 sub-pixels per tick. */
+   DeceptusU16 radius, link_length, slide_speed;
+   DeceptusU8 attached, rope_index, node_index, released_rope, regrab_ticks, grace_ticks;
+   DeceptusU8 control_fraction, slide_fraction, brake_fraction_x, brake_fraction_y;
 } DeceptusPlayerRope;
 
 struct DeceptusEngine;
