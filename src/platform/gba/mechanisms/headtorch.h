@@ -73,7 +73,7 @@ static void __attribute__((section(".romtext"), noinline)) headtorchPrepare(void
    frame.draws[frame.count + 1] = beam;
    frame.count += 2;
 }
-#else
+#elif GBA_TUTORIAL
 static void headtorchPrepare(void)
 {
 }
