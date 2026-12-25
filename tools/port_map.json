@@ -22,7 +22,7 @@
     "src/engine/mechanisms/spikeblock.c": {"mirrors": ["src/game/mechanisms/spikeblock.cpp"]},
     "src/engine/mechanisms/switchanimation.c": {"mirrors": ["src/game/mechanisms/onoffblock.cpp", "src/game/mechanisms/spikeblock.cpp"]},
     "src/engine/mechanisms/wind.c": {"mirrors": ["src/game/mechanisms/wind.cpp"]},
-    "src/engine/player/playerrope.c": {"mirrors": ["src/game/player/playerrope.cpp", "src/game/player/playerropehold.cpp"], "reviewed": "455cb0c428198a743f9463149e81a07c97b09e2d"},
+    "src/engine/player/playerrope.c": {"mirrors": ["src/game/player/playerrope.cpp", "src/game/player/playerropehold.cpp"]},
     "src/engine/player/playerwater.c": {"mirrors": ["src/game/player/player.cpp", "src/game/player/playerjump.cpp"], "reviewed": "455cb0c428198a743f9463149e81a07c97b09e2d"},
     "src/game/adventure.c": {"mirrors": ["data/level-catacombs/level.lua", "data/level-graveyard/level.lua"]},
     "src/game/deceptus.c": {"mirrors": ["src/game/player/player.cpp", "src/game/player/playerjump.cpp"], "reviewed": "455cb0c428198a743f9463149e81a07c97b09e2d"},

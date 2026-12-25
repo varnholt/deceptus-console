@@ -615,6 +615,15 @@ plainly, and `tools/build_snes.py` stops with the file and line of any `|| !` in
 the code it compiles, so the pattern cannot come back. The check is textual and
 also rejects the harmless `a || (!b && c)`.
 
+### Compiler: long constant times a 16-bit value
+
+816-tcc multiplied `ROPE_CONTROL_256 * playerRopePushShare256(hold)` in 16
+bits: the constant is written as a long, but its value (512 at 60 ticks a
+second) fits 16 bits, and the function returns 16 bits, so the product
+(about 90000) wrapped. The rope swing on the SNES was then much weaker than
+in the native route check. Shared code first stores such a value in a
+32-bit variable and multiplies that.
+
 ### Compiler: `p->x = a && b`
 
 816-tcc also miscompiles the value of an `&&`, `||` or `?:` expression stored

@@ -8,13 +8,27 @@ Tiled object **109**, `mausoleum_rope`, at world anchor `(2652, 1392)`
 22 chain bodies. As in the original setup, the final body is one segment
 short of the nominal polyline end.
 
-An airborne player automatically grabs a nearby rope. Left and Right pump
-the swing; Up and Down have no effect, matching the current original
-`updateHold` implementation. A fresh Jump releases the player, adds half
-the normal jump lift and preserves horizontal momentum for 36 ticks.
-Reattachment is suppressed for 60 ticks. Entering water, placing the
-player or respawning clears the attachment. Holding Jump before the grab
-does not immediately release it.
+An airborne player automatically grabs a nearby rope. His speed down the
+rope is kept: he slides on and the rope brakes him (4 m/s^2). Up and Down
+climb at 0.3 m/s; Up stops 0.75 m below the anchor, Down at the rope's
+end. Left and Right pump the swing. The push is 0.7 of full strength at
+the top and full from 3 m down, and the rope's friction where it hangs
+stops the pumped swing near 75 degrees, as in the original.
+
+A fresh Jump releases the player, adds half the normal jump lift and a
+1.5 m/s push towards the side held, and keeps his momentum for 36 ticks.
+Only the rope he let go of is blocked for 60 ticks; another rope can be
+caught at once. Entering water, placing the player or respawning clears
+the attachment. Holding Jump before the grab does not immediately release
+it.
+
+Speeds use the port's usual mapping (1 m = 48 px = 768 sub-pixels,
+original seconds = real seconds); accelerations are shares of the
+console gravity. The original brakes the swing by 0.22 of the rope's
+pull. The consoles already lose some speed every tick when the hands are
+put back on the circle, so they keep only the friction share that gives
+the same 75-degree top; at 50 and 25 ticks a second that loss is smaller
+and the swing tops out about 5 to 10 degrees higher.
 
 ## Shared library boundary
 
@@ -80,8 +94,8 @@ one eight-pixel collision cell per tick. Lengths above 512 pixels and more than 
 bodies are rejected.
 
 `tests/playerrope_tests.c` checks source geometry, cached endpoint
-queries, airborne attachment, inert vertical controls, swing movement,
-release timers, grounded rejection, hanging rendering and capacity
+queries, airborne attachment, climbing and its top limit, swing
+movement, the jump-off push, release timers, grounded rejection, hanging rendering and capacity
 failure. ROM fixtures additionally exercise rendered attachment and
 simulation cadence; the opening route remains a separate ordinary-input
 integration check.
