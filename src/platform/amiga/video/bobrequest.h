@@ -48,10 +48,10 @@
 #define APPEARANCE_FLIP 7
 
 /* constants of deceptus/appearance.h and graphics.h the assembler needs */
-#define BOB_REQUEST_FAMILY_COUNT 31
+#define BOB_REQUEST_FAMILY_COUNT 32
 #define BOB_REQUEST_HEADTORCH 17
 #define BOB_REQUEST_ITEM_ICON 30
-#define BOB_REQUEST_RESOURCES 1246
+#define BOB_REQUEST_RESOURCES 1254
 
 #ifndef __ASSEMBLER__
 #include "deceptus/appearance.h"

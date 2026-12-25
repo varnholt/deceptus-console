@@ -201,7 +201,7 @@ def crop_mechanisms(data, recipe):
                  "doors": "DECEPTUS_MECH_DOOR", "destructible_blocking_rects": "DECEPTUS_MECH_DESTRUCTIBLE",
                  "enemies": "DECEPTUS_MECH_CANNON_BODY", "grab_ropes": "DECEPTUS_MECH_GRAB_ROPE",
                  "moveable_objects": "DECEPTUS_MECH_MOVEABLE_BOX", "box_colliders": "DECEPTUS_MECH_BOX_COLLIDER",
-                 "crushers": "MECHANISM_CRUSHER", "spike_balls": "MECHANISM_SPIKE_BALL"}
+                 "crushers": "MECHANISM_CRUSHER", "spike_balls": "MECHANISM_SPIKE_BALL", "extras": "MECHANISM_EXTRA"}
     selected, unsupported = [], []
     for obj in objects:
         object_left, object_top = obj['x'], obj['y']
@@ -216,6 +216,8 @@ def crop_mechanisms(data, recipe):
         reason = None
         if obj["group"] not in supported:
             reason = "runtime or visual adapter not implemented"
+        elif obj['group'] == 'extras' and 'health_max_add' not in obj['properties']:
+            reason = 'only health extras are mechanisms; the opening binds its other extras in tutorial_progression.py'
         elif obj['group'] == 'enemies' and obj['properties'].get('script') != 'cannon_2.lua':
             reason = 'enemy body is handled by its separate behavior importer'
         elif obj['group'] == 'grab_ropes':
@@ -330,6 +332,9 @@ def crop_mechanisms(data, recipe):
                                       fix='set max_damage to 1 or more')
         elif obj['group'] == 'grab_ropes':
             value = int(props.get('segments',7))
+        elif obj['group'] == 'extras':
+            check_health_extra(recipe, obj)
+            value = int(props['health_max_add'])
         if obj['group']=='wind':
             import math
             dx=float(props.get('direction_x',0));dy=float(props.get('direction_y',0))
@@ -385,6 +390,9 @@ def crop_mechanisms(data, recipe):
             definitions[-1]['simulation_note'] = 'a fixed-point pendulum fitted to the Box2D chain replaces it; the ball kills on contact'
         elif obj['group'] == 'box_colliders':
             definitions[-1]['visual_status'] = 'invisible; stops moveable boxes only'
+        elif obj['group'] == 'extras':
+            definitions[-1]['visual_status'] = f'source {HEALTH_EXTRA_ANIMATION} loop until taken'
+            definitions[-1]['simulation_note'] = 'taken on touch; refills health; the maximum it adds is not applied'
         elif obj['group'] == 'grab_ropes':
             definitions[-1]['visual_status'] = 'native plain rope strips and source player midair pose'
             definitions[-1]['simulation_note'] = 'bounded fixed-point chain constraints replace Box2D joints; automatic airborne grab, swing-only hold, jump release'
@@ -441,12 +449,41 @@ def check_grab_rope_properties(recipe, obj):
                                   fix=f'remove {name} or port it to the console rope')
 
 
+# extra.cpp: the extras imported as mechanisms are health upgrades; a heart drawn with the source
+# heart animation and the item pickup sound, centred on its rectangle the size of the animation's frame.
+HEALTH_EXTRA_PROPERTIES = {'health_max_add', 'sample', 'z'}
+HEALTH_EXTRA_ANIMATION = 'heart_regular'
+HEALTH_EXTRA_SAMPLE = 'extra_02.ogg'
+EXTRA_HEART_SIZE = _header_define('extra.h', 'EXTRA_HEART_SIZE')
+
+
+def check_health_extra(recipe, obj):
+    props = obj['properties']
+    animation_keys = {name for name in props if re.fullmatch(r'animation_main_\d+', name)}
+    unknown = sorted(set(props) - HEALTH_EXTRA_PROPERTIES - animation_keys)
+    if unknown:
+        raise ContentError.at(f'health extra has properties the console does not know: {", ".join(unknown)}', recipe, obj,
+                              fix='port the property to the console extra (src/engine/mechanisms/extra.c) or remove it')
+    animations = [props[name] for name in sorted(animation_keys)]
+    if animations != [HEALTH_EXTRA_ANIMATION]:
+        raise ContentError.at(f'health extra animations {animations}; the console draws only {HEALTH_EXTRA_ANIMATION}', recipe, obj,
+                              fix=f'set one animation_main_N to {HEALTH_EXTRA_ANIMATION} or add the animation to the consoles')
+    if int(props['health_max_add']) <= 0:
+        raise ContentError.at('health extra adds no health (health_max_add)', recipe, obj, fix='set health_max_add to 1 or more')
+    if props.get('sample') != HEALTH_EXTRA_SAMPLE:
+        raise ContentError.at(f'health extra sample {props.get("sample")!r}; the consoles play {HEALTH_EXTRA_SAMPLE}', recipe, obj,
+                              fix=f'set sample to {HEALTH_EXTRA_SAMPLE}')
+    if (obj['width'], obj['height']) != (EXTRA_HEART_SIZE, EXTRA_HEART_SIZE):
+        raise ContentError.at(f'health extra is {obj["width"]}x{obj["height"]}; the console heart fills a {EXTRA_HEART_SIZE}px rectangle',
+                              recipe, obj, fix=f'make the extra {EXTRA_HEART_SIZE}x{EXTRA_HEART_SIZE}')
+
+
 # level.cpp draws the player at z 20, after everything else at that z: mechanisms with a higher z
 # are drawn in front of her.
 PLAYER_Z = 20
 MECHANISM_IN_FRONT = _header_define('mechanisms.h', 'MECHANISM_IN_FRONT')
-# the source's default z where it is not 20 (collapsingplatform.cpp, spikeball.cpp).
-DEFAULT_Z = {'collapsing_platforms': 0, 'spike_balls': 16}
+# the source's default z where it is not 20 (collapsingplatform.cpp, spikeball.cpp, extra.cpp).
+DEFAULT_Z = {'collapsing_platforms': 0, 'spike_balls': 16, 'extras': 0}
 
 
 def depth_flag(z):

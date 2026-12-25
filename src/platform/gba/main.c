@@ -475,6 +475,10 @@ static DeceptusU16 mechanismFamilyFirst(DeceptusU8 family)
       case SPRITE_CHECKPOINT_CLOCK:
          return GBA_CHECKPOINT_CLOCK_FIRST;
 #endif
+#ifdef GBA_EXTRA_HEART_FIRST
+      case SPRITE_EXTRA_HEART:
+         return GBA_EXTRA_HEART_FIRST;
+#endif
       default:
          return 65535;
    }

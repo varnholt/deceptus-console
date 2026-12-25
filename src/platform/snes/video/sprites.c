@@ -596,7 +596,8 @@ static DeceptusU8 snesObjAppearance(void* context, const DeceptusSpriteAppearanc
       SNES_SPIKE_BALL_FIRST,
       SNES_CHECKPOINT_CLOCK_FIRST,
       SNES_ROPE_LINK_FIRST,
-      SNES_ITEM_ICON_FIRST
+      SNES_ITEM_ICON_FIRST,
+      SNES_EXTRA_HEART_FIRST
    };
    (void)context;
    if (sprite->family >= DECEPTUS_SPRITE_FAMILY_COUNT)
