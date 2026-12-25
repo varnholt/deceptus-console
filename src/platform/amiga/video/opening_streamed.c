@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <string.h>
 #include "../audio/audio.h"
+#include "../system/bigendian.h"
 #include "../system/lz4.h"
 #include "../system/perfcount.h"
 #include "../system/system.h"
@@ -338,16 +339,6 @@ static DeceptusI16 camera_step_x, camera_step_y;
 #endif
 /* the camera's tile column and row, set once per draw. */
 static DeceptusI16 camera_column, camera_row;
-
-static DeceptusU16 readWord(const DeceptusU8* bytes)
-{
-   return ((DeceptusU16)bytes[0] << 8) | bytes[1];
-}
-
-static DeceptusU32 readLong(const DeceptusU8* bytes)
-{
-   return ((DeceptusU32)readWord(bytes) << 16) | readWord(bytes + 2);
-}
 
 /* the picture's first display line: the 224 rows sit in the middle of a PAL frame's 312 lines and as
    high as the 262 of an NTSC frame allow. */
@@ -1157,7 +1148,7 @@ static const DeceptusU8* clipCell(const AmigaTileClip* clip, DeceptusI16 x, Dece
 
 static void clipTile(DeceptusI16 x, DeceptusI16 y, const DeceptusU8* cell)
 {
-   numberedTile(x, y, readWord(cell));
+   numberedTile(x, y, readBigEndianWord(cell));
 }
 
 static DeceptusU8 sameClipCell(const DeceptusU8* before, const DeceptusU8* after)
@@ -1211,7 +1202,7 @@ static DeceptusU16 backgroundClipCells(DeceptusI16 x, DeceptusI16 y, const Decep
       if (clip->enabled && !clip->clip.plane)
       {
          cell = clipCell(clip, x, y, clip->frame);
-         if (cell && (readWord(cell) & AMIGA_TILE_OPAQUE))
+         if (cell && (readBigEndianWord(cell) & AMIGA_TILE_OPAQUE))
          {
             count = 0;
             *hidden = 1;
@@ -1766,7 +1757,7 @@ static void updateClips(const DeceptusAdventure* game)
       }
       for (;;)
       {
-         duration = readWord(bytes + state->cursor_frame * 2);
+         duration = readBigEndianWord(bytes + state->cursor_frame * 2);
          if (phase < state->cursor_start + duration)
          {
             break;
@@ -3763,7 +3754,7 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    data = amigaRoomTileAnimations(&size);
    start = 8 + ((DeceptusU32)graphics->clip_count + 1) * 4;
    if (!data || size < start || data[0] != 'A' || data[1] != 'A' || data[2] != '0' || data[3] != '3' ||
-       readWord(data + 4) != graphics->clip_count || graphics->clip_count > AMIGA_OPENING_CLIPS || readLong(data + 8))
+       readBigEndianWord(data + 4) != graphics->clip_count || graphics->clip_count > AMIGA_OPENING_CLIPS || readBigEndianLong(data + 8))
    {
       error = 1;
       amiga_debug[30] = 8; /* failure site */
@@ -3771,8 +3762,8 @@ ROOM_CODE void amigaOpeningVideoReset(void)
    }
    for (clip = 0; clip < graphics->clip_count; ++clip)
    {
-      index = readLong(data + 8 + (DeceptusU32)clip * 4);
-      end = readLong(data + 12 + (DeceptusU32)clip * 4);
+      index = readBigEndianLong(data + 8 + (DeceptusU32)clip * 4);
+      end = readBigEndianLong(data + 12 + (DeceptusU32)clip * 4);
       if (index > end || end > size - start || end - index < 10 || !amigaGraphicsClip(graphics, clip, &clips[clip].clip))
       {
          error = 1;
@@ -3780,13 +3771,13 @@ ROOM_CODE void amigaOpeningVideoReset(void)
          return;
       }
       record = data + start + index;
-      clips[clip].column = (DeceptusI16)readWord(record);
-      clips[clip].row = (DeceptusI16)readWord(record + 2);
-      clips[clip].columns = readWord(record + 4);
-      clips[clip].rows = readWord(record + 6);
+      clips[clip].column = (DeceptusI16)readBigEndianWord(record);
+      clips[clip].row = (DeceptusI16)readBigEndianWord(record + 2);
+      clips[clip].columns = readBigEndianWord(record + 4);
+      clips[clip].rows = readBigEndianWord(record + 6);
       clips[clip].cells = record + 10;
       cells = (DeceptusU32)clips[clip].columns * clips[clip].rows;
-      if (!cells || cells * clips[clip].clip.frames > 65535UL || readWord(record + 8) != clips[clip].clip.frames ||
+      if (!cells || cells * clips[clip].clip.frames > 65535UL || readBigEndianWord(record + 8) != clips[clip].clip.frames ||
           cells > (end - index - 10) / CLIP_CELL_BYTES / clips[clip].clip.frames ||
           cells * clips[clip].clip.frames * CLIP_CELL_BYTES != end - index - 10)
       {
@@ -3797,7 +3788,7 @@ ROOM_CODE void amigaOpeningVideoReset(void)
       for (index = 0; index < cells * clips[clip].clip.frames; ++index)
       {
          record = clips[clip].cells + index * CLIP_CELL_BYTES;
-         if (!amigaTileArchiveValidNumber(tiles, readWord(record)))
+         if (!amigaTileArchiveValidNumber(tiles, readBigEndianWord(record)))
          {
             error = 1;
             amiga_debug[30] = 11; /* failure site */
@@ -3811,17 +3802,17 @@ ROOM_CODE void amigaOpeningVideoReset(void)
          record = graphics->world + clips[clip].clip.durations;
          for (index = 0; index < clips[clip].clip.frames; ++index)
          {
-            if (!readWord(record + index * 2))
+            if (!readBigEndianWord(record + index * 2))
             {
                error = 1;
                amiga_debug[30] = 3; /* failure site */
                return;
             }
-            clips[clip].total += readWord(record + index * 2);
+            clips[clip].total += readBigEndianWord(record + index * 2);
          }
       }
    }
-   if (readLong(data + 8 + (DeceptusU32)graphics->clip_count * 4) != size - start)
+   if (readBigEndianLong(data + 8 + (DeceptusU32)graphics->clip_count * 4) != size - start)
    {
       error = 1;
       amiga_debug[30] = 12; /* failure site */

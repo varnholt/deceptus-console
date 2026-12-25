@@ -1,6 +1,7 @@
 #include "graphics.h"
 #include <stddef.h>
 #include <string.h>
+#include "../system/bigendian.h"
 #include "../system/wordlz.h"
 #include "amiga_native_assets.h"
 
@@ -22,16 +23,6 @@ typedef char FrameRecordLayout[(offsetof(AmigaGraphicsSprite, trim_x) == 0 && of
                                   ? 1
                                   : -1];
 
-static DeceptusU16 readWord(const DeceptusU8* bytes)
-{
-   return (DeceptusU16)((DeceptusU16)bytes[0] << 8) | bytes[1];
-}
-
-static DeceptusU32 readLong(const DeceptusU8* bytes)
-{
-   return ((DeceptusU32)readWord(bytes) << 16) | readWord(bytes + 2);
-}
-
 static DeceptusU8 worldRange(const AmigaGraphics* graphics, DeceptusU32 offset, DeceptusU32 size)
 {
    return offset <= graphics->world_size && size <= graphics->world_size - offset;
@@ -44,7 +35,7 @@ DeceptusU8 amigaGraphicsInit(AmigaGraphics* graphics, const DeceptusU8* world, D
    memset(graphics, 0, sizeof(*graphics));
    if (!world || !frames->sprites || (world_size < 48) || (world[0] != 'A') || (world[1] != 'N') || (world[2] != '0') ||
        (world[3] != '4') || (frames->first_size > frames->sprite_size) || ((frames->first_size < frames->sprite_size) && !frames->tail) ||
-       (frames->hardware_size && !frames->hardware) || (readLong(world + 44) != frames->sprite_size))
+       (frames->hardware_size && !frames->hardware) || (readBigEndianLong(world + 44) != frames->sprite_size))
    {
       return 0;
    }
@@ -56,11 +47,11 @@ DeceptusU8 amigaGraphicsInit(AmigaGraphics* graphics, const DeceptusU8* world, D
    graphics->sprite_tail = frames->tail;
    graphics->hardware_frames = frames->hardware;
    graphics->hardware_size = frames->hardware_size;
-   graphics->sprite_count = readWord(world + 10);
-   graphics->clip_count = readWord(world + 12);
-   graphics->palette = readLong(world + 16);
-   graphics->clips = readLong(world + 36);
-   graphics->sprite_table = readLong(world + 40);
+   graphics->sprite_count = readBigEndianWord(world + 10);
+   graphics->clip_count = readBigEndianWord(world + 12);
+   graphics->palette = readBigEndianLong(world + 16);
+   graphics->clips = readBigEndianLong(world + 36);
+   graphics->sprite_table = readBigEndianLong(world + 40);
    if ((graphics->sprite_count > AMIGA_GRAPHICS_RESOURCES) || (((DeceptusU32)world | graphics->sprite_table) & 1) || !worldRange(graphics, graphics->palette, 64) ||
        !worldRange(graphics, graphics->sprite_table, (DeceptusU32)graphics->sprite_count * SPRITE_RECORD_BYTES) ||
        !worldRange(graphics, graphics->clips, (DeceptusU32)graphics->clip_count * 26))
@@ -70,7 +61,7 @@ DeceptusU8 amigaGraphicsInit(AmigaGraphics* graphics, const DeceptusU8* world, D
    memset(graphics->resources, 255, sizeof(graphics->resources));
    for (index = 0; index < graphics->sprite_count; ++index)
    {
-      resource = readWord(world + graphics->sprite_table + (DeceptusU32)index * SPRITE_RECORD_BYTES);
+      resource = readBigEndianWord(world + graphics->sprite_table + (DeceptusU32)index * SPRITE_RECORD_BYTES);
       if (resource >= AMIGA_GRAPHICS_RESOURCES || graphics->resources[resource] != 65535U)
       {
          return 0;
@@ -93,7 +84,7 @@ DeceptusU8 amigaGraphicsPalette(const AmigaGraphics* graphics, DeceptusU16* pale
    }
    for (index = 0; index < 32; ++index)
    {
-      palette[index] = readWord(graphics->world + graphics->palette + index * 2);
+      palette[index] = readBigEndianWord(graphics->world + graphics->palette + index * 2);
       if (palette[index] > 4095)
       {
          return 0;
@@ -110,17 +101,17 @@ DeceptusU8 amigaGraphicsClip(const AmigaGraphics* graphics, DeceptusU16 index, A
       return 0;
    }
    bytes = graphics->world + graphics->clips + (DeceptusU32)index * 26;
-   clip->bounds.x = (DeceptusI16)readWord(bytes);
-   clip->bounds.y = (DeceptusI16)readWord(bytes + 2);
-   clip->bounds.width = (DeceptusI16)readWord(bytes + 4);
-   clip->bounds.height = (DeceptusI16)readWord(bytes + 6);
-   clip->frames = readWord(bytes + 8);
-   clip->frame_ticks = readWord(bytes + 10);
-   clip->required_flags = readWord(bytes + 12);
-   clip->forbidden_flags = readWord(bytes + 14);
+   clip->bounds.x = (DeceptusI16)readBigEndianWord(bytes);
+   clip->bounds.y = (DeceptusI16)readBigEndianWord(bytes + 2);
+   clip->bounds.width = (DeceptusI16)readBigEndianWord(bytes + 4);
+   clip->bounds.height = (DeceptusI16)readBigEndianWord(bytes + 6);
+   clip->frames = readBigEndianWord(bytes + 8);
+   clip->frame_ticks = readBigEndianWord(bytes + 10);
+   clip->required_flags = readBigEndianWord(bytes + 12);
+   clip->forbidden_flags = readBigEndianWord(bytes + 14);
    clip->plane = bytes[16];
-   clip->durations = readLong(bytes + 18);
-   clip->map = readLong(bytes + 22);
+   clip->durations = readBigEndianLong(bytes + 18);
+   clip->map = readBigEndianLong(bytes + 22);
    return clip->bounds.width > 0 && clip->bounds.height > 0 && !(clip->bounds.x & 7) && !(clip->bounds.y & 7) &&
           !(clip->bounds.width & 7) && !(clip->bounds.height & 7) && clip->frames && clip->plane <= 1 &&
           (clip->frame_ticks || clip->durations) &&
@@ -156,7 +147,7 @@ DeceptusU8 amigaGraphicsSpriteInfo(const AmigaGraphics* graphics, DeceptusU16 re
    record = spriteRecord(graphics, index);
    decodeSpriteRecord(record, 0, sprite);
    /* frames are stored unmirrored (facing 0) and mirrored when cached. */
-   if ((readWord(record + RECORD_UNUSED) != 0) || sprite->flip || (sprite->hardware > 1) || (sprite->empty > 1) ||
+   if ((readBigEndianWord(record + RECORD_UNUSED) != 0) || sprite->flip || (sprite->hardware > 1) || (sprite->empty > 1) ||
        (sprite->hardware && sprite->empty) || record[RECORD_FRAME + sizeof(*sprite) - 1] ||
        (sprite->row_bytes != (DeceptusU16)(((sprite->width + 15) / 16 + 1) * 2)))
    {
@@ -346,7 +337,7 @@ DeceptusU8 amigaGraphicsStormEntries(const AmigaGraphics* graphics, DeceptusU8* 
    {
       return 0;
    }
-   length = readWord(graphics->world + list);
+   length = readBigEndianWord(graphics->world + list);
    if ((length > 32) || !worldRange(graphics, list + 2, length))
    {
       return 0;
