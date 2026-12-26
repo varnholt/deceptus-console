@@ -19,7 +19,8 @@ DJGPP_VERSION = 'v3.4'
 DJGPP = {
     'windows': ('djgpp-mingw-gcc1220-standalone.zip',
                 '6f88b531d216f4d92668c960b5cde9a829b5611e06d2c3e431041e33f01c1a52'),
-    'linux': ('djgpp-linux64-gcc1220.tar.bz2', None),
+    'linux': ('djgpp-linux64-gcc1220.tar.bz2',
+              '8464f17017d6ab1b2bb2df4ed82357b5bf692e6e2b7fee37e315638f3d505f00'),
 }
 DJGPP_URL = f'https://github.com/andrewwutw/build-djgpp/releases/download/{DJGPP_VERSION}/'
 CWSDPMI = ('csdpmi7b.zip', 'deacda0488e1cdd7c4a9f32fab45662b34c0ed6b2d7d4d13bc07041b62004a8c',
