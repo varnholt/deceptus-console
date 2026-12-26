@@ -45,12 +45,19 @@ void checkpointClocksInit(DeceptusMechanismSet* set)
 {
    DeceptusMechanismState* state;
    DeceptusU16 index;
+   set->clock_first = set->count;
+   set->clock_end = 0;
    for (index = 0; index < set->count; ++index)
    {
       if (set->definitions[index].kind != DECEPTUS_MECH_CHECKPOINT)
       {
          continue;
       }
+      if (set->clock_first > index)
+      {
+         set->clock_first = (DeceptusU8)index;
+      }
+      set->clock_end = (DeceptusU8)(index + 1);
       state = &set->states[index];
       state->phase = PHASE_WAITING;
       state->frame = 0;
@@ -60,19 +67,19 @@ void checkpointClocksInit(DeceptusMechanismSet* set)
 
 void checkpointClocksTick(DeceptusMechanismSet* set)
 {
+   const DeceptusMechanismDef* definition;
    DeceptusMechanismState* state;
    DeceptusU16 index;
-   if (!MECHANISM_KIND_PRESENT(set, DECEPTUS_MECH_CHECKPOINT))
+   /* a room holds one or two clocks among up to 32 mechanisms: only their range is walked, by
+      pointer, since indexing multiplies by the record size on the 68000 and the 65816. */
+   definition = &set->definitions[set->clock_first];
+   state = &set->states[set->clock_first];
+   for (index = set->clock_first; index < set->clock_end; ++index, ++definition, ++state)
    {
-      return;
-   }
-   for (index = 0; index < set->count; ++index)
-   {
-      if (set->definitions[index].kind != DECEPTUS_MECH_CHECKPOINT)
+      if (definition->kind != DECEPTUS_MECH_CHECKPOINT)
       {
          continue;
       }
-      state = &set->states[index];
       if (state->phase == PHASE_WAITING)
       {
          if (!state->triggered)

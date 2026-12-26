@@ -122,6 +122,8 @@ typedef struct DeceptusMechanismState
    DeceptusU8 pending_count;
    DeceptusU8 handle_available;
    DeceptusU16 timer;
+   /* doors and levers: ticks until they react again; barriers: hit points left; crushers: pixels the
+      blade is lowered this tick. */
    DeceptusU16 cooldown;
    DeceptusU16 idle_ticks;
 } DeceptusMechanismState;
@@ -165,6 +167,10 @@ typedef struct DeceptusMechanismSet
    /* the mechanisms carrying MECHANISM_IN_FRONT, drawn before the player. */
    DeceptusU8 front_count;
    DeceptusU8 front_indices[DECEPTUS_MECHANISM_CAPACITY];
+   /* the other mechanisms that can show a sprite, drawn after the player: kinds that never show one
+      (sensors, wind, colliders, still blocks) are left out, so a picture does not visit them. */
+   DeceptusU8 back_count;
+   DeceptusU8 back_indices[DECEPTUS_MECHANISM_CAPACITY];
    DeceptusU8 event_count;
    DeceptusU8 overflow;
    DeceptusU8 solid_count;
@@ -185,6 +191,9 @@ typedef struct DeceptusMechanismSet
    DeceptusRect floor_spike_area;
    /* extras (extra.h): their indices lie in [extra_first, extra_end). */
    DeceptusU8 extra_first, extra_end;
+   /* checkpoint clocks (checkpointclock.h) and crushers (crusher.h), ticked every tick: their indices
+      lie in [clock_first, clock_end) and [crusher_first, crusher_end). */
+   DeceptusU8 clock_first, clock_end, crusher_first, crusher_end;
    DeceptusU32 solid_mask, solid_outside;
    DeceptusU32 solid_columns[DECEPTUS_SOLID_BIN_COUNT];
    DeceptusU32 solid_rows[DECEPTUS_SOLID_BIN_COUNT];

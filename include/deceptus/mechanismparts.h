@@ -15,6 +15,9 @@ typedef struct MechanismPart
 /* whether the room area from left, top up to right, bottom (both excluded) overlaps the screen:
  * every target leaves sprites outside its screen undrawn. */
 DeceptusU8 isAreaOnScreen(const DeceptusEngine* engine, DeceptusI32 left, DeceptusI32 top, DeceptusI32 right, DeceptusI32 bottom);
+/* whether none of the frames the mechanism at index can show reaches the screen: it then shows
+ * nothing, and a picture can pass it without working out its parts. */
+DeceptusU8 isMechanismOffScreen(const DeceptusEngine* engine, DeceptusU16 index);
 /* how many parts the mechanism at index shows this frame; zero when it is hidden or has no sprite,
  * and for a spike ball entirely off screen. */
 DeceptusU8 mechanismPartCount(const DeceptusEngine* engine, DeceptusU16 index);
