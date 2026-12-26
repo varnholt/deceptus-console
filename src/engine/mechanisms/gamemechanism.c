@@ -89,6 +89,55 @@ static void listTickMechanisms(DeceptusMechanismSet* set)
    spikeBlocksSurvey(set);
 }
 
+/* lists the mechanisms behind the player that can show a sprite (mechanismparts.c draws them): a
+   block without an animation is part of the background, and sensors, damage areas, flags, wind,
+   cannon bodies, ropes and colliders show none. timings stay fixed until the next configure. */
+static void listBackMechanisms(DeceptusMechanismSet* set)
+{
+   const DeceptusMechanismDef* definition;
+   DeceptusU8 index, drawn;
+   set->back_count = 0;
+   definition = set->definitions;
+   for (index = 0; index < set->count; ++index, ++definition)
+   {
+      if (definition->flags & (MECHANISM_IN_FRONT | MECHANISM_IN_SCENERY))
+      {
+         continue;
+      }
+      switch (definition->kind)
+      {
+         case DECEPTUS_MECH_BLOCK:
+            /* if, not &&: 816-tcc mis-stores some && results (docs/SNES.md). */
+            drawn = 0;
+            if ((set->timings != 0) && (set->timings[index].flags & DECEPTUS_TIMED_ANIMATION))
+            {
+               drawn = 1;
+            }
+            break;
+         case DECEPTUS_MECH_LEVER:
+         case DECEPTUS_MECH_SPIKES:
+         case DECEPTUS_MECH_COLLAPSING:
+         case DECEPTUS_MECH_DOOR:
+         case DECEPTUS_MECH_DESTRUCTIBLE:
+         case DECEPTUS_MECH_MOVEABLE_BOX:
+         case DECEPTUS_MECH_CHECKPOINT:
+         case MECHANISM_CRUSHER:
+         case MECHANISM_FLOOR_SPIKES:
+         case MECHANISM_SPIKE_BALL:
+         case MECHANISM_EXTRA:
+            drawn = 1;
+            break;
+         default:
+            drawn = 0;
+            break;
+      }
+      if (drawn)
+      {
+         set->back_indices[set->back_count++] = index;
+      }
+   }
+}
+
 DeceptusI16 deceptusMechanismFind(const DeceptusMechanismSet* set, DeceptusU16 source_id)
 {
    DeceptusU16 index;
@@ -192,6 +241,7 @@ DeceptusU8 deceptusMechanismsInit(
       }
    }
    listTickMechanisms(set);
+   listBackMechanisms(set);
    return 1;
 }
 
@@ -218,6 +268,7 @@ void deceptusMechanismsConfigure(DeceptusMechanismSet* set, const DeceptusMechan
       state->target_frame = state->frame;
    }
    listTickMechanisms(set);
+   listBackMechanisms(set);
 }
 
 DeceptusU8 deceptusMechanismEnable(DeceptusMechanismSet* set, DeceptusU16 source_id, DeceptusU8 enabled)

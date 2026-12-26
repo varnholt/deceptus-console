@@ -139,50 +139,16 @@ static DeceptusU8 mechanismIndexSprites(const DeceptusEngine* engine, DeceptusAp
    return 1;
 }
 
-/* spikes and blocks show one frame of one source tile at their position; an extra shows one frame
- * within its rectangle, which is larger than a tile. */
-#define SOURCE_TILE 24
-#define TILE_FRAME_KINDS \
-   (MECHANISM_KIND_BIT(DECEPTUS_MECH_SPIKES) | MECHANISM_KIND_BIT(MECHANISM_FLOOR_SPIKES) | MECHANISM_KIND_BIT(DECEPTUS_MECH_BLOCK) | \
-    MECHANISM_KIND_BIT(MECHANISM_EXTRA))
-
-/* whether the room holds mechanisms isTileFrameOffScreen can skip. */
-static DeceptusU8 hasTileFrames(const DeceptusEngine* engine)
-{
-   return (engine->mechanisms.kinds & TILE_FRAME_KINDS) != 0;
-}
-
-/* a mechanism showing one frame at its position (a tile, or an extra in its rectangle), wholly off
- * screen: it shows nothing, so a room's many spikes and blocks, and its extras, skip working out their frame. */
-static DeceptusU8 isTileFrameOffScreen(const DeceptusEngine* engine, const DeceptusMechanismDef* definition)
-{
-   const DeceptusRect* bounds;
-   if ((definition->kind != DECEPTUS_MECH_SPIKES) && (definition->kind != MECHANISM_FLOOR_SPIKES) && (definition->kind != DECEPTUS_MECH_BLOCK) &&
-       (definition->kind != MECHANISM_EXTRA))
-   {
-      return 0;
-   }
-   bounds = &definition->bounds;
-   return !isAreaOnScreen(
-      engine,
-      bounds->x,
-      bounds->y,
-      (DeceptusI32)bounds->x + (bounds->width > SOURCE_TILE ? bounds->width : SOURCE_TILE),
-      (DeceptusI32)bounds->y + (bounds->height > SOURCE_TILE ? bounds->height : SOURCE_TILE)
-   );
-}
-
 /* sprites emitted earlier are drawn in front of later ones: the mechanisms in front of the player
  * come before him, from the list the room start keeps of them. */
 static DeceptusU8 frontMechanismSprites(const DeceptusEngine* engine, DeceptusAppearanceOutput* output)
 {
    DeceptusU16 index;
-   DeceptusU8 front, tiles;
-   tiles = hasTileFrames(engine);
+   DeceptusU8 front;
    for (front = 0; front < engine->mechanisms.front_count; ++front)
    {
       index = engine->mechanisms.front_indices[front];
-      if (!(tiles && isTileFrameOffScreen(engine, &engine->mechanisms.definitions[index])) && !mechanismIndexSprites(engine, output, index))
+      if (!isMechanismOffScreen(engine, index) && !mechanismIndexSprites(engine, output, index))
       {
          return 0;
       }
@@ -190,23 +156,16 @@ static DeceptusU8 frontMechanismSprites(const DeceptusEngine* engine, DeceptusAp
    return 1;
 }
 
-/* the mechanisms behind the player, after him. the definitions are walked by pointer: indexing them
- * multiplies by their size on every step on the 65816. */
+/* the mechanisms behind the player that can show a sprite, after him, from the list the room start
+ * keeps of them. */
 static DeceptusU8 backMechanismSprites(const DeceptusEngine* engine, DeceptusAppearanceOutput* output)
 {
-   const DeceptusMechanismDef* definition;
    DeceptusU16 index;
-   DeceptusU8 tiles;
-   tiles = hasTileFrames(engine);
-   definition = engine->mechanisms.definitions;
-   for (index = 0; index < engine->mechanisms.count; ++index, ++definition)
+   DeceptusU8 back;
+   for (back = 0; back < engine->mechanisms.back_count; ++back)
    {
-      /* front mechanisms came before the player; scenery shows no sprite. */
-      if ((definition->flags & (MECHANISM_IN_FRONT | MECHANISM_IN_SCENERY)) || (tiles && isTileFrameOffScreen(engine, definition)))
-      {
-         continue;
-      }
-      if (!mechanismIndexSprites(engine, output, index))
+      index = engine->mechanisms.back_indices[back];
+      if (!isMechanismOffScreen(engine, index) && !mechanismIndexSprites(engine, output, index))
       {
          return 0;
       }

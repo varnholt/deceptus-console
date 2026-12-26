@@ -38,6 +38,55 @@ DeceptusU8 isAreaOnScreen(const DeceptusEngine* engine, DeceptusI32 left, Decept
           (bottom > engine->camera_y) && (top < (DeceptusI32)engine->camera_y + engine->video.height);
 }
 
+/* how far past its bounds a mechanism's frames can reach, in pixels. the widest frames are the
+ * planks of a right-aligned barrier, which begin 102px left of the body in a 150px frame, a door's,
+ * a tile above and left of its body and 124px tall, and a lever's 72px square. */
+#define MECHANISM_FRAME_REACH 192
+
+DeceptusU8 isMechanismOffScreen(const DeceptusEngine* engine, DeceptusU16 index)
+{
+   const DeceptusMechanismDef* definition;
+   const DeceptusRect* bounds;
+   DeceptusI32 bottom;
+   definition = &engine->mechanisms.definitions[index];
+   switch (definition->kind)
+   {
+      case DECEPTUS_MECH_SPIKES:
+      case MECHANISM_FLOOR_SPIKES:
+      case DECEPTUS_MECH_BLOCK:
+      case MECHANISM_EXTRA:
+         /* one frame of one source tile at their position, an extra's within its larger rectangle. */
+         bounds = &definition->bounds;
+         return !isAreaOnScreen(
+            engine,
+            bounds->x,
+            bounds->y,
+            (DeceptusI32)bounds->x + (bounds->width > SOURCE_TILE ? bounds->width : SOURCE_TILE),
+            (DeceptusI32)bounds->y + (bounds->height > SOURCE_TILE ? bounds->height : SOURCE_TILE)
+         );
+      case MECHANISM_SPIKE_BALL:
+         /* its chain can be longer than the reach: mechanismPartCount tests where it swings. */
+         return 0;
+      default:
+         break;
+   }
+   /* a box is drawn where it has moved to. */
+   bounds = deceptusMechanismBounds(&engine->mechanisms, index);
+   bottom = (DeceptusI32)bounds->y + bounds->height + MECHANISM_FRAME_REACH;
+   if (definition->kind == MECHANISM_CRUSHER)
+   {
+      /* the blade is lowered by up to its travel. */
+      bottom += definition->value;
+   }
+   return !isAreaOnScreen(
+      engine,
+      (DeceptusI32)bounds->x - MECHANISM_FRAME_REACH,
+      (DeceptusI32)bounds->y - MECHANISM_FRAME_REACH,
+      (DeceptusI32)bounds->x + bounds->width + MECHANISM_FRAME_REACH,
+      bottom
+   );
+}
+
 /* a spike ball works out its chain link by link: one entirely off screen shows nothing. */
 static DeceptusU8 isSpikeBallOnScreen(const DeceptusEngine* engine, DeceptusU16 index)
 {

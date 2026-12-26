@@ -124,6 +124,8 @@ typedef struct DeceptusMechanismState
    DeceptusU16 timer;
    DeceptusU16 cooldown;
    DeceptusU16 idle_ticks;
+   /* a crusher's blade, lowered this many pixels this tick (crusher.c works it out once per tick). */
+   DeceptusI16 lowered;
 } DeceptusMechanismState;
 
 /* a pushable box where it is now; its definition bounds hold where the room places it. */
@@ -165,6 +167,10 @@ typedef struct DeceptusMechanismSet
    /* the mechanisms carrying MECHANISM_IN_FRONT, drawn before the player. */
    DeceptusU8 front_count;
    DeceptusU8 front_indices[DECEPTUS_MECHANISM_CAPACITY];
+   /* the other mechanisms that can show a sprite, drawn after the player: kinds that never show one
+      (sensors, wind, colliders, still blocks) are left out, so a picture does not visit them. */
+   DeceptusU8 back_count;
+   DeceptusU8 back_indices[DECEPTUS_MECHANISM_CAPACITY];
    DeceptusU8 event_count;
    DeceptusU8 overflow;
    DeceptusU8 solid_count;

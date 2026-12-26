@@ -75,11 +75,14 @@ void crushersInit(DeceptusMechanismSet* set)
          /* the source's time offset shortens the first wait only. */
          set->states[index].phase = CRUSHER_RETRACTED;
          set->states[index].timer = set->timings[index].phase_offset_ticks;
+         set->states[index].lowered = 0;
       }
    }
 }
 
-static DeceptusI16 crusherOffset(const DeceptusMechanismSet* set, DeceptusU16 index)
+/* how far the blade is lowered in its current phase. the easings take 32-bit divisions, which cost
+ * the 68000 and the 65816 dearly; the tick works it out once and the blade test and the parts read it. */
+static DeceptusI16 loweredBy(const DeceptusMechanismSet* set, DeceptusU16 index)
 {
    const DeceptusMechanismState* state;
    DeceptusI32 travel;
@@ -116,6 +119,7 @@ static void crusherTick(DeceptusMechanismSet* set, DeceptusU16 index)
       state->timer = 0;
       state->phase = (DeceptusU8)((state->phase + 1) & 3);
    }
+   state->lowered = loweredBy(set, index);
 }
 
 static DeceptusU8 bladeTouches(const DeceptusMechanismSet* set, DeceptusU16 index, const DeceptusRect* body)
@@ -124,7 +128,7 @@ static DeceptusU8 bladeTouches(const DeceptusMechanismSet* set, DeceptusU16 inde
    DeceptusI16 left, top;
    bounds = &set->definitions[index].bounds;
    left = bounds->x + CRUSHER_BLADE_INSET;
-   top = bounds->y + CRUSHER_BLADE_BODY_TOP + crusherOffset(set, index);
+   top = bounds->y + CRUSHER_BLADE_BODY_TOP + set->states[index].lowered;
    return (body->x < left + CRUSHER_WIDTH - 2 * CRUSHER_BLADE_INSET) && (body->x + body->width > left) && (body->y < top + CRUSHER_TILE) &&
           (body->y + body->height > top);
 }
@@ -158,7 +162,7 @@ DeceptusU8 crushersTick(DeceptusMechanismSet* set, const DeceptusRect* bounds)
 DeceptusU8 crusherPartCount(const DeceptusMechanismSet* set, DeceptusU16 index)
 {
    DeceptusI16 gap;
-   gap = CRUSHER_BLADE_TOP - CRUSHER_TILE + crusherOffset(set, index);
+   gap = CRUSHER_BLADE_TOP - CRUSHER_TILE + set->states[index].lowered;
    return (DeceptusU8)(2 + (gap + CRUSHER_LINK_HEIGHT - 1) / CRUSHER_LINK_HEIGHT);
 }
 
@@ -167,7 +171,7 @@ void crusherPart(const DeceptusMechanismSet* set, DeceptusU16 index, DeceptusU8 
    const DeceptusRect* bounds;
    DeceptusI16 blade_top, mount_bottom, link_top, hidden;
    bounds = &set->definitions[index].bounds;
-   blade_top = bounds->y + CRUSHER_BLADE_TOP + crusherOffset(set, index);
+   blade_top = bounds->y + CRUSHER_BLADE_TOP + set->states[index].lowered;
    if (part == 0)
    {
       *image = CRUSHER_IMAGE_BLADE;
