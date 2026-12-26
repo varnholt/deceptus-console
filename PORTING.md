@@ -2,10 +2,11 @@
 
 The objective is the playable game described by the current `deceptus_engine`
 checkout, with its original pixel grid, upstream artwork and gameplay data.
-GBA is the first complete-game target, with SNES retained as a secondary backend.
-GBA now has a twenty-six-room opening under development and a separate four-area
-curated playable preview. SNES retains its one-room prototype. The complete
-game is not ported. See [current status](docs/STATUS.md) for verified scope.
+The 26-room opening, from the prison cells to the sword, plays through on the Game
+Boy Advance, Super Nintendo, Mega Drive, Amiga 500 and 1200, and MS-DOS. The game
+beyond the opening is not ported yet. See [current status](docs/STATUS.md) for the
+verified scope and [how each console fits the original](docs/FITTING.md) for what
+each platform shows differently.
 
 The intended scope includes every original mechanism, with configured game
 placements driving the implementation order. Menus, music and sound should
