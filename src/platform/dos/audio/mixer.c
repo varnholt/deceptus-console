@@ -76,25 +76,47 @@ static void applyOutputs(void)
    }
 }
 
-/* adds the voice's next MIXER_BLOCK_SAMPLES samples into sums; a voice past its end loops back by its
- * loop length, or stops. */
+/* adds count samples from position on into sums; no end check, so the loop is only the add. */
+static DeceptusU32 mixRun(DeceptusI32* sum, const DeceptusI16* row, const DeceptusI8* data, DeceptusU32 position,
+                          DeceptusU32 step, DeceptusU16 count)
+{
+   while (count >= 4)
+   {
+      sum[0] += row[data[position >> POSITION_SHIFT]];
+      position += step;
+      sum[1] += row[data[position >> POSITION_SHIFT]];
+      position += step;
+      sum[2] += row[data[position >> POSITION_SHIFT]];
+      position += step;
+      sum[3] += row[data[position >> POSITION_SHIFT]];
+      position += step;
+      sum += 4;
+      count = (DeceptusU16)(count - 4);
+   }
+   while (count)
+   {
+      *sum++ += row[data[position >> POSITION_SHIFT]];
+      position += step;
+      --count;
+   }
+   return position;
+}
+
+/* adds the voice's next MIXER_BLOCK_SAMPLES samples into sums, in runs that end where the sample
+ * does: there it loops back by its loop length, or stops. */
 static void mixVoice(Voice* voice)
 {
    const DeceptusI16* row;
-   const DeceptusI8* data;
-   DeceptusU32 position, step, end;
+   DeceptusU32 position, run;
    DeceptusI32* sum;
    DeceptusU16 left;
    row = products[voice->volume] + 128;
-   data = voice->data;
    position = voice->position;
-   step = voice->step;
-   end = voice->end;
    sum = sums;
    left = MIXER_BLOCK_SAMPLES;
    while (left)
    {
-      if (position >= end)
+      if (position >= voice->end)
       {
          if (voice->loop_length == 0)
          {
@@ -104,11 +126,17 @@ static void mixVoice(Voice* voice)
          do
          {
             position -= voice->loop_length;
-         } while (position >= end);
+         } while (position >= voice->end);
       }
-      *sum++ += row[data[position >> POSITION_SHIFT]];
-      position += step;
-      --left;
+      /* the samples before the position reaches the end; a still voice never does. */
+      run = voice->step ? (voice->end - position + voice->step - 1) / voice->step : left;
+      if (run > left)
+      {
+         run = left;
+      }
+      position = mixRun(sum, row, voice->data, position, voice->step, (DeceptusU16)run);
+      sum += run;
+      left = (DeceptusU16)(left - run);
    }
    voice->position = position;
 }
