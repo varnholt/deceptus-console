@@ -151,6 +151,7 @@ int main(void)
       }
       showPicture(&shown_loads);
       soundUpdate(&adventure);
+      routeMark(ROUTE_PART_TICKS);
       if (!replaying)
       {
          renderBlendBegin(&blend, &adventure.campaign.engine, pacingTickFraction(&pacing));
@@ -167,6 +168,7 @@ int main(void)
          renderBlendEnd(&blend, &adventure.campaign.engine);
       }
       present(!replaying);
+      routeMark(ROUTE_PART_PRESENT);
       if (replaying && !routePictureEnd(&adventure, rendererPicture(), roomsGraphics()->palette))
       {
          break;

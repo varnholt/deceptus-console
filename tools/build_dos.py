@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 
 from assets import ROOT
@@ -30,7 +31,8 @@ SOURCES = (
     'src/game/player/playeranimation.c', 'src/game/items/itemheadtorch.c',
     'src/platform/dos/main.c', 'src/platform/dos/rooms.c',
     'src/platform/dos/system/clock.c', 'src/platform/dos/system/keyboard.c', 'src/platform/dos/system/vga.c',
-    'src/platform/dos/video/renderer.c', 'src/platform/dos/video/roomgfx.c', 'src/platform/dos/video/ui.c',
+    'src/platform/dos/video/renderer.c', 'src/platform/dos/video/roomgfx.c', 'src/platform/dos/video/scenery.c',
+    'src/platform/dos/video/ui.c',
 )
 ROUTE_SOURCES = ('src/platform/dos/route.c',)
 AUDIO_FOLDER = ROOT / 'src/platform/dos/audio'
@@ -65,6 +67,21 @@ def validate_assets(data, generated):
         if hashlib.sha256(path.read_bytes()).hexdigest() != room['sha256']:
             raise ValueError(f'DOS room graphics changed: {path}')
     return report
+
+
+def write_limits(generated):
+    """dos_limits.h: the largest room graphics file and room size, so the program reserves that memory
+    once instead of allocating per room."""
+    largest_file = largest_cells = 0
+    for path in sorted((generated / 'gfx').glob('room*.gfx')):
+        header = path.read_bytes()[:64]
+        columns, rows = struct.unpack_from('<2H', header, 8)
+        largest_file = max(largest_file, path.stat().st_size)
+        largest_cells = max(largest_cells, columns * rows)
+    (generated / 'dos_limits.h').write_text('\n'.join([
+        '#ifndef DOS_LIMITS_H', '#define DOS_LIMITS_H',
+        f'#define DOS_ROOM_GRAPHICS_BYTES {largest_file}UL',
+        f'#define DOS_ROOM_CELLS {largest_cells}UL', '#endif']) + '\n')
 
 
 def compile_program(compiler_folder, output, sources, generated, defines):
@@ -110,6 +127,7 @@ def build(data, output, reuse_assets=False, route=False):
         report = validate_assets(data, generated)
     else:
         report = dos_assets.compile_opening(data, generated)
+    write_limits(generated)
     compiler_folder = ensure_compiler()
     sources = [ROOT / name for name in SOURCES] + [generated / 'dos_content.c'] + compile_audio(data, generated)
     defines = ['DECEPTUS_TICK_HZ=60']

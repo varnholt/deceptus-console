@@ -1,9 +1,13 @@
 #include "roomgfx.h"
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
+#include "dos_limits.h"
 
 #define HEADER_BYTES 64
+
+/* one buffer for every room, the size of the largest: DJGPP's allocator rounds a block up to a power of
+   two and does not merge freed blocks, so loading rooms of changing size would use up a 4 MB machine. */
+static DeceptusU8 buffer[DOS_ROOM_GRAPHICS_BYTES];
 
 typedef struct __attribute__((packed)) FileHeader
 {
@@ -86,7 +90,6 @@ static DeceptusU8 validateContent(const RoomGraphics* graphics)
 
 void roomGraphicsRelease(RoomGraphics* graphics)
 {
-   free(graphics->data);
    memset(graphics, 0, sizeof(*graphics));
 }
 
@@ -103,13 +106,14 @@ DeceptusU8 roomGraphicsLoad(RoomGraphics* graphics, DeceptusU8 room)
    {
       return 0;
    }
-   if (fseek(file, 0, SEEK_END) || (size = ftell(file)) < HEADER_BYTES || fseek(file, 0, SEEK_SET))
+   if (fseek(file, 0, SEEK_END) || (size = ftell(file)) < HEADER_BYTES || (unsigned long)size > sizeof(buffer) ||
+       fseek(file, 0, SEEK_SET))
    {
       fclose(file);
       return 0;
    }
-   graphics->data = (DeceptusU8*)malloc((size_t)size);
-   if (!graphics->data || fread(graphics->data, 1, (size_t)size, file) != (size_t)size)
+   graphics->data = buffer;
+   if (fread(graphics->data, 1, (size_t)size, file) != (size_t)size)
    {
       fclose(file);
       roomGraphicsRelease(graphics);

@@ -2,6 +2,7 @@
 #include "route.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <dpmi.h>
 #include "dos_content.h"
 #include "system/clock.h"
 #include "video/renderer.h"
@@ -19,10 +20,13 @@ static DeceptusU16* steps;
 static DeceptusU32 step_count, step, consumed;
 static DeceptusU8* checkpoint;
 static FILE* log_file;
-static DeceptusU32 picture_started;
+static DeceptusU32 picture_started, part_started;
+static DeceptusU32 part_totals[ROUTE_PARTS];
 static RoomTiming timings[ROOMS];
 static DeceptusU16 shots;
 static DeceptusU8 last_room = 0xff;
+/* the least free memory seen, read after every room load. */
+static unsigned long least_free = 0xffffffffUL;
 
 static DeceptusU32 readLong(FILE* file)
 {
@@ -73,7 +77,15 @@ DeceptusU8 routeOpen(void)
 
 void routePictureStart(void)
 {
-   picture_started = clockMicroseconds();
+   picture_started = part_started = clockMicroseconds();
+}
+
+void routeMark(DeceptusU8 part)
+{
+   DeceptusU32 now;
+   now = clockMicroseconds();
+   part_totals[part] += now - part_started;
+   part_started = now;
 }
 
 DeceptusU16 routeButtons(void)
@@ -161,6 +173,10 @@ DeceptusU8 routePictureEnd(const DeceptusAdventure* game, const DeceptusU8* pict
       timing->late += spent > LATE_MICROSECONDS;
       timing->longest = spent > timing->longest ? spent : timing->longest;
    }
+   else
+   {
+      least_free = _go32_dpmi_remaining_physical_memory() < least_free ? _go32_dpmi_remaining_physical_memory() : least_free;
+   }
    last_room = game->campaign.room_index;
    if (step >= step_count)
    {
@@ -185,6 +201,7 @@ void routeClose(const char* failure)
 {
    FILE* file;
    DeceptusU8 room;
+   __dpmi_free_mem_info memory;
    if (!log_file)
    {
       return;
@@ -196,6 +213,14 @@ void routeClose(const char* failure)
    {
       return;
    }
+   __dpmi_get_free_memory_information(&memory);
+   fprintf(file, "memory %lu %lu\n", memory.total_number_of_physical_pages * 4096UL, least_free);
+   fprintf(file, "parts");
+   for (room = 0; room < ROUTE_PARTS; ++room)
+   {
+      fprintf(file, " %lu", (unsigned long)part_totals[room]);
+   }
+   fprintf(file, "\n");
    for (room = 0; room < ROOMS; ++room)
    {
       if (timings[room].pictures)
