@@ -26,6 +26,7 @@ shared code under a very different compiler and resource budget.
 | `src/platform/snes/` | SNES/PVSnesLib world cache, OBJ staging, input and opening frontend |
 | `src/platform/smd/` | SGDK POC video/input, tile layout and private C header adapters |
 | `src/platform/amiga/` | OCS bitplanes, blitter, copper, input and system takeover/restoration |
+| `src/platform/dos/` | VGA 256-colour drawing, keyboard, timer, room loading and Sound Blaster audio (DJGPP) |
 | `src/platform/host/` | Native preview bridge |
 | `tools/` | Offline authoritative-content import, conversion, compilation and verification |
 

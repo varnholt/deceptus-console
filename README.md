@@ -4,6 +4,7 @@
 with the modern content workflow of the [Deceptus engine](https://github.com/varnholt/deceptus_engine).**
 
 [![Build GBA](https://github.com/varnholt/deceptus-console/actions/workflows/build-gba.yml/badge.svg)](https://github.com/varnholt/deceptus-console/actions/workflows/build-gba.yml)
+[![Build DOS](https://github.com/varnholt/deceptus-console/actions/workflows/build-dos.yml/badge.svg)](https://github.com/varnholt/deceptus-console/actions/workflows/build-dos.yml)
 
 Levels are drawn in Tiled and artwork stays at its original pixel size. One portable C engine
 runs the game rules on every machine, and Python converters turn the same source content into
@@ -42,7 +43,7 @@ clip predates its catch-up ticks; it now reaches about 62% game speed in that ro
 - **Verified, not assumed.** Every backend replays the same 56-checkpoint normal-input route
   against the native C simulation, and documentation records measured frame rates and memory.
 - **Builds from one checkout.** Launchers fetch emulators and SDKs; GitHub Actions builds a GBA
-  cartridge on every push.
+  cartridge and a DOS package on every push.
 
 ## Platforms
 
@@ -56,9 +57,9 @@ clip predates its catch-up ticks; it now reaches about 62% game speed in that ro
 
 Every backend catches up a late frame with extra simulation ticks
 ([simulation timing](docs/ARCHITECTURE.md#simulation-timing)); the Mega Drive's tick is still too slow for full
-speed. The four consoles play tracked music ([music](docs/ARCHITECTURE.md#music)) and the original's sound effects
-([sound effects](docs/ARCHITECTURE.md#sound-effects)); the MS-DOS build is silent until its Sound Blaster backend
-lands ([MS-DOS](docs/DOS.md#build)). Save games and the game beyond the opening are not
+speed. All five systems play tracked music ([music](docs/ARCHITECTURE.md#music)) and the original's sound effects
+([sound effects](docs/ARCHITECTURE.md#sound-effects)); MS-DOS plays them through a Sound Blaster
+([MS-DOS](docs/DOS.md#sound)). Save games and the game beyond the opening are not
 implemented yet; see [status](docs/STATUS.md) and [parity with the original](docs/PARITY.md).
 
 ## Quick start
