@@ -16,7 +16,7 @@ import sys
 ROOT = Path(__file__).resolve().parent
 TOOLS = ROOT / '.tools'
 LOCAL_CONFIG = ROOT / 'deceptus.local.json'
-TARGETS = ('gba', 'snes', 'smd', 'amiga')
+TARGETS = ('gba', 'snes', 'smd', 'amiga', 'dos')
 EXE = '.exe' if sys.platform == 'win32' else ''
 AMIGA_SDK = TOOLS / 'amiga-debug/extension/bin/win32'
 
@@ -120,6 +120,11 @@ def doctor(args, config):
     check(f'amiga-debug toolchain and WinUAE in {sdk}',
           all((sdk / name).is_file() for name in ('opt/bin/m68k-amiga-elf-gcc.exe', 'elf2hunk.exe', 'winuae-gdb.exe')),
           'python tools/bootstrap_amiga.py')
+    print('MS-DOS')
+    check('DJGPP compiler (.tools/djgpp)', (TOOLS / f'djgpp/bin/i586-pc-msdosdjgpp-gcc{EXE}').is_file(),
+          'python tools/bootstrap_dos.py --emulator')
+    check('DOSBox-X (.tools/dosbox-x)', (TOOLS / 'dosbox-x/bin/x64/Release/dosbox-x.exe').is_file(),
+          'python tools/bootstrap_dos.py --emulator')
     if not problems:
         print('\nEverything is in place. Next: python deceptus.py play gba')
         return 0
@@ -148,6 +153,8 @@ def play(args, config):
     if args.target == 'smd':
         sdk = ['--sdk', config['sgdk']] if 'sgdk' in config else []
         return run(python('run_smd.py', '--scene', args.scene or 'tutorial', *data, *sdk, *extra))
+    if args.target == 'dos':
+        return run(python('run_dos.py', *data, *extra))
     scene = args.scene or 'tutorial'
     sdk = ['--sdk', config['amiga_sdk']] if 'amiga_sdk' in config else []
     kickstart = ['--kickstart', args.kickstart] if args.kickstart else []
@@ -162,10 +169,10 @@ def build(args, config):
     unknown = [target for target in targets if target not in TARGETS]
     if unknown or not targets:
         raise SystemExit((f'unknown targets {unknown}; ' if unknown else '') +
-                         'name one or more of gba, snes, smd, amiga, or pass --all')
+                         'name one or more of gba, snes, smd, amiga, dos, or pass --all')
     data = data_folder(config).resolve()
     result = 0
-    consoles = [target for target in targets if target != 'amiga']
+    consoles = [target for target in targets if target not in ('amiga', 'dos')]
     if consoles:
         clang, linker, objcopy = llvm_tools(config)
         result |= run(python('tools/build_consoles.py', '--targets', *consoles, '--data', data,
@@ -183,6 +190,12 @@ def build(args, config):
             result = 1
         else:
             print('amiga: passed (build/amiga-native-opening, package in build/amiga-package)')
+    if 'dos' in targets:
+        if run(python('tools/build_dos.py', '--data', data)):
+            print('dos: FAILED (build)', file=sys.stderr)
+            result = 1
+        else:
+            print('dos: passed (package in build/dos/package)')
     return result
 
 
@@ -212,6 +225,10 @@ def verify(args, config):
                         '--output-dir', folder),
                  python('tools/verify_smd_opening.py', '--rom', rom, '--clang', clang,
                         '--assets-dir', ROOT / 'assets/generated/smd-opening')]
+    elif args.target == 'dos':
+        rom = folder / 'package/DECEPTUS.EXE'
+        steps = [python('tools/verify_dos.py', '--build', '--package', folder / 'package',
+                        '--report', folder / 'verify.json')]
     else:
         print('No Amiga route verifier is part of this repository yet; see docs/AMIGA.md for the '
               'WinUAE measurements.', file=sys.stderr)
@@ -235,7 +252,7 @@ def main(arguments=None):
     command.add_argument('--scene', help='another scene than the opening (see the run_<target>.py --help)')
     command.add_argument('--kickstart', help='Amiga only: a Kickstart 1.3 ROM file instead of the built-in AROS firmware')
     command = commands.add_parser('build', help='build the opening cartridges and Amiga image')
-    command.add_argument('targets', nargs='*', metavar='target', help='gba, snes, smd or amiga')
+    command.add_argument('targets', nargs='*', metavar='target', help='gba, snes, smd, amiga or dos')
     command.add_argument('--all', action='store_true', help='build every target')
     command = commands.add_parser('verify', help='replay the opening route on a pacing-locked build')
     command.add_argument('target', choices=TARGETS)

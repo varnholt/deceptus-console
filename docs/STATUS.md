@@ -1,6 +1,6 @@
 # Current status
 
-Updated 25 December 2026.
+Updated 26 December 2026.
 
 ## Targets
 
@@ -11,24 +11,25 @@ Updated 25 December 2026.
 | Amiga 1200 | All 26 rooms | about 49.7 of 50 over the route | Music and sound effects |
 | SNES (SA-1 cartridge) | All 26 rooms, route passes | 45 fps in the first room, full game speed | Music and sound effects |
 | Mega Drive | All 26 rooms, route passes | about 22 pictures and 37 ticks per second in the first room (62% game speed) | Music and sound effects |
+| MS-DOS (486DX/33, VGA) | All 26 rooms, route passes | 35 of 35 pictures per second in every room on the route, no late picture (DOSBox-X as a 486DX/33) | Silent until the Sound Blaster backend lands |
 | Native host | Shared simulation, small preview, engine and converter tests | | |
 
 "Route passes" means the 56-checkpoint normal-input route from New Game to the sword
 attack replays tick for tick against the native C simulation (`python deceptus.py verify
-gba`, `snes`, `smd`). The Amiga route is replayed with local WinUAE harnesses only; there
+gba`, `snes`, `smd`, `dos`; the DOS check runs in DOSBox-X on Windows only). The Amiga route is replayed with local WinUAE harnesses only; there
 is no Amiga verifier in the repository yet. The SNES figure is the README clip; the Mega Drive
 figure is from the change that let it catch up (bb5ae5c).
 
-All four catch up a late picture with extra ticks (up to two on the GBA, three on the SNES,
-the Mega Drive and the A1200, four on the A500). The Mega Drive's tick costs about one
+All five catch up a late picture with extra ticks (up to two on the GBA, three on the SNES,
+the Mega Drive and the A1200, four on the A500 and MS-DOS). The Mega Drive's tick costs about one
 display frame of 68000 time, so it still plays slower than real time.
 
 More detail per platform: [GBA](../GBA.md), [SNES](SNES.md), [Mega Drive](MEGA_DRIVE.md),
-[Amiga](AMIGA.md).
+[Amiga](AMIGA.md), [MS-DOS](DOS.md).
 
 ## Milestone
 
-All four platforms share one milestone: the opening, from the prison cells to the sword,
+All five platforms share one milestone: the opening, from the prison cells to the sword,
 playable and smooth. Smooth means a steady 30 pictures per second, 25 on a 50 Hz display,
 or better, measured as the share of late pictures per room; the worst room decides
 (see AGENTS.md).
@@ -40,6 +41,7 @@ or better, measured as the share of late pictures per room; the worst room decid
 - Amiga 1200: done.
 - SNES: full speed in the first room on the SA-1 cartridge; other rooms still need work (#13).
 - Mega Drive: below target; its game tick is too slow for full speed (#12).
+- MS-DOS: done in DOSBox-X as a 486DX/33 (35 pictures a second, no late picture); not tried on a real PC.
 
 The engine stays reusable. Story progression, inventory, equipment rules, enemy
 behaviour and level callbacks live in the game layer (`src/game/`) or in the imported
@@ -66,7 +68,7 @@ What works:
 - Sword attacks, rats, blobs, arrow traps, cannons, orbs and the blue frog.
 - Swimming, water tint and splash, wind, grab ropes, the moveable box, floor spikes,
   spike balls, the crusher and checkpoint clocks.
-- Music per room and music zones, and the original sound effects, on all four platforms.
+- Music per room and music zones, and the original sound effects, on the four consoles; MS-DOS gets them with its Sound Blaster backend.
 - The thunderstorm sky in the graveyard.
 
 Known differences from the original:
