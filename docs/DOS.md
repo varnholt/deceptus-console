@@ -191,6 +191,69 @@ millisecond on this machine, so the play build is close to these figures.
 - **Near pointers.** The program reaches video memory through DJGPP's near pointers, the
   fastest way in protected mode.
 
+## Sound
+
+Music and sound cues play through a Sound Blaster. The game plays the same songs and the same cues
+as the other consoles, at the same speed.
+
+### Cards
+
+| Card | DSP version | Output |
+| --- | --- | --- |
+| Sound Blaster 16 | 4.x | 16-bit mono, on the 16-bit DMA channel (H) |
+| Sound Blaster Pro, SB 2.0 | 3.x, 2.x | 8-bit mono, on the 8-bit DMA channel (D) |
+| Sound Blaster 1.x | 1.x | silent: it has no auto-init DMA |
+
+- **Finding the card:** the game reads the `BLASTER` variable, for example
+  `SET BLASTER=A220 I7 D1 H5 T6`: base port, interrupt, 8-bit and 16-bit DMA channels. IRQ 2
+  is taken as IRQ 9, as the PC wires it. A card on IRQ 8 to 15 works too.
+- **No card:** without `BLASTER`, or when the card does not answer its reset, the game runs
+  silent. Every wait for the card gives up after about 65,000 port reads, so a missing or
+  misconfigured card never hangs the game.
+- **At exit:** the card is stopped and its interrupt, interrupt mask and DOS memory are given
+  back, also when the program ends through `exit()`.
+
+### How it plays
+
+- **Rate:** 16,129 samples a second, the Sound Blaster rate of time constant 194. The SB16 is given
+  the same rate, so every card plays everything at one rate. The GBA mixes at 10,512 Hz; the
+  higher rate keeps more of the songs' highs.
+- **Buffer:** two blocks of 256 samples (15.9 ms each) in DOS memory, played over and over by
+  auto-init DMA. The buffer never crosses a 64 KB page, which DMA cannot cross.
+- **Interrupt:** the card interrupts after each block. The handler acknowledges the card and the
+  interrupt controller, enables interrupts again, and mixes the block just played. So the game's
+  timer and keyboard interrupts never wait for the mixing, and the music keeps time while a room
+  loads or a picture is late. A cue starts at most two blocks (32 ms) after the game asks for it.
+- **Memory:** the handler reaches the mixer, the song player and the song and cue data, so the
+  whole program image is locked in memory when the card starts.
+- **Mixer** (`src/platform/dos/audio/mixer.c`): the shared song player (`src/audio/song.c`)
+  steps the song once per block. Each song channel and two cue voices step through their samples
+  in 1/4096 sample steps. A sample value times a volume comes from a 33 KB table, which the 486
+  reads faster than it multiplies. Each voice is mixed in runs that end where its sample ends, so
+  the inner loop has no end check.
+
+### Cost on a 486DX/33
+
+Measured with DOSBox at its 486DX/33 setting (13,400 cycles, normal core), mixing 10 seconds of
+audio with the game's compiler flags:
+
+| | 16-bit (SB16) | 8-bit (SB Pro, SB 2.0) |
+| --- | --- | --- |
+| Song only | 4.6% of the CPU | 4.9% |
+| Song and two cues all the time | 6.4% | 6.8% |
+
+Lowering `MIXER_TIME_CONSTANT` to 165 (10,989 Hz) would cut this by about a third.
+
+### Files
+
+| File | Content |
+| --- | --- |
+| `src/platform/dos/audio/soundblaster.c` | `BLASTER`, DSP, DMA and interrupt handling |
+| `src/platform/dos/audio/mixer.c` | voices, song stepping, mixing |
+| `src/platform/dos/audio/sound.c` | the game's side (`sound.h`): cues and music track |
+| `tools/dos_audio.py` | the cues at the mixer's rate, and the shared songs |
+| `tests/dos_mixer_tests.c` | host test: cues, cue voices, pitch, 8-bit against 16-bit loudness |
+
 ## Not done yet
 
 - Not tested on a real 486; only in DOSBox-X.
