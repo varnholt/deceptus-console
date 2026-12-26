@@ -11,22 +11,25 @@ runs the game rules on every machine, and Python converters turn the same source
 cartridges and disk images. The Deceptus opening, 26 rooms from the prison cells to the sword, is
 the reference game: it plays through on all five systems.
 
-| Game Boy Advance | Amiga 500 |
-| :---: | :---: |
-| ![GBA](docs/media/gba.gif) | ![Amiga 500](docs/media/amiga.gif) |
-| 60 fps | 39 fps, full game speed |
+| Game Boy Advance | Super Nintendo (SA-1) | Mega Drive |
+| :---: | :---: | :---: |
+| ![GBA](docs/media/gba.gif) | ![SNES](docs/media/snes.gif) | ![Mega Drive](docs/media/mega-drive.gif) |
+| 53 fps, full game speed | 30 fps, full game speed | 27 fps, 83% game speed (being optimised) |
 
-| Mega Drive | Super Nintendo (SA-1) |
+| Amiga 500 | MS-DOS (486DX/33) |
 | :---: | :---: |
-| ![Mega Drive](docs/media/mega-drive.gif) | ![SNES](docs/media/snes.gif) |
-| 36 fps, 60% game speed (being optimised) | 45 fps, full game speed |
+| ![Amiga 500](docs/media/amiga.gif) | ![MS-DOS](docs/media/dos.gif) |
+| 25 fps, full game speed | 35 fps, full game speed |
 
-The clips are real-time recordings of the same start of a New Game in the first room: mGBA for
-the Game Boy Advance, Snes9x for the SNES SA-1 cartridge, Genesis Plus GX for the Mega Drive and
-cycle-exact WinUAE for the Amiga (stock A500, Kickstart 1.3, 512 KiB Chip + 512 KiB slow RAM).
-The input is [`docs/media/showcase-route.json`](docs/media/showcase-route.json). The Mega Drive
-clip predates its catch-up ticks; it now reaches about 62% game speed in that room
-([status](docs/STATUS.md)).
+The clips are real-time recordings of the same start of a New Game in the first room, made in
+the emulators' own frame output, not by filming a window: mGBA for the Game Boy Advance, Snes9x
+for the SNES SA-1 cartridge, Genesis Plus GX for the Mega Drive, PUAE (the libretro build of
+WinUAE) running cycle-exact for the Amiga (stock A500, Kickstart 1.3, 512 KiB Chip + 512 KiB
+slow RAM) and DOSBox-X set up as a 486DX/33 with VGA for MS-DOS. The input is
+[`docs/media/showcase-route.json`](docs/media/showcase-route.json). Frame rates and game speed are
+measured in the clips. The SNES holds every picture for two display frames on purpose, for an
+even rhythm ([SNES](docs/SNES.md#even-picture-rhythm)); the Mega Drive is the one system still
+below full game speed ([status](docs/STATUS.md)).
 
 ## Why this engine
 
