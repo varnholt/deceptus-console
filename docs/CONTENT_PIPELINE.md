@@ -254,7 +254,17 @@ slice receives only transparent 16×16 rotation padding. The backend can rotate
 those tiles without scaling and render them directly from the bounded chain
 point query, preserving the gameplay render queue.
 
-The hanging player uses the source `player_jump_midair_r/l` animation: three
-72×48 frames per side, origin 36/48 and cumulative 60Hz timing 4/4/3 ticks. The
-existing armed midair cycle remains the sword equivalent. Helmet attachments
-use the same original eye-position samples while hanging.
+The player on the rope uses dstar's climb (`player_rope_hang_r/l` and
+`player_rope_hang_sword_r/l`): eight 72x48 frames per cycle, origin 36/48.
+`tools/rope_assets.py` lays the original's over-rope layer
+(`player_rope_hang_hands_r/l`) on each body frame, moves the frame sideways
+so its hand anchor sits on the rope column, and writes the 32 frames to
+`player-rope.png`. The frame follows the distance climbed, not a clock
+(docs/ROPE.md). The original has no eye positions for the climb, so no
+helmet is shown while he climbs.
+
+The original's player.png at 855b83d1 also carries a helmet drawn over the
+first two idle frames and has lost the helmet sprite at row 1776, a layer
+mix-up from the climb artwork. The imported snapshot keeps the earlier
+sheet with only the climb rows (864 to 1055, columns 0 to 1151) taken from
+the new one; SOURCE.json lists player.png as modified.

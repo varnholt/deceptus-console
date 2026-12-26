@@ -51,7 +51,7 @@
 #define BOB_REQUEST_FAMILY_COUNT 32
 #define BOB_REQUEST_HEADTORCH 17
 #define BOB_REQUEST_ITEM_ICON 30
-#define BOB_REQUEST_RESOURCES 1254
+#define BOB_REQUEST_RESOURCES 1280
 
 #ifndef __ASSEMBLER__
 #include "deceptus/appearance.h"

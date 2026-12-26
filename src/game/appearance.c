@@ -37,10 +37,10 @@ static DeceptusU8 playerSprites(
 )
 {
    const DeceptusEngine* engine;
-   const DeceptusHeadtorchPose* pose;
+   const DeceptusHeadtorchPose *pose, *poses;
    DeceptusDraw sword;
    DeceptusI16 x, y, helmet_x, helmet_y;
-   DeceptusU8 family, image, flip;
+   DeceptusU8 family, image, flip, climbing;
    engine = &game->campaign.engine;
    image = draw->frame;
    x = draw->x;
@@ -57,10 +57,13 @@ static DeceptusU8 playerSprites(
       x = sword.x;
       y = sword.y;
       flip = 0;
-      family = DECEPTUS_SPRITE_PLAYER_SWORD;
-      if (definition->sword_poses)
+      /* on the rope the sword appearance is a rope climb frame. */
+      climbing = sword.kind == DECEPTUS_PLAYER_ROPE;
+      family = climbing ? DECEPTUS_SPRITE_PLAYER_ROPE : DECEPTUS_SPRITE_PLAYER_SWORD;
+      poses = climbing ? definition->rope : definition->sword_poses;
+      if (poses)
       {
-         pose = &definition->sword_poses[image];
+         pose = &poses[image];
       }
    }
    else if (draw->kind == DECEPTUS_PLAYER_SWIM && image < 26)
@@ -71,7 +74,7 @@ static DeceptusU8 playerSprites(
          pose = &definition->swim[image];
       }
    }
-   else if (draw->kind == DECEPTUS_PLAYER_ROPE && image < 6)
+   else if (draw->kind == DECEPTUS_PLAYER_ROPE && image < DECEPTUS_PLAYER_ROPE_SWORD_FIRST)
    {
       family = DECEPTUS_SPRITE_PLAYER_ROPE;
       if (definition->rope)

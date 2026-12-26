@@ -13,6 +13,7 @@ from assets import ROOT
 from palettes import banked_background
 import storm_sky
 from pixel_font import NativePixelFont
+import rope_assets
 from smd_assets import array,fit_rgb333_palette,packed_tile,palette_word,rgb333,sprite_chunks,words
 from snes_tutorial_assets import export_opening_worlds,original_imports,source_clips
 from source_sprites import source_sprites, sprite_resource_count
@@ -129,6 +130,11 @@ def portable_metadata(source,output):
 
 
 
+# the player's own art, drawn with the actor palette: player.png and the rope climb sheet made from it. the
+# palette is fitted to player.png's frames only; the climb uses the same colours and keeps it unchanged.
+PLAYER_SOURCES=('player.png',rope_assets.PLAYER_SHEET)
+
+
 def compile_sprites(data,output,writer):
     images,records=source_sprites(data,output)
     actor_images=[]
@@ -137,7 +143,7 @@ def compile_sprites(data,output,writer):
             pixels=np.asarray(image).copy();black=np.all(((pixels[:,:,:3].astype(np.uint16)*7+127)//255)==0,axis=2)
             pixels[black,3]=0;actor_images.append(Image.fromarray(pixels))
     palettes={2:np.concatenate((np.zeros((1,3),dtype=np.int16),fit_rgb333_palette(actor_images,13))),
-              3:fit_rgb333_palette([image for image,record in zip(images,records) if record['source']!='player.png'],15)}
+              3:fit_rgb333_palette([image for image,record in zip(images,records) if record['source'] not in PLAYER_SOURCES],15)}
     lines=[]
     for bank,palette in palettes.items():
         colors=[0]+[int(r)<<1|int(g)<<5|int(b)<<9 for r,g,b in palette]
@@ -146,7 +152,7 @@ def compile_sprites(data,output,writer):
         lines.append(array('smd_sprite_palette'+str(bank),colors,'u16',16))
     descriptors=[];quads=bytearray();offsets=[];masks=[];dedup={}
     for image,record in zip(images,records):
-        bank=2 if record['source']=='player.png' else 3
+        bank=2 if record['source'] in PLAYER_SOURCES else 3
         packed,columns,rows,occupied=sprite_chunks(image,palettes[bank]);digest=hashlib.sha256(packed).hexdigest()
         if digest not in dedup:
             dedup[digest]=writer.blob('smd_sprite_gfx'+str(len(dedup)),packed,128)

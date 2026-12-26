@@ -44,20 +44,35 @@ class SourceRopeAssetsTests(unittest.TestCase):
         self.assertEqual(slices[0]['height']+27*slices[8]['height']+slices[2]['height'],234)
         self.assertLessEqual(1+27+1,32)
 
-    def test_hanging_poses_preserve_source_rectangles_origins_and_cumulative_timing(self):
+    def test_climb_frames_are_body_and_over_rope_layer_moved_onto_the_rope(self):
         frames=self.report['player_frames']
-        self.assertEqual(len(frames),6)
-        self.assertEqual([frame['duration_ticks'] for frame in frames],[4,4,3,4,4,3])
+        self.assertEqual(len(frames),32)
+        animations=json.loads((DATA/'sprites/animations.json').read_text())
+        player=Image.open(DATA/'sprites/player.png').convert('RGBA')
+        sheet=Image.open(self.folder/'player-rope.png').convert('RGBA')
+        names=['player_rope_hang_r','player_rope_hang_l','player_rope_hang_sword_r','player_rope_hang_sword_l']
         for index,frame in enumerate(frames):
-            self.assertEqual(frame['source_rect'],[144+(index%3)*72,288+(index//3)*48,72,48])
+            name=names[index//8]
+            self.assertEqual(frame['animation'],name)
+            self.assertEqual(frame['source_frame'],index%8)
             self.assertEqual(frame['origin'],[36,48])
-            self.assertEqual(frame['animation'],'player_jump_midair_'+('r' if index<3 else 'l'))
+            # the glove (the frame's hand anchor) lands on the rope column, 36.
+            hand_x=animations[name]['anchors']['hand'][0][0]
+            self.assertLessEqual(abs(hand_x+frame['shift']-36),0.5)
+            expected=Image.new('RGBA',(72,48))
+            hands=name.replace('_sword','').replace('player_rope_hang','player_rope_hang_hands')
+            for layer in (name,hands):
+                x,y=animations[layer]['frame_offset']
+                expected.alpha_composite(player.crop((x+frame['source_frame']*72,y,x+frame['source_frame']*72+72,y+48)))
+            moved=Image.new('RGBA',(72,48));moved.paste(expected,(frame['shift'],0))
+            x,y,w,h=frame['source_rect']
+            self.assertEqual(sheet.crop((x,y,x+w,y+h)).tobytes(),moved.tobytes())
 
-    def test_headtorch_uses_the_original_hanging_eye_positions(self):
+    def test_headtorch_has_no_helmet_on_the_rope_like_the_original(self):
         poses=self.headtorch['rope']
-        self.assertEqual(poses,[[-9,-51,0,1],[-9,-50,0,1],[-9,-50,0,1],
-                                [-15,-51,1,1],[-15,-50,1,1],[-15,-50,1,1]])
-        self.assertIn('gba_headtorch_rope[6]',(self.folder/'gba_headtorch_resources.h').read_text())
+        self.assertEqual(len(poses),32)
+        self.assertTrue(all(pose[3]==0 for pose in poses))
+        self.assertIn('gba_headtorch_rope[32]',(self.folder/'gba_headtorch_resources.h').read_text())
 
 
 if __name__=='__main__':unittest.main()
