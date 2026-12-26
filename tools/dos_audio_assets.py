@@ -15,8 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 AUDIO = ROOT / 'src/platform/dos/audio'
 SOUND_OUTPUT = ROOT / 'assets/generated/sound'
 MUSIC_OUTPUT = ROOT / 'assets/generated/music'
-# the shared song player and the DOS mixer and driver.
-SOURCES = [ROOT / 'src/audio/song.c', AUDIO / 'mixer.c', AUDIO / 'soundblaster.c']
+# the shared song player, the DOS mixer and driver, and the game's side of the sound (sound.h); a build
+# with these leaves out src/platform/dos/silent.c.
+SOURCES = [ROOT / 'src/audio/song.c', AUDIO / 'mixer.c', AUDIO / 'soundblaster.c', AUDIO / 'sound.c']
 INCLUDES = [AUDIO, SOUND_OUTPUT, MUSIC_OUTPUT]
 
 
