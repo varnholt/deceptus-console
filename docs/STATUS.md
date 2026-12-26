@@ -9,16 +9,16 @@ Updated 26 December 2026.
 | GBA | All 26 rooms, route passes | 60 fps | Music and sound effects |
 | Amiga 500 | All 26 rooms | about 24.8 of 25 pictures per second over the route | Music and sound effects |
 | Amiga 1200 | All 26 rooms | about 49.7 of 50 over the route | Music and sound effects |
-| SNES (SA-1 cartridge) | All 26 rooms, route passes | 45 fps in the first room, full game speed | Music and sound effects |
-| Mega Drive | All 26 rooms, route passes | about 22 pictures and 37 ticks per second in the first room (62% game speed) | Music and sound effects |
+| SNES (SA-1 cartridge) | All 26 rooms, route passes | a steady 30 fps in the first room, full game speed | Music and sound effects |
+| Mega Drive | All 26 rooms, route passes | about 27 pictures and 50 ticks per second in the first room (83% game speed) | Music and sound effects |
 | MS-DOS (486DX/33, VGA) | All 26 rooms, route passes | 35 of 35 pictures per second in every room on the route, no late picture (DOSBox-X as a 486DX/33) | Sound Blaster music and sound cues; silent without a card |
 | Native host | Shared simulation, small preview, engine and converter tests | | |
 
 "Route passes" means the 56-checkpoint normal-input route from New Game to the sword
 attack replays tick for tick against the native C simulation (`python deceptus.py verify
 gba`, `snes`, `smd`, `dos`; the DOS check runs in DOSBox-X on Windows only). The Amiga route is replayed with local WinUAE harnesses only; there
-is no Amiga verifier in the repository yet. The SNES figure is the README clip; the Mega Drive
-figure is from the change that let it catch up (bb5ae5c).
+is no Amiga verifier in the repository yet. The SNES and Mega Drive figures are measured in the README clips
+(`tools/capture_showcase.py`, December 26).
 
 All five catch up a late picture with extra ticks (up to two on the GBA, three on the SNES,
 the Mega Drive and the A1200, four on the A500 and MS-DOS). The Mega Drive's tick costs about one
