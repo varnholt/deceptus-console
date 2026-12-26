@@ -71,7 +71,9 @@ static DeceptusU8 exit_registered;
 /* a mixed block before it is copied into DOS memory. */
 static DeceptusI16 block[MIXER_BLOCK_SAMPLES];
 
-extern char start[], end[];
+/* the first and last addresses of the program image (crt0's entry and the linker's end). */
+extern char image_start[] __asm__("start");
+extern char end[];
 
 static DeceptusU8 dspWrite(DeceptusU8 value)
 {
@@ -342,8 +344,8 @@ static DeceptusU8 startPlayback(void)
  * memory while it runs: the whole program image is locked. */
 static void lockProgram(void)
 {
-   _go32_dpmi_lock_code(start, (unsigned long)(end - start));
-   _go32_dpmi_lock_data(start, (unsigned long)(end - start));
+   _go32_dpmi_lock_code(image_start, (unsigned long)(end - image_start));
+   _go32_dpmi_lock_data(image_start, (unsigned long)(end - image_start));
 }
 
 DeceptusU8 audioInit(const Song* song)
