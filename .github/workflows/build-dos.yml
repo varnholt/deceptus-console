@@ -1,0 +1,55 @@
+name: Build DOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dos-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: console
+    steps:
+      - name: Check out console engine
+        uses: actions/checkout@v7
+        with:
+          path: console
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: console/requirements.txt
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm liblua5.4-dev
+          python -m pip install -r requirements.txt
+
+      - name: Install DJGPP and CWSDPMI
+        run: python tools/bootstrap_dos.py
+
+      - name: Build DOS opening from original assets
+        run: python tools/build_dos.py
+
+      - name: Upload DOS package
+        uses: actions/upload-artifact@v7
+        with:
+          name: deceptus-dos-${{ github.sha }}
+          path: console/build/dos/package/
+          if-no-files-found: error
+          retention-days: 14

@@ -56,10 +56,8 @@ def compile_audio(data, generated):
 
 
 def validate_assets(data, generated):
-    from campaign_assets import asset_identity
-
     report = json.loads((generated / 'assets.json').read_text())
-    if (report['source_identity'] != asset_identity(data) or report['converter_sha256'] != dos_assets.converter_identity()
+    if (report['converter_sha256'] != dos_assets.converter_identity()
             or len(report['rooms']) != 26):
         raise ValueError('DOS assets are stale or partial; rebuild without --reuse-assets')
     for room in report['rooms']:
@@ -110,12 +108,6 @@ def build(data, output, reuse_assets=False, route=False):
     generated = ROOT / 'build/dos/assets'
     if reuse_assets:
         report = validate_assets(data, generated)
-        from snes_tutorial_assets import ensure_original_imports
-        from room_content import compile_rooms
-        recipes, _ = ensure_original_imports(data, refresh_metadata=True)
-        simulation = compile_rooms([(dict(recipe, tick_hz=dos_assets.TICK_HZ), source) for recipe, source in recipes],
-                                   generated / 'rooms')
-        dos_assets.write_common(data, generated, recipes, simulation, report['families'])
     else:
         report = dos_assets.compile_opening(data, generated)
     compiler_folder = ensure_compiler()

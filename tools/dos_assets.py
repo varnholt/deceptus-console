@@ -208,17 +208,16 @@ def pack_room(data, recipe, source, images, records, families, output):
     six, _ = vga(palette.colours)
     palette_offset = archive.append(bytes(six.astype(np.uint8).flatten()))
     storm_offset = archive.append(bytes(palette.sky_slots.astype(np.uint8)))
-    # the beam's light: one table per level, each palette entry blended toward the beam's colour.
+    # the beam's light: the original adds its colour to what lies under it (headtorch_assets.py stores
+    # that added light as the pixel's colour). one table per strength, each adding a share of the
+    # brightest beam pixel's light to every palette entry.
     beam_rgb = [np.asarray(images[index].convert('RGBA')) for index in sorted(beams)]
     lit = np.concatenate([rgba[:, :, :3][rgba[:, :, 3] > 0] for rgba in beam_rgb]) if beam_rgb else np.zeros((0, 3))
-    beam_colour = lit.mean(axis=0) if len(lit) else np.array([255.0, 230.0, 160.0])
+    beam_light = lit[lit.max(axis=1).argmax()].astype(np.float64) if len(lit) else np.array([255.0, 230.0, 160.0])
     tables = []
     for level in range(1, LIGHT_LEVELS + 1):
-        alpha = level / (LIGHT_LEVELS + 1)
-        blended = palette.colours * (1 - alpha) + beam_colour * alpha
-        table = palette.nearest(blended).astype(np.uint8)
-        table[UI_BLACK] = palette.nearest(beam_colour[None] * alpha)[0]
-        tables.append(bytes(table))
+        blended = np.minimum(255.0, palette.colours + beam_light * level / LIGHT_LEVELS)
+        tables.append(bytes(palette.nearest(blended).astype(np.uint8)))
     light_offset = archive.append(b''.join(tables))
 
     tiles, lookup = [bytes(64)], {bytes(64): 0}
@@ -276,7 +275,8 @@ def pack_room(data, recipe, source, images, records, families, output):
         trimmed = np.asarray(original.crop(bounds))
         visible = trimmed[:, :, 3] >= (1 if index in beams else 128)
         if index in beams:
-            level = np.clip((trimmed[:, :, 3].astype(np.int64) * (LIGHT_LEVELS + 1) + 255) // 256, 1, LIGHT_LEVELS)
+            strength = trimmed[:, :, :3].max(axis=2).astype(np.float64) / max(1.0, float(beam_light.max()))
+            level = np.clip(np.ceil(strength * LIGHT_LEVELS), 1, LIGHT_LEVELS).astype(np.int64)
             pixels = np.where(visible, level, 0).astype(np.uint8)
         else:
             pixels = np.where(visible, palette.map(trimmed[:, :, :3]), 0).astype(np.uint8)
