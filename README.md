@@ -133,6 +133,7 @@ rooms and working isolated actions do not establish a complete playable route.
 | [Content pipeline](docs/CONTENT_PIPELINE.md) | From Tiled maps and source artwork to per-platform resources |
 | [Status](docs/STATUS.md) | What works, what was measured, what remains |
 | [Parity with the original](docs/PARITY.md) | Feature and documentation coverage against the Deceptus engine |
+| [How each console fits the original](docs/FITTING.md) | What each console shows or plays differently from the original, and why |
 | Platform guides | [GBA](GBA.md), [SNES](docs/SNES.md), [Mega Drive](docs/MEGA_DRIVE.md), [Amiga 500](docs/AMIGA.md) |
 | Mechanics | [Ropes](docs/ROPE.md), [sword](docs/SWORD.md), [projectiles](docs/PROJECTILES.md), [enemies](docs/SEALED_ENEMIES.md) |
 | [Porting notes](PORTING.md) | Source inventory and the full-game strategy |
