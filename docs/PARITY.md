@@ -18,6 +18,8 @@ and documentation, not just reaching identical quest flags in a slow replay.
 Hardware representations may differ while retaining the authored behavior and
 pixel grid. Record unavoidable differences explicitly; do not mark an unverified
 or missing capability complete by treating it as a platform exception.
+The recorded differences, per console and with their reasons, are collected in
+[how each console fits the original](FITTING.md).
 
 Record the build/content identity and scope of every backend check. Refresh all
 four route checks when shared runtime, game rules or authoritative content

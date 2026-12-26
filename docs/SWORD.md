@@ -42,8 +42,7 @@ This is bounded opening combat support. Combo selection,
 impact particles, camera shake, attack movement restrictions and
 airborne split-body animation are not implemented. Underwater attack input is
 ignored. Rats have no source `hit` callback and are not made destructible. Other
-unsupported enemy scripts are not given generic sword behavior. The SNES frontend
-continues to run its separate prototype; it does not present the equipped sword.
+unsupported enemy scripts are not given generic sword behavior.
 
 ## Checks
 
