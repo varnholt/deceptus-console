@@ -11,7 +11,7 @@ Updated 26 December 2026.
 | Amiga 1200 | All 26 rooms | about 49.7 of 50 over the route | Music and sound effects |
 | SNES (SA-1 cartridge) | All 26 rooms, route passes | 45 fps in the first room, full game speed | Music and sound effects |
 | Mega Drive | All 26 rooms, route passes | about 22 pictures and 37 ticks per second in the first room (62% game speed) | Music and sound effects |
-| MS-DOS (486DX/33, VGA) | All 26 rooms, route passes | 35 of 35 pictures per second in every room on the route, no late picture (DOSBox-X as a 486DX/33) | Silent until the Sound Blaster backend lands |
+| MS-DOS (486DX/33, VGA) | All 26 rooms, route passes | 35 of 35 pictures per second in every room on the route, no late picture (DOSBox-X as a 486DX/33) | Sound Blaster music and sound cues; silent without a card |
 | Native host | Shared simulation, small preview, engine and converter tests | | |
 
 "Route passes" means the 56-checkpoint normal-input route from New Game to the sword
