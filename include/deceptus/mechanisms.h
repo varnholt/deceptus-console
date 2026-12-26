@@ -122,10 +122,10 @@ typedef struct DeceptusMechanismState
    DeceptusU8 pending_count;
    DeceptusU8 handle_available;
    DeceptusU16 timer;
+   /* doors and levers: ticks until they react again; barriers: hit points left; crushers: pixels the
+      blade is lowered this tick. */
    DeceptusU16 cooldown;
    DeceptusU16 idle_ticks;
-   /* a crusher's blade, lowered this many pixels this tick (crusher.c works it out once per tick). */
-   DeceptusI16 lowered;
 } DeceptusMechanismState;
 
 /* a pushable box where it is now; its definition bounds hold where the room places it. */

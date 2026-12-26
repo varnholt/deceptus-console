@@ -43,31 +43,17 @@ DeceptusU8 isAreaOnScreen(const DeceptusEngine* engine, DeceptusI32 left, Decept
  * a tile above and left of its body and 124px tall, and a lever's 72px square. */
 #define MECHANISM_FRAME_REACH 192
 
-/* whether bounds, at least least_width by least_height, grown by reach on every side and by reach_down
- * below, lie wholly off screen. room positions and their distance to the camera fit 16 bits, which the
- * 68000 and the 65816 compare in one step each. */
-static DeceptusU8 isReachOffScreen(
-   const DeceptusEngine* engine,
-   const DeceptusRect* bounds,
-   DeceptusI16 reach,
-   DeceptusI16 reach_down,
-   DeceptusI16 least_width,
-   DeceptusI16 least_height
-)
-{
-   DeceptusI16 left, top;
-   left = (DeceptusI16)(bounds->x - engine->camera_x);
-   top = (DeceptusI16)(bounds->y - engine->camera_y);
-   return (left - reach >= (DeceptusI16)engine->video.width) ||
-          (left + (bounds->width > least_width ? bounds->width : least_width) + reach <= 0) ||
-          (top - reach >= (DeceptusI16)engine->video.height) ||
-          (top + (bounds->height > least_height ? bounds->height : least_height) + reach_down <= 0);
-}
-
 DeceptusU8 isMechanismOffScreen(const DeceptusEngine* engine, DeceptusU16 index)
 {
    const DeceptusMechanismDef* definition;
+   const DeceptusRect* bounds;
+   DeceptusI16 left, top, width, height, reach, reach_down;
    definition = &engine->mechanisms.definitions[index];
+   bounds = &definition->bounds;
+   width = bounds->width;
+   height = bounds->height;
+   reach = MECHANISM_FRAME_REACH;
+   reach_down = MECHANISM_FRAME_REACH;
    switch (definition->kind)
    {
       case DECEPTUS_MECH_SPIKES:
@@ -75,23 +61,39 @@ DeceptusU8 isMechanismOffScreen(const DeceptusEngine* engine, DeceptusU16 index)
       case DECEPTUS_MECH_BLOCK:
       case MECHANISM_EXTRA:
          /* one frame of one source tile at their position, an extra's within its larger rectangle. */
-         return isReachOffScreen(engine, &definition->bounds, 0, 0, SOURCE_TILE, SOURCE_TILE);
+         reach = 0;
+         reach_down = 0;
+         if (width < SOURCE_TILE)
+         {
+            width = SOURCE_TILE;
+         }
+         if (height < SOURCE_TILE)
+         {
+            height = SOURCE_TILE;
+         }
+         break;
       case MECHANISM_SPIKE_BALL:
          /* its chain can be longer than the reach: mechanismPartCount tests where it swings. */
          return 0;
       case MECHANISM_CRUSHER:
          /* the blade is lowered by up to its travel. */
-         return isReachOffScreen(
-            engine, &definition->bounds, MECHANISM_FRAME_REACH, (DeceptusI16)(MECHANISM_FRAME_REACH + definition->value), 0, 0
-         );
+         reach_down = (DeceptusI16)(reach_down + definition->value);
+         break;
       case DECEPTUS_MECH_MOVEABLE_BOX:
          /* a box is drawn where it has moved to. */
-         return isReachOffScreen(
-            engine, deceptusMechanismBounds(&engine->mechanisms, index), MECHANISM_FRAME_REACH, MECHANISM_FRAME_REACH, 0, 0
-         );
+         bounds = deceptusMechanismBounds(&engine->mechanisms, index);
+         width = bounds->width;
+         height = bounds->height;
+         break;
       default:
-         return isReachOffScreen(engine, &definition->bounds, MECHANISM_FRAME_REACH, MECHANISM_FRAME_REACH, 0, 0);
+         break;
    }
+   /* room positions and their distance to the camera fit 16 bits, which the 68000 and the 65816
+    * compare in one step each. */
+   left = (DeceptusI16)(bounds->x - engine->camera_x);
+   top = (DeceptusI16)(bounds->y - engine->camera_y);
+   return (left - reach >= (DeceptusI16)engine->video.width) || (left + width + reach <= 0) ||
+          (top - reach >= (DeceptusI16)engine->video.height) || (top + height + reach_down <= 0);
 }
 
 /* a spike ball works out its chain link by link: one entirely off screen shows nothing. */
