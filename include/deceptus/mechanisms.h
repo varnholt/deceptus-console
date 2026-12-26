@@ -191,6 +191,9 @@ typedef struct DeceptusMechanismSet
    DeceptusRect floor_spike_area;
    /* extras (extra.h): their indices lie in [extra_first, extra_end). */
    DeceptusU8 extra_first, extra_end;
+   /* checkpoint clocks (checkpointclock.h) and crushers (crusher.h), ticked every tick: their indices
+      lie in [clock_first, clock_end) and [crusher_first, crusher_end). */
+   DeceptusU8 clock_first, clock_end, crusher_first, crusher_end;
    DeceptusU32 solid_mask, solid_outside;
    DeceptusU32 solid_columns[DECEPTUS_SOLID_BIN_COUNT];
    DeceptusU32 solid_rows[DECEPTUS_SOLID_BIN_COUNT];

@@ -68,10 +68,17 @@ static DeceptusI32 easeOutCosine(DeceptusI32 x)
 void crushersInit(DeceptusMechanismSet* set)
 {
    DeceptusU16 index;
+   set->crusher_first = set->count;
+   set->crusher_end = 0;
    for (index = 0; index < set->count; ++index)
    {
       if ((set->definitions[index].kind == MECHANISM_CRUSHER) && (set->timings != 0))
       {
+         if (set->crusher_first > index)
+         {
+            set->crusher_first = (DeceptusU8)index;
+         }
+         set->crusher_end = (DeceptusU8)(index + 1);
          /* the source's time offset shortens the first wait only. */
          set->states[index].phase = CRUSHER_RETRACTED;
          set->states[index].timer = set->timings[index].phase_offset_ticks;
@@ -142,11 +149,7 @@ DeceptusU8 crushersTick(DeceptusMechanismSet* set, const DeceptusRect* bounds)
    {
       return 0;
    }
-   if (!MECHANISM_KIND_PRESENT(set, MECHANISM_CRUSHER))
-   {
-      return 0;
-   }
-   for (index = 0; index < set->count; ++index)
+   for (index = set->crusher_first; index < set->crusher_end; ++index)
    {
       if (set->definitions[index].kind == MECHANISM_CRUSHER)
       {
