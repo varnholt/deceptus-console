@@ -9,9 +9,8 @@ static DeceptusMechanismTiming timings[DOS_ROOM_MECHANISMS];
 static DeceptusU16 targets[DOS_ROOM_TARGETS];
 static DeceptusEnemyDef enemies[DOS_ROOM_ENEMIES];
 static DeceptusPathPoint paths[DOS_ROOM_PATHS];
-static DeceptusRoomContent content = {
-   {0}, {0}, mechanisms, timings, targets, enemies, paths, DOS_ROOM_MECHANISMS, DOS_ROOM_TARGETS, DOS_ROOM_ENEMIES, DOS_ROOM_PATHS
-};
+static DeceptusRoomContent content =
+   {{0}, {0}, mechanisms, timings, targets, enemies, paths, DOS_ROOM_MECHANISMS, DOS_ROOM_TARGETS, DOS_ROOM_ENEMIES, DOS_ROOM_PATHS};
 static RoomGraphics graphics;
 static DeceptusU16 load_count;
 

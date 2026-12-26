@@ -1,6 +1,6 @@
 /* the silent sound backend (sound.h), for builds without src/platform/dos/audio/. */
-#include "sound.h"
 #include "deceptus/soundcue.h"
+#include "sound.h"
 
 DeceptusU8 soundOpen(void)
 {

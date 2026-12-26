@@ -32,7 +32,8 @@ static DeceptusU8 validate(const FileHeader* header, DeceptusU32 size)
           inside(header, header->storm, header->storm_count) && inside(header, header->light, 256UL * ROOMGFX_LIGHT_LEVELS) &&
           inside(header, header->tiles, (DeceptusU32)header->tile_count * ROOMGFX_TILE_BYTES) &&
           inside(header, header->opaque, header->tile_count) && inside(header, header->background, cells * 2) &&
-          inside(header, header->foreground, cells * 2) && inside(header, header->clips, (DeceptusU32)header->clip_count * sizeof(RoomClip)) &&
+          inside(header, header->foreground, cells * 2) &&
+          inside(header, header->clips, (DeceptusU32)header->clip_count * sizeof(RoomClip)) &&
           inside(header, header->sprites, (DeceptusU32)header->resource_count * sizeof(RoomSprite)) &&
           inside(header, header->sprite_pixels, 0);
 }
@@ -80,7 +81,8 @@ static DeceptusU8 validateContent(const RoomGraphics* graphics)
    {
       sprite = &graphics->sprites[index];
       if (sprite->width && (graphics->sprite_pixels + sprite->pixels > graphics->data + graphics->size ||
-                            (DeceptusU32)sprite->width * sprite->height > (DeceptusU32)(graphics->data + graphics->size - graphics->sprite_pixels) - sprite->pixels))
+                            (DeceptusU32)sprite->width * sprite->height >
+                               (DeceptusU32)(graphics->data + graphics->size - graphics->sprite_pixels) - sprite->pixels))
       {
          return 0;
       }
@@ -106,8 +108,7 @@ DeceptusU8 roomGraphicsLoad(RoomGraphics* graphics, DeceptusU8 room)
    {
       return 0;
    }
-   if (fseek(file, 0, SEEK_END) || (size = ftell(file)) < HEADER_BYTES || (unsigned long)size > sizeof(buffer) ||
-       fseek(file, 0, SEEK_SET))
+   if (fseek(file, 0, SEEK_END) || (size = ftell(file)) < HEADER_BYTES || (unsigned long)size > sizeof(buffer) || fseek(file, 0, SEEK_SET))
    {
       fclose(file);
       return 0;

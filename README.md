@@ -1,6 +1,6 @@
 # Deceptus Console
 
-**A C90 platformer engine for the Game Boy Advance, Super Nintendo, Mega Drive and Amiga 500,
+**A C90 platformer engine for the Game Boy Advance, Super Nintendo, Mega Drive, Amiga 500 and MS-DOS,
 with the modern content workflow of the [Deceptus engine](https://github.com/varnholt/deceptus_engine).**
 
 [![Build GBA](https://github.com/varnholt/deceptus-console/actions/workflows/build-gba.yml/badge.svg)](https://github.com/varnholt/deceptus-console/actions/workflows/build-gba.yml)
@@ -8,7 +8,7 @@ with the modern content workflow of the [Deceptus engine](https://github.com/var
 Levels are drawn in Tiled and artwork stays at its original pixel size. One portable C engine
 runs the game rules on every machine, and Python converters turn the same source content into
 cartridges and disk images. The Deceptus opening, 26 rooms from the prison cells to the sword, is
-the reference game: it plays through on all four systems.
+the reference game: it plays through on all five systems.
 
 | Game Boy Advance | Amiga 500 |
 | :---: | :---: |
@@ -29,7 +29,7 @@ clip predates its catch-up ticks; it now reaches about 62% game speed in that ro
 
 ## Why this engine
 
-- **Author once, ship to four machines.** Rooms, collision, mechanisms, enemies and dialogue come
+- **Author once, ship to five machines.** Rooms, collision, mechanisms, enemies and dialogue come
   from the same Tiled maps and Lua-described rules as the desktop engine. Converters keep every
   pixel and choose per-platform encodings (tiles, bitplanes, sprites) automatically.
 - **Plain, portable C90 game code.** Fixed-point simulation at 60 ticks per second with bounded
@@ -52,11 +52,13 @@ clip predates its catch-up ticks; it now reaches about 62% game speed in that ro
 | Amiga 500 | 7.09 MHz 68000, OCS, 512 KiB Chip + 512 KiB slow RAM, Kickstart 1.3 | Complete route, about 24.8 of 25 fps over all rooms (an A1200 build runs 49.7 of 50) |
 | Mega Drive | 7.67 MHz 68000, 64 KiB RAM, 4 MiB cartridge | Complete route, being optimised |
 | Super Nintendo | 3.58 MHz 65816, 128 KiB RAM, 8 MiB ExHiROM | Complete route, being optimised |
+| MS-DOS | 486DX/33, 4 MB, VGA 256 colours, Sound Blaster | Complete route, 35 of 35 fps in every room (DOSBox-X as a 486DX/33) |
 
 Every backend catches up a late frame with extra simulation ticks
 ([simulation timing](docs/ARCHITECTURE.md#simulation-timing)); the Mega Drive's tick is still too slow for full
-speed. All four play tracked music ([music](docs/ARCHITECTURE.md#music)) and the original's sound effects
-([sound effects](docs/ARCHITECTURE.md#sound-effects)). Save games and the game beyond the opening are not
+speed. The four consoles play tracked music ([music](docs/ARCHITECTURE.md#music)) and the original's sound effects
+([sound effects](docs/ARCHITECTURE.md#sound-effects)); the MS-DOS build is silent until its Sound Blaster backend
+lands ([MS-DOS](docs/DOS.md#build)). Save games and the game beyond the opening are not
 implemented yet; see [status](docs/STATUS.md) and [parity with the original](docs/PARITY.md).
 
 ## Quick start
@@ -66,7 +68,7 @@ On Windows x64 with Python 3.13 (and LLVM for GBA builds), from the repository r
 ```powershell
 python -m pip install -r requirements.txt
 python deceptus.py doctor        # lists anything missing and the command that installs it
-python deceptus.py play gba      # or snes, smd, amiga
+python deceptus.py play gba      # or snes, smd, amiga, dos
 ```
 
 `play` downloads a missing emulator and SDK into `.tools/`, builds a missing cartridge and opens
@@ -134,7 +136,7 @@ rooms and working isolated actions do not establish a complete playable route.
 | [Status](docs/STATUS.md) | What works, what was measured, what remains |
 | [Parity with the original](docs/PARITY.md) | Feature and documentation coverage against the Deceptus engine |
 | [How each console fits the original](docs/FITTING.md) | What each console shows or plays differently from the original, and why |
-| Platform guides | [GBA](GBA.md), [SNES](docs/SNES.md), [Mega Drive](docs/MEGA_DRIVE.md), [Amiga 500](docs/AMIGA.md) |
+| Platform guides | [GBA](GBA.md), [SNES](docs/SNES.md), [Mega Drive](docs/MEGA_DRIVE.md), [Amiga 500](docs/AMIGA.md), [MS-DOS](docs/DOS.md) |
 | Mechanics | [Ropes](docs/ROPE.md), [sword](docs/SWORD.md), [projectiles](docs/PROJECTILES.md), [enemies](docs/SEALED_ENEMIES.md) |
 | [Porting notes](PORTING.md) | Source inventory and the full-game strategy |
 

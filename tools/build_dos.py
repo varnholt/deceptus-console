@@ -1,6 +1,6 @@
 """Build the MS-DOS opening with DJGPP and put it together as a folder a DOS machine can run.
 
-build/dos/package/ holds DECEPTUS.EXE, CWSDPMI.EXE (the DPMI host DJGPP programs need on plain DOS),
+build/dos/package/ (and the same as build/dos/deceptus-dos.zip) holds DECEPTUS.EXE, CWSDPMI.EXE (the DPMI host DJGPP programs need on plain DOS),
 the room files (ROOMS\\, GFX\\) and a README. --route builds the route check's replay variant
 (src/platform/dos/route.h) into build/dos-route/ instead.
 """
@@ -117,6 +117,7 @@ def package(program, generated, folder):
         shutil.copy2(generated / 'rooms' / f'room{index:02d}.drm', folder / 'ROOMS' / f'ROOM{index:02d}.DRM')
         shutil.copy2(generated / 'gfx' / f'room{index:02d}.gfx', folder / 'GFX' / f'ROOM{index:02d}.GFX')
     (folder / 'README.TXT').write_bytes(PACKAGE_README.replace('\n', '\r\n').encode('ascii'))
+    shutil.make_archive(str(folder.parent / 'deceptus-dos'), 'zip', folder)
     return folder
 
 

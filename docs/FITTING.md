@@ -7,10 +7,11 @@ console does instead, and why.
 
 It covers what you can see or feel while playing. How the speed is reached is in the
 platform guides: [GBA](../GBA.md), [SNES](SNES.md), [Mega Drive](MEGA_DRIVE.md),
-[Amiga](AMIGA.md). Missing features and content are listed in [status](STATUS.md) and
+[Amiga](AMIGA.md), [MS-DOS](DOS.md). Missing features and content are listed in [status](STATUS.md) and
 the [porting backlog](PORTING_BACKLOG.md).
 
-Short names below: SMD is the Mega Drive, A500 and A1200 are the two Amiga builds.
+Short names below: SMD is the Mega Drive, A500 and A1200 are the two Amiga builds, DOS is
+the MS-DOS PC build.
 
 ## Rules that hold everywhere
 
@@ -25,27 +26,33 @@ Short names below: SMD is the Mega Drive, A500 and A1200 are the two Amiga build
 
 ## Screen and camera
 
-| | Original | GBA | SNES | SMD | A500 / A1200 |
-| --- | --- | --- | --- | --- | --- |
-| View in pixels | 640 x 360 | 240 x 160 | 256 x 224 | 320 x 224 | 320 x 224 |
-| Camera | follows with its own easing and focus rules | locked on the player | locked | locked | locked |
+| | Original | GBA | SNES | SMD | A500 / A1200 | DOS |
+| --- | --- | --- | --- | --- | --- | --- |
+| View in pixels | 640 x 360 | 240 x 160 | 256 x 224 | 320 x 224 | 320 x 224 | 320 x 200 |
+| Camera | follows with its own easing and focus rules | locked on the player | locked | locked | locked | locked |
 
 - **Why:** the screen sizes are the hardware's. The locked camera keeps the player
   centred across and three quarters down the screen, with no easing. It is cheap, the same
   on every console, and scrolls in small, even steps that the tile streaming can keep up
   with (`updateCamera` in `src/game/deceptus.c`).
+- **DOS:** VGA's 256-colour mode has 200 rows, so the view is 24 rows shorter than on the
+  Amiga. The dialogue box and the prompt keep their distance to the bottom edge; the menus
+  moved up 12 rows (`src/platform/dos/video/ui.c`).
 
 ## Game rate
 
-| | Original | GBA | SNES | SMD | A500 | A1200 |
-| --- | --- | --- | --- | --- | --- | --- |
-| Game ticks per second | 60 | 60 | 60 | 60 | 25 | 50 |
+| | Original | GBA | SNES | SMD | A500 | A1200 | DOS |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Game ticks per second | 60 | 60 | 60 | 60 | 25 | 50 | 60 |
 
 - **Why:** the A500 cannot draw 50 pictures a second, so it runs one tick per picture at
   25 Hz (`MACHINE_TICK_HZ` in `tools/amiga_opening_assets.py`). Timings stay in seconds,
   so the game is equally fast, only less smooth.
 - **Side effect:** at 25 and 50 ticks a pumped rope swing tops out about 5 to 10 degrees
   higher than at 60 ([rope](ROPE.md)).
+- **DOS:** 60 ticks a second, shown as 35 pictures a second (every second frame of the
+  70 Hz VGA display). Each picture is drawn for its moment between two ticks, so movement
+  stays even.
 
 ## Colours
 
@@ -56,6 +63,7 @@ Short names below: SMD is the Mega Drive, A500 and A1200 are the two Amiga build
 | SNES | 7 background banks of 16 colours; the player one 16-colour palette, every other sprite family its own |
 | SMD | 2 background banks; the player bank 2 (13 fitted colours plus black and white); all other sprites share bank 3 (15 colours). RGB333 colour depth |
 | A500 / A1200 | 16 colours per room, shared by the scenery, enemies and mechanisms; the player has 15 colours of its own (hardware sprites) |
+| DOS | 254 colours per room, shared by everything in the room (the two others are the interface's black and white). Up to 48 of them are kept for the sky, so the thunderstorm can light it alone. RGB666 colour depth |
 
 - **Why:** palette size is the hardware's. Colours are fitted per room by the converter
   (Oklab distance, no dithering). Some original colours merge with near neighbours; the
@@ -63,6 +71,10 @@ Short names below: SMD is the Mega Drive, A500 and A1200 are the two Amiga build
 - **Amiga detail:** because one room palette is built from everything that can appear in
   the room, adding an object to a room can move some background colours by one step
   (seen with the hearts, #157).
+- **DOS detail:** no room of the opening fits in 254 colours exactly; the fitted palettes
+  lose only near neighbours. Sprites count a quarter as much as the scenery when the
+  colours are chosen (`tools/dos_assets.py`); `build/dos/assets/gfx/roomNN-preview.png`
+  shows the result.
 - **Water:** the original draws translucent water over swimmers. No console can blend
   that, so swim frames are tinted a quarter of the way to the water colour instead
   (`tools/water_tint.py`).
@@ -104,6 +116,8 @@ and both sides are stored (`SWORD_CLIPS` in `tools/gba_assets.py`).
 ## What the Amiga loads per room
 
 The cartridge consoles keep all art in ROM and copy what is on screen into video memory.
+The PC loads one file per room with everything the room can show, with and without the
+sword (400 KB to 1 MB); 4 MB of memory leaves room to spare.
 The Amiga loads each room from disk into its small RAM, so it only loads the art the room
 can need (`room_families` in `tools/amiga_opening_assets.py`):
 
@@ -120,19 +134,19 @@ water) and about 90 KB with it, because of the bigger and two-sided sword set.
 
 | Effect | Original | Consoles |
 | --- | --- | --- |
-| Headtorch light | shader light with shadows and dust | a 64 x 32 light sprite with 16 warm levels; on the Amiga a dithered checkerboard of white inside the beam's shape (`DITHERED_FAMILIES` in `tools/amiga_native_assets.py`) |
+| Headtorch light | shader light with shadows and dust | a 64 x 32 light sprite with 16 warm levels; on the Amiga a dithered checkerboard of white inside the beam's shape (`DITHERED_FAMILIES` in `tools/amiga_native_assets.py`); on DOS 4 strengths of the warm light added to what lies under it, through one colour table per strength |
 | Sword ward ring | live shader | a 24-frame precomputed loop, outer glow cropped ([content pipeline](CONTENT_PIPELINE.md#sword-ward-shader)) |
 | Water surface | live simulation | a 12-frame loop computed offline; ambient foam left out |
 | Graveyard backdrop | parallax layers and ghosts | one still layer, no ghosts |
-| Message box | original artwork | original artwork on GBA and Amiga; plain box with the original font on SNES and SMD (#11). On the Amiga the rows beside the box show colour 0, not the room ([Amiga](AMIGA.md#message-box)) |
+| Message box | original artwork | original artwork on GBA and Amiga; plain box with the original font on SNES, SMD and DOS (#11). On the Amiga the rows beside the box show colour 0, not the room ([Amiga](AMIGA.md#message-box)) |
 | Text | TrueType font | the original bitmap font at 13 px, ASCII only |
 
 ## Ropes
 
-| | Original | GBA | SNES | SMD | A500 / A1200 |
-| --- | --- | --- | --- | --- | --- |
-| Rope physics | Box2D chain of 22 bodies | fixed-point chain, 22 bodies | 3 segments | 12 segments | one straight, stiff line swinging round its anchor |
-| Drawn as | stretched rope texture | 8 px strand pieces turned along the rope | same | same | 20 px pieces along the straight line |
+| | Original | GBA | SNES | SMD | A500 / A1200 | DOS |
+| --- | --- | --- | --- | --- | --- | --- |
+| Rope physics | Box2D chain of 22 bodies | fixed-point chain, 22 bodies | 3 segments | 12 segments | one straight, stiff line swinging round its anchor | fixed-point chain, 22 bodies |
+| Drawn as | stretched rope texture | 8 px strand pieces turned along the rope | same | same | 20 px pieces along the straight line | same as GBA |
 
 - **Why:** every chain segment costs square roots and a division per tick. The SNES and
   SMD cap the chain (`SNES_ROPE_SEGMENTS`, `SMD_ROPE_SEGMENTS`); 12 is the smallest count

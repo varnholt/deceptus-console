@@ -1,8 +1,8 @@
 /* the route check's replay (route.h); built only with DOS_ROUTE. */
 #include "route.h"
+#include <dpmi.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <dpmi.h>
 #include "dos_content.h"
 #include "system/clock.h"
 #include "video/renderer.h"
@@ -147,10 +147,22 @@ static void writeState(const DeceptusAdventure* game, DeceptusU32 index)
    const DeceptusEngine* engine;
    DeceptusU8 item;
    engine = &game->campaign.engine;
-   fprintf(log_file, "%lu %u %d %d %u %u %u %u %u %u %lu %u", (unsigned long)index, (unsigned)game->campaign.room_index,
-           (int)deceptusFloor(engine->entities[0].x), (int)deceptusFloor(engine->entities[0].y), (unsigned)game->campaign.mode,
-           (unsigned)game->flags, (unsigned)engine->health, (unsigned)game->campaign.deaths, (unsigned)engine->content_error,
-           (unsigned)game->has_sword, (unsigned long)engine->ticks, (unsigned)game->page);
+   fprintf(
+      log_file,
+      "%lu %u %d %d %u %u %u %u %u %u %lu %u",
+      (unsigned long)index,
+      (unsigned)game->campaign.room_index,
+      (int)deceptusFloor(engine->entities[0].x),
+      (int)deceptusFloor(engine->entities[0].y),
+      (unsigned)game->campaign.mode,
+      (unsigned)game->flags,
+      (unsigned)engine->health,
+      (unsigned)game->campaign.deaths,
+      (unsigned)engine->content_error,
+      (unsigned)game->has_sword,
+      (unsigned long)engine->ticks,
+      (unsigned)game->page
+   );
    for (item = 0; item < 7; ++item)
    {
       fprintf(log_file, " %u", (unsigned)game->inventory.counts[item]);
@@ -225,8 +237,15 @@ void routeClose(const char* failure)
    {
       if (timings[room].pictures)
       {
-         fprintf(file, "%u %lu %lu %lu %lu\n", (unsigned)room, (unsigned long)timings[room].pictures, (unsigned long)timings[room].late,
-                 (unsigned long)timings[room].total, (unsigned long)timings[room].longest);
+         fprintf(
+            file,
+            "%u %lu %lu %lu %lu\n",
+            (unsigned)room,
+            (unsigned long)timings[room].pictures,
+            (unsigned long)timings[room].late,
+            (unsigned long)timings[room].total,
+            (unsigned long)timings[room].longest
+         );
       }
    }
    fclose(file);

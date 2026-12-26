@@ -39,9 +39,9 @@ on every platform:
 
 ```powershell
 python deceptus.py doctor                 # check packages, LLVM, SDKs and emulator cores
-python deceptus.py play gba               # gba, snes, smd or amiga; --build rebuilds first
-python deceptus.py build gba smd          # or --all; Amiga builds after the others
-python deceptus.py verify gba             # gba, snes or smd
+python deceptus.py play gba               # gba, snes, smd, amiga or dos; --build rebuilds first
+python deceptus.py build gba smd          # or --all; Amiga and DOS build after the others
+python deceptus.py verify gba             # gba, snes, smd or dos
 ```
 
 `doctor` names each missing piece and the bootstrap command that installs it, and exits
@@ -49,10 +49,10 @@ non-zero until everything is present. `play` calls the `run_<target>.py` launche
 (`--scene` selects another scene, `--prepare` builds without opening a window); the
 Amiga has only the opening. `build` runs
 `tools/build_consoles.py` for GBA, SNES and Mega Drive, then `tools/build_amiga.py`
-and `tools/amiga_package.py` for the Amiga.
+and `tools/amiga_package.py` for the Amiga, then `tools/build_dos.py` for MS-DOS.
 `verify` builds a cartridge with `DECEPTUS_PACING_LOCKED=1` into `build/<target>-verify/`,
 leaving the normal build alone, and runs that target's route verifier
-(`verify_opening.py`, `emulator.py` or `verify_smd_opening.py`). There is no Amiga
+(`verify_opening.py`, `emulator.py`, `verify_smd_opening.py` or `verify_dos.py`). There is no Amiga
 route verifier in the repository yet.
 
 Tool locations that differ per machine go in an optional `deceptus.local.json` next to
@@ -274,6 +274,16 @@ Kickstart 1.3 A500 and fails if not. `--reuse-assets` skips the room conversion 
 code changed. There is no Amiga route verifier in the repository; see
 [AMIGA.md](AMIGA.md#build) for the build switches and what is checked locally.
 
+## MS-DOS builds
+
+```powershell
+python tools/bootstrap_dos.py --emulator         # DJGPP, CWSDPMI and DOSBox-X
+python tools/build_dos.py                         # package in build/dos/package/
+python deceptus.py verify dos                     # route replay in a hidden DOSBox-X
+```
+
+See [DOS.md](DOS.md) for the package, the route check and the measured speed.
+
 ## Packaging
 
 `tools/package_preview.py` verifies and packages the curated four-area preview.
@@ -284,6 +294,9 @@ as the playable game. Build folders, downloaded SDKs, original imports and ROMs
 are all excluded from version control.
 
 ## GitHub Actions
+
+The `.github/workflows/build-dos.yml` workflow builds the MS-DOS package on Ubuntu with
+the Linux DJGPP compiler and offers it as a `deceptus-dos-<commit>` download.
 
 The `.github/workflows/build-gba.yml` workflow builds on Ubuntu 24.04 with LLVM,
 Python 3.13 and system Lua 5.4 for the source-reference tests. It runs on pushes

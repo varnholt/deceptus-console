@@ -1,11 +1,11 @@
 #include "renderer.h"
 #include <string.h>
+#include "../route.h"
 #include "deceptus/appearance.h"
 #include "deceptus/thunderstorm.h"
 #include "dos_content.h"
 #include "scenery.h"
 #include "ui.h"
-#include "../route.h"
 
 #define SPRITE_CAPACITY 96
 
@@ -132,7 +132,8 @@ static void drawSprite(const Sprite* sprite)
    left = (DeceptusI16)(sprite->x < 0 ? -sprite->x : 0);
    right = (DeceptusI16)(sprite->x + width > RENDERER_WIDTH ? RENDERER_WIDTH - sprite->x : width);
    top = (DeceptusI16)(sprite->y < 0 ? -sprite->y : 0);
-   bottom = (DeceptusI16)(sprite->y + (DeceptusI16)frame->height > RENDERER_HEIGHT ? RENDERER_HEIGHT - sprite->y : (DeceptusI16)frame->height);
+   bottom =
+      (DeceptusI16)(sprite->y + (DeceptusI16)frame->height > RENDERER_HEIGHT ? RENDERER_HEIGHT - sprite->y : (DeceptusI16)frame->height);
    if (left >= right || top >= bottom)
    {
       return;
@@ -205,8 +206,13 @@ DeceptusU8 rendererDraw(const DeceptusAdventure* game, const DeceptusFrame* fram
    /* the foreground is in front of every sprite. */
    for (index = 0; index < (DeceptusI16)sprites.count; ++index)
    {
-      sceneryForeground(picture, sprites.sprites[index].x, sprites.sprites[index].y, (DeceptusI16)sprites.sprites[index].frame->width,
-                        (DeceptusI16)sprites.sprites[index].frame->height);
+      sceneryForeground(
+         picture,
+         sprites.sprites[index].x,
+         sprites.sprites[index].y,
+         (DeceptusI16)sprites.sprites[index].frame->width,
+         (DeceptusI16)sprites.sprites[index].frame->height
+      );
    }
    routeMark(ROUTE_PART_FOREGROUND);
    uiDraw(game, picture, RENDERER_WIDTH, RENDERER_HEIGHT);
