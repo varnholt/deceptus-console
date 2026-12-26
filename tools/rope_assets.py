@@ -1,4 +1,4 @@
-"""Convert original rope strand slices and the source hanging-player animation."""
+"""Convert original rope strand slices and the source rope climb animation."""
 import hashlib
 import json
 from pathlib import Path
@@ -48,23 +48,51 @@ def compile_rope_links(texture, output, link_length=LINK_LENGTH):
     sheet.save(Path(output) / LINKS_SHEET)
 
 
-def player_rope_frames(data):
+# rope climb frames (animations.json player_rope_hang_*): four rows of eight frames on PLAYER_SHEET, the
+# normal climb facing right and left, then the climb with the sword on his back facing right and left.
+PLAYER_SHEET = 'player-rope.png'
+PLAYER_FRAME_SIZE = (72, 48)
+PLAYER_CLIMB_FRAMES = 8
+PLAYER_ROPE_CYCLES = (('player_rope_hang_r', 'player_rope_hang_hands_r'),
+                      ('player_rope_hang_l', 'player_rope_hang_hands_l'),
+                      ('player_rope_hang_sword_r', 'player_rope_hang_hands_r'),
+                      ('player_rope_hang_sword_l', 'player_rope_hang_hands_l'))
+# the consoles hang the rope at the middle of the frame (the frame's origin column, 36); the original
+# hangs it from the frame's hand anchor. each frame moves sideways so the glove sits on the rope.
+PLAYER_ROPE_COLUMN = 36
+
+
+def player_rope_frames(data, output=None):
+    """The climb frames: body with the layer drawn over the rope (both arms, the near leg) on top,
+    moved so the hand anchor is on the rope column. Writes PLAYER_SHEET to `output` when given."""
     data=Path(data)
     animations=json.loads((data/'sprites/animations.json').read_text())
+    player=Image.open(data/'sprites/player.png').convert('RGBA')
+    width,height=PLAYER_FRAME_SIZE
+    sheet=Image.new('RGBA',(width*PLAYER_CLIMB_FRAMES,height*len(PLAYER_ROPE_CYCLES)))
     frames=[]
-    for side in ('r','l'):
-        name='player_jump_midair_'+side
-        animation=animations[name]
-        if animation['frame_size']!=[72,48] or animation['origin']!=[36,48] or animation['sprite_count']!=3:
-            raise ValueError('source rope hanging pose changed; review the native render contract')
-        elapsed=previous=0
-        for index,duration in enumerate(animation['frame_durations']):
-            elapsed+=duration
-            tick=(elapsed*60+999)//1000
-            x,y=animation['frame_offset']
-            frames.append(dict(animation=name,source_frame=index,source_rect=[x+index*72,y,72,48],
-                               origin=[36,48],duration_ticks=tick-previous))
-            previous=tick
+    for row,(body_name,hands_name) in enumerate(PLAYER_ROPE_CYCLES):
+        body,hands=animations[body_name],animations[hands_name]
+        for animation in (body,hands):
+            if (animation['frame_size']!=[width,height] or animation['origin']!=[36,48] or
+                    animation['sprite_count']!=PLAYER_CLIMB_FRAMES):
+                raise ValueError('source rope climb cycle changed; review the native climb frames')
+        hand_x=body['anchors']['hand'][0][0]
+        shift=int(PLAYER_ROPE_COLUMN-hand_x+0.5)
+        for index in range(PLAYER_CLIMB_FRAMES):
+            frame=Image.new('RGBA',(width,height))
+            for animation in (body,hands):
+                x,y=animation['frame_offset']
+                frame.alpha_composite(player.crop((x+index*width,y,x+(index+1)*width,y+height)))
+            moved=Image.new('RGBA',(width,height))
+            moved.paste(frame,(shift,0))
+            if frame.getchannel('A').getbbox()[0] + shift < 0 or frame.getchannel('A').getbbox()[2] + shift > width:
+                raise ValueError('rope climb frame moved out of its cell')
+            sheet.paste(moved,(index*width,row*height))
+            frames.append(dict(animation=body_name,source_frame=index,shift=shift,
+                               source_rect=[index*width,row*height,width,height],origin=[36,48]))
+    if output is not None:
+        sheet.save(Path(output)/PLAYER_SHEET)
     return frames
 
 
@@ -76,7 +104,7 @@ def compile_rope(data, output, link_length=LINK_LENGTH):
     if 'sf::IntRect{{0,0},{7,141}}' not in compact:
         raise ValueError('source rope strand atlas changed; review the native slices')
     player_cpp=data.parent/'src/game/player/playeranimation.cpp'
-    if 'returndata._points_right?_jump_midair_r:_jump_midair_l;' not in re.sub(r'\s+','',player_cpp.read_text()):
+    if 'returndata._points_right?_rope_hang_r:_rope_hang_l;' not in re.sub(r'\s+','',player_cpp.read_text()):
         raise ValueError('source hanging animation changed; review the native pose mapping')
     source=data/'sprites/ropes.png'
     texture=Image.open(source).convert('RGBA')
@@ -89,14 +117,12 @@ def compile_rope(data, output, link_length=LINK_LENGTH):
         atlas.paste(texture.crop((x,y,x+width,y+height)),(index*16+spec['placement'][0],spec['placement'][1]))
     atlas.save(output/'rope-segments.png')
     compile_rope_links(texture, output, link_length)
-    player=player_rope_frames(data)
+    player=player_rope_frames(data,output)
     lines=['/* original native-width rope slices; padding is for rotation, never scaled artwork. */',
            '#ifndef GBA_ROPE_RESOURCES_H','#define GBA_ROPE_RESOURCES_H',
            '#define GBA_ROPE_NATIVE_WIDTH 7',
            'static const DeceptusU8 gba_rope_slice_heights[9] = {16,1,2,3,4,5,6,7,8};',
            'static const DeceptusU8 gba_rope_slice_tops[9] = {0,4,4,4,4,4,4,4,4};',
-           'static const DeceptusU8 gba_rope_player_clips[2][4] = {{0,3,36,48},{3,3,36,48}};',
-           'static const DeceptusU8 gba_rope_player_durations[6] = {'+','.join(str(frame['duration_ticks']) for frame in player)+'};',
            '#endif']
     (output/'gba_rope_resources.h').write_text('\n'.join(lines)+'\n')
     paths=[source,data/'sprites/player.png',data/'sprites/animations.json',source_cpp,

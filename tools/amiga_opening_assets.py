@@ -15,6 +15,7 @@ import storm_sky
 from assets import ROOT
 from content import CHECKPOINT_HIDDEN, FLOOR_SPIKE_ATLAS_COLUMNS, FLOOR_SPIKE_EXTENDED, FLOOR_SPIKE_FRAMES
 from gba_assets import sword_frames
+from rope_assets import PLAYER_CLIMB_FRAMES
 from rle import packbits
 from lz4_block import encode_block
 from room_content import compile_rooms, scenery_spikes
@@ -127,7 +128,7 @@ def room_families(source, recipe, sword):
             families.add('CHECKPOINT_CLOCK')
     if 'GRAB_ROPE' in families:
         families.add('ROPE_LINK')
-    if 'GRAB_ROPE' in families and not sword:
+    if 'GRAB_ROPE' in families:
         families.add('PLAYER_ROPE')
     if Image.open(source / 'water.png').getbbox():
         families.add('SPLASH')
@@ -147,6 +148,22 @@ def room_families(source, recipe, sword):
 
 
 
+# the rope climb family holds the climb without the sword, then with it (rope_assets.PLAYER_ROPE_CYCLES);
+# a room variant only needs its own half.
+ROPE_CLIMB_IMAGES_PER_VARIANT = 2 * PLAYER_CLIMB_FRAMES
+
+
+def variant_resources(family, sword):
+    """The resource ids of `family` the normal or the sword variant of a room draws."""
+    first, count = family['first'], family['count']
+    if family['name'] == 'PLAYER_ROPE':
+        if count != 2 * ROPE_CLIMB_IMAGES_PER_VARIANT:
+            raise ValueError('rope climb family size changed; review the variant split')
+        first += ROPE_CLIMB_IMAGES_PER_VARIANT if sword else 0
+        count = ROPE_CLIMB_IMAGES_PER_VARIANT
+    return range(first, first + count)
+
+
 def pack_room(data, recipe, source, images, records, families, output, sword=False, tick_hz=AMIGA_TICK_HZ):
     image = Image.open(source / 'catacombs.png').convert('RGB')
     foreground = foreground_with_spikes(Image.open(source / 'foreground.png').convert('RGBA'), source, recipe,
@@ -155,7 +172,7 @@ def pack_room(data, recipe, source, images, records, families, output, sword=Fal
     selected = room_families(source, recipe, sword)
     basename = 'graphics-sword' if sword else 'graphics'
     resources = [resource for family in families if family['name'] in selected
-                 for resource in range(family['first'], family['first'] + family['count'])]
+                 for resource in variant_resources(family, sword)]
     actor_sheet = Image.new('RGBA', (256, sum((images[i].height + 1) for i in resources)))
     top = 0
     for index in resources:
@@ -344,7 +361,8 @@ def write_common(data, output, recipes, simulation, families, sprite_bytes, clip
         'const DeceptusAppearanceDef amiga_appearance_definition = {',
         '   {amiga_sword_clips, amiga_sword_durations, sizeof(amiga_sword_durations),',
         '    sizeof(amiga_sword_clips)/sizeof(amiga_sword_clips[0])},',
-        '   amiga_headtorch_normal, amiga_headtorch_swim, amiga_headtorch_rope,',
+        # no rope poses when no climb frame shows the helmet: the table would only take memory.
+        '   amiga_headtorch_normal, amiga_headtorch_swim, AMIGA_HEADTORCH_ROPE_SHOWN ? amiga_headtorch_rope : 0,',
         '   amiga_headtorch_sword, amiga_headtorch_lamp_offsets, amigaRopeSprites};',
         'const DeceptusU16 amiga_sprite_families[DECEPTUS_SPRITE_FAMILY_COUNT] = {'
         + ','.join(str(family['first']) for family in families) + '};',

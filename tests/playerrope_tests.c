@@ -1,12 +1,17 @@
 #include <assert.h>
 #include <string.h>
 #include "deceptus/game.h"
+#include "deceptus/playeranimation.h"
 
 static DeceptusU8 cells[80 * 64];
 static DeceptusEngine engine, baseline;
 static DeceptusRoom room;
 static DeceptusMechanismDef rope = {109, {320, 48, 7, 234}, 0, 0, 22, DECEPTUS_MECH_GRAB_ROPE, 1, 0};
 static const DeceptusVideoCaps video = {240, 160, DECEPTUS_DRAW_CAPACITY};
+static DeceptusAdventure armed;
+/* one sword clip per pose and side: the climb on the rope does not use them. */
+static const DeceptusU8 sword_clips[22][4] = {{0}};
+static const DeceptusU8 sword_durations[1] = {1};
 
 static void setup(void)
 {
@@ -33,6 +38,7 @@ static void setup(void)
 int main(void)
 {
    DeceptusU16 tick, radius;
+   DeceptusU8 previous, steps;
    DeceptusI16 x, y;
    DeceptusFixed still_x, still_y;
    DeceptusFrame frame;
@@ -81,6 +87,47 @@ int main(void)
       deceptusTick(&engine, DECEPTUS_DOWN);
    }
    assert(engine.player_rope.attached && engine.player_rope.radius > radius + DECEPTUS_FIXED(12));
+   /* the climb frame follows the rope, not a clock: it holds while he hangs still and steps forwards, one frame per
+      0.0408 m, while he climbs up; facing left draws the left frames. */
+   engine = baseline;
+   for (tick = 0; tick < 30; ++tick)
+   {
+      deceptusTick(&engine, 0);
+   }
+   previous = engine.entities[0].frame;
+   for (tick = 0; tick < 30; ++tick)
+   {
+      deceptusTick(&engine, 0);
+      assert(engine.entities[0].frame == previous);
+   }
+   steps = 0;
+   for (tick = 0; tick < 60; ++tick)
+   {
+      deceptusTick(&engine, DECEPTUS_UP);
+      assert(engine.entities[0].frame < DECEPTUS_PLAYER_ROPE_FRAMES);
+      if (engine.entities[0].frame != previous)
+      {
+         assert(engine.entities[0].frame == (previous + 1) % DECEPTUS_PLAYER_ROPE_FRAMES);
+         previous = engine.entities[0].frame;
+         ++steps;
+      }
+   }
+   assert(steps >= 6 && steps <= 8);
+   engine.entities[0].facing_left = 1;
+   deceptusRender(&engine, &frame);
+   assert(frame.draws[0].kind == DECEPTUS_PLAYER_ROPE);
+   assert(frame.draws[0].frame == DECEPTUS_PLAYER_ROPE_FRAMES + engine.entities[0].frame && !frame.draws[0].flip_x);
+   /* with the sword on his back he climbs with the sword climb frames, which follow the same rope distance. */
+   {
+      static DeceptusPlayerAnimation animation = DECEPTUS_PLAYER_ANIMATION_INITIALIZER;
+      static const DeceptusSwordAnimationDef definition = {sword_clips, sword_durations, 1, 22};
+      DeceptusDraw draw;
+      armed.campaign.engine = engine;
+      armed.has_sword = 1;
+      assert(deceptusPlayerSwordAppearance(&armed, &animation, &definition, &draw) == DECEPTUS_APPEARANCE_READY);
+      assert(draw.kind == DECEPTUS_PLAYER_ROPE && !draw.flip_x);
+      assert(draw.frame == DECEPTUS_PLAYER_ROPE_SWORD_FIRST + DECEPTUS_PLAYER_ROPE_FRAMES + engine.entities[0].frame);
+   }
    engine = baseline;
    for (tick = 0; tick < 45; ++tick)
    {

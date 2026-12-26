@@ -32,13 +32,27 @@
 #define ROPE_SLACK 115
 #define ROPE_REGRAB_TICKS DECEPTUS_TICKS_MS(1000)
 #define ROPE_GRACE_TICKS DECEPTUS_TICKS_MS(600)
-/* the hold animation shows three frames over 183 ms: from 0, 67 and 133 ms. */
-#define ROPE_CYCLE_TICKS DECEPTUS_TICKS_MS(183)
-#define ROPE_SECOND_FRAME_TICKS DECEPTUS_TICKS_MS(67)
-#define ROPE_THIRD_FRAME_TICKS DECEPTUS_TICKS_MS(133)
+/* the climb shows the next of its frames every 0.0408 m of rope climbed (31 1/3 sub-pixels), as the original's
+   player_rope_hang distance_per_frame: the frame follows the hold's distance from the anchor, not time. */
+#define ROPE_CLIMB_FRAME_STEP_NUMERATOR 94
+#define ROPE_CLIMB_FRAME_STEP_DENOMINATOR 3
 /* a held body moves at most 7620 sub-pixels per second, just under a cell per tick at 60 Hz. at a lower tick
    rate a tick may move further: the move is made in pieces (include/deceptus/physics.h). */
 #define ROPE_VELOCITY_LIMIT DECEPTUS_SPEED(7620)
+
+/* the distance along the rope is the radius without its slack. the original counts it upwards, so the frames play
+   forwards while he climbs up. */
+static DeceptusU8 ropeClimbFrame(const DeceptusPlayerRope* hold)
+{
+   DeceptusU16 along;
+   DeceptusU32 steps;
+   along = hold->radius > ROPE_SLACK ? hold->radius - ROPE_SLACK : 0;
+   /* whole frame steps, rounded up: counted downwards and taken modulo the (power of two) frame count, that is the
+      frame of the distance counted upwards. */
+   steps = arithDivU32U16(arithMulU16(along, ROPE_CLIMB_FRAME_STEP_DENOMINATOR) + ROPE_CLIMB_FRAME_STEP_NUMERATOR - 1,
+                          ROPE_CLIMB_FRAME_STEP_NUMERATOR);
+   return (DeceptusU8)((0U - steps) & (DECEPTUS_PLAYER_ROPE_FRAMES - 1));
+}
 
 void deceptusPlayerRopeReset(DeceptusEngine* engine)
 {
@@ -211,6 +225,7 @@ static DeceptusU8 playerRopeGrab(DeceptusEngine* engine)
       player->crouched = 0;
       player->bend_ticks = 0;
       player->animation_ticks = 0;
+      player->frame = ropeClimbFrame(hold);
       return 1;
    }
    return 0;
@@ -485,11 +500,6 @@ DeceptusU8 deceptusPlayerRopeTick(DeceptusEngine* engine, const DeceptusInput* i
    player->velocity_x = playerRopeLimit((DeceptusI32)player->x - previous_x);
    player->velocity_y = playerRopeLimit((DeceptusI32)player->y - previous_y);
    deceptusGrabRopePin(engine, hold->rope_index, hold->node_index, player->x, player->y - DECEPTUS_FIXED(DECEPTUS_PLAYER_ROPE_HAND_OFFSET));
-   ++player->animation_ticks;
-   if (player->animation_ticks >= ROPE_CYCLE_TICKS)
-   {
-      player->animation_ticks = 0;
-   }
-   player->frame = player->animation_ticks < ROPE_SECOND_FRAME_TICKS ? 0 : player->animation_ticks < ROPE_THIRD_FRAME_TICKS ? 1 : 2;
+   player->frame = ropeClimbFrame(hold);
    return 1;
 }

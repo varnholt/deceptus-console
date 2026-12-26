@@ -3,6 +3,10 @@
 #include "deceptus/types.h"
 
 #define DECEPTUS_PLAYER_ROPE_HAND_OFFSET 20
+/* the rope climb images (the frame count is a power of two): eight frames facing right, eight facing left, then the same with the sword on his back. */
+#define DECEPTUS_PLAYER_ROPE_FRAMES 8
+#define DECEPTUS_PLAYER_ROPE_SWORD_FIRST 16
+#define DECEPTUS_PLAYER_ROPE_IMAGES 32
 
 typedef struct DeceptusPlayerRope
 {

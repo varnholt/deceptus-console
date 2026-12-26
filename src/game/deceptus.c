@@ -625,7 +625,7 @@ void deceptusRender(const DeceptusEngine* engine, DeceptusFrame* frame)
       if (index == 0 && engine->player_rope.attached)
       {
          draw->kind = DECEPTUS_PLAYER_ROPE;
-         draw->frame = entity->frame + (entity->facing_left ? 3 : 0);
+         draw->frame = entity->frame + (entity->facing_left ? DECEPTUS_PLAYER_ROPE_FRAMES : 0);
          draw->flip_x = 0;
       }
       else if (index == 0 && entity->in_water)

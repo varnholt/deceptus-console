@@ -49,9 +49,18 @@ most two ropes of at most 24 bodies each. No heap storage is used.
 release. Its caller-owned `deceptus_engine.player_rope` exposes
 `attached`, `rope_index` and `node_index`, along with bounded link,
 radius and cooldown state. Ordinary player collision remains shared
-engine collision. Attached animation uses `DECEPTUS_PLAYER_ROPE` (19),
-with three frames per direction at the source's 60/60/60 ms timing,
-represented by a repeating 4/4/3 tick sequence.
+engine collision. Attached animation uses `DECEPTUS_PLAYER_ROPE` (19):
+dstar's eight-frame climb (`player_rope_hang_*`). As in the original, the
+frame follows the rope, not a clock: the next frame shows every 0.0408 m
+of rope climbed, counted upwards, so he holds his pose while he hangs or
+swings. The images are the climb facing right, facing left, then the same
+two with the sword on his back. Each is the body with the original's
+over-rope layer (both arms, the near leg) laid on top, because the
+consoles draw the rope behind the player. The original hangs the rope from
+each frame's hand anchor; the consoles hang it from the middle of the
+frame, so the converter moves each frame sideways until the glove sits on
+the rope. The original has no eye positions for the climb, so the helmet
+is not shown on the rope.
 
 The narrow chain API is declared in `include/deceptus/grabrope.h`:
 

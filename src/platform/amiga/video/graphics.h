@@ -2,7 +2,7 @@
 #define DECEPTUS_AMIGA_GRAPHICS_H
 #include "deceptus/mechanisms.h"
 
-#define AMIGA_GRAPHICS_RESOURCES 1254
+#define AMIGA_GRAPHICS_RESOURCES 1280
 
 /* a room's frame and clip tables (format AN04): blitter frames are stored without the blitter's zero
    shift word and with one mask plane, unmirrored. hardware sprite frames lie apart in Chip RAM,

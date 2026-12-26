@@ -53,12 +53,15 @@ def compile_headtorch(data, output, sword_clips=None):
         for index in range(13):
             name='player_swim_idle' if index<5 else 'player_swim'
             swim.append(helmet_pose(animations,eyes,name+suffix,index if index<5 else index-5,side))
-        rope += [helmet_pose(animations,eyes,'player_jump_midair'+suffix,index,side) for index in range(3)]
         for name in sword_clips:
             animation_name=name+suffix
             for index in range(animations[animation_name]['sprite_count']):
                 sword.append(helmet_pose(animations,eyes,animation_name,index,side))
                 sources.append(dict(animation=animation_name,source_frame=index))
+    from rope_assets import PLAYER_CLIMB_FRAMES, PLAYER_ROPE_CYCLES
+    # the original has no eye positions for the climb, so it shows no helmet on the rope: these poses stay unset.
+    for name,_ in PLAYER_ROPE_CYCLES:
+        rope += [helmet_pose(animations,eyes,name,index,int(name.endswith('_l'))) for index in range(PLAYER_CLIMB_FRAMES)]
     if any(not pose[3] for pose in swim+sword):
         raise ValueError('headtorch eye metadata is missing for a displayed player cycle')
     right=config['right']
@@ -92,7 +95,9 @@ def compile_headtorch(data, output, sword_clips=None):
     lines+=['    {'+','.join(map(str,pose))+'},' for pose in swim]
     lines+=['};','static const GbaHeadtorchPose gba_headtorch_sword['+str(len(sword))+'] = {']
     lines+=['    {'+','.join(map(str,pose))+'},' for pose in sword]
-    lines+=['};','static const GbaHeadtorchPose gba_headtorch_rope[6] = {']
+    # whether any climb frame shows the helmet: when none does, a platform may leave the rope poses out.
+    lines+=['};','#define GBA_HEADTORCH_ROPE_SHOWN '+str(int(any(pose[3] for pose in rope)))]
+    lines+=['static const GbaHeadtorchPose gba_headtorch_rope['+str(len(rope))+'] = {']
     lines+=['    {'+','.join(map(str,pose))+'},' for pose in rope]
     lines+=['};','static const DeceptusI16 gba_headtorch_lamp_offsets[2][2] = {']
     lines+=['    {'+','.join(map(str,value))+'},' for value in lamp_offsets]

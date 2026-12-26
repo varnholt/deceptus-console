@@ -39,7 +39,7 @@ CHECKPOINT_CLOCK_HEIGHT = header_define('checkpointclock.h', 'CHECKPOINT_CLOCK_H
 EXTRA_HEART_FRAMES = header_define('extra.h', 'EXTRA_HEART_FRAMES')
 EXTRA_HEART_SIZE = header_define('extra.h', 'EXTRA_HEART_SIZE')
 # frames whose source colours exceed their OBJ range: the sword trails and the clock's activation glow.
-PALETTE_REDUCED = ('player-sword', 'checkpoint.png', item_icon_assets.SHEET)
+PALETTE_REDUCED = ('player-sword', 'player-rope', 'checkpoint.png', item_icon_assets.SHEET)
 FLOOR_SPIKES_ROWS = header_define('floorspikes.h', 'FLOOR_SPIKES_ROWS')
 # the chain link variants follow the engine's crusher image layout.
 CRUSHER_LINK_HEIGHT = header_define('crusher.h', 'CRUSHER_LINK_HEIGHT')
@@ -297,7 +297,9 @@ def compile_mechanisms(data, output):
                       ('frog-blue',48,48,8,63,52,32,False),
                       ('frog-blue-orb',120,120,8,8,52,4,True),
                       ('rope-segments.png',16,16,9,9,52,4,True),
-                      ('player-rope',72,48,3,6,2,32,True),
+                      # the rope climb, without and with the sword (rope_assets.PLAYER_ROPE_CYCLES): one more colour
+                      # than the player's OBJ range, so it is in PALETTE_REDUCED.
+                      ('player-rope',72,48,rope_assets.PLAYER_CLIMB_FRAMES,len(rope['player_frames']),2,32,True),
                       ('moveable_box.png',48,72,1,1,52,12,True),
                       # blade, ceiling mount, and the chain link with 0..23 of its top rows cut off (CRUSHER_IMAGE_*).
                       (CRUSHER_ATLAS,120,72,1,2+CRUSHER_LINK_HEIGHT,52,24,True),
@@ -315,12 +317,13 @@ def compile_mechanisms(data, output):
                       # extra.cpp heart_regular: each frame keeps its own source colours (EXTRA_HEART_*).
                       ('extra_heart.png',EXTRA_HEART_SIZE,EXTRA_HEART_SIZE,EXTRA_HEART_FRAMES,EXTRA_HEART_FRAMES,52,40,False)]
     for filename, width, height, columns, count, palette_first, palette_count, shared in specifications:
-        actual_filename = ('player.png' if filename in ('player-swim','player-splash','player-sword','player-helmet','player-rope') else
+        actual_filename = ('player.png' if filename in ('player-swim','player-splash','player-sword','player-helmet') else
+                           rope_assets.PLAYER_SHEET if filename == 'player-rope' else
                            'enemy_arrowtrap_2.png' if filename.startswith('trap-') else
                            'enemy_pirate_cannon.png' if filename == 'cannon-body' else
                            'enemy_frog.png' if filename in ('frog-blue', 'frog-blue-orb') else
                            'enemy_pirate_cannon_cannonball.png' if filename == 'cannonball' else filename)
-        generated = filename in ('headtorch-beam.png', 'rope-segments.png', spike_ball_assets.SHEET, rope_assets.LINKS_SHEET, item_icon_assets.SHEET)
+        generated = filename in ('headtorch-beam.png', 'rope-segments.png', 'player-rope', spike_ball_assets.SHEET, rope_assets.LINKS_SHEET, item_icon_assets.SHEET)
         atlas = Image.open((output if generated else data / 'sprites') / actual_filename).convert('RGBA')
         if filename == 'wooden_planks.png' and atlas.size != (7500, 326):
             raise ValueError('wooden plank atlas differs from its authored 50-frame directional layout')
@@ -551,8 +554,8 @@ def compile_assets(data, scene="lever", recipe_path=None):
                '#define GBA_IRON_DOOR_FIRST 728', '#define GBA_WOODEN_PLANKS_FIRST 842',
                '#define GBA_HEADTORCH_FIRST 942', '#define GBA_HEADTORCH_BEAM_FIRST 944',
                '#define GBA_ORB_FIRST 945', '#define GBA_FROG_BLUE_FIRST 953', '#define GBA_BLUE_FIREBALL_FIRST 1016',
-               '#define GBA_GRAB_ROPE_FIRST 1024', '#define GBA_PLAYER_ROPE_FIRST 1033', '#define GBA_MOVEABLE_BOX_FIRST 1039',
-               '#define GBA_CRUSHER_FIRST 1040', '#define GBA_FLOOR_SPIKES_FIRST 1066', '#define GBA_SPIKE_BALL_FIRST 1126', '#define GBA_CHECKPOINT_CLOCK_FIRST 1145', '#define GBA_ROPE_LINK_FIRST 1179', '#define GBA_ITEM_ICON_FIRST 1197', '#define GBA_EXTRA_HEART_FIRST 1204',
+               '#define GBA_GRAB_ROPE_FIRST 1024', '#define GBA_PLAYER_ROPE_FIRST 1033', '#define GBA_MOVEABLE_BOX_FIRST 1065',
+               '#define GBA_CRUSHER_FIRST 1066', '#define GBA_FLOOR_SPIKES_FIRST 1092', '#define GBA_SPIKE_BALL_FIRST 1152', '#define GBA_CHECKPOINT_CLOCK_FIRST 1171', '#define GBA_ROPE_LINK_FIRST 1205', '#define GBA_ITEM_ICON_FIRST 1223', '#define GBA_EXTRA_HEART_FIRST 1230',
                f'#define GBA_MECHANISM_FRAME_COUNT {mechanism_frames}',
                '#define GBA_ACTOR_FRAME_BYTES 1536', f'#define GBA_ACTOR_FRAME_COUNT {ACTOR_FRAME_COUNT}', '#endif', '']
     (OUTPUT / 'data.s').write_text('\n'.join(assembly) + '\n')
