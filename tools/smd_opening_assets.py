@@ -79,16 +79,19 @@ class Writer:
 # a clip whose steps change many cells keeps its tiles unpacked in ROM, with a table of each cell's
 # tile per frame: the Mega Drive then rewrites the changed tiles in place, where hashing them into
 # the tile cache and unpacking them from the room's packed patterns cost more than the rest of the
-# clip's upkeep. a clip with more unpacked tiles than the cap stays packed; ROM is nearly full.
+# clip's upkeep. each cell holds a video memory slot of its own, so a large clip (the long water
+# surfaces) would crowd out the rest of the room, and a clip with more unpacked tiles than the cap
+# stays packed because ROM is nearly full.
 FIXED_CLIP_CHANGES=16
+FIXED_CLIP_CELLS=64
 FIXED_CLIP_RAW_BYTES=32768
 
 
 def fixed_clip_tiles(cells,frames):
     """the clip's room patterns in order, and each cell's index among them per frame; None when the clip
-    changes too few cells per step or has too many tiles to keep unpacked."""
+    changes too few cells per step, has too many cells, or too many tiles to keep unpacked."""
     numbers=cells[:,:,0].reshape(frames,-1).astype(int)
-    if frames<2 or (numbers!=np.roll(numbers,-1,axis=0)).sum()/frames<FIXED_CLIP_CHANGES:
+    if frames<2 or numbers.shape[1]>FIXED_CLIP_CELLS or (numbers!=np.roll(numbers,-1,axis=0)).sum()/frames<FIXED_CLIP_CHANGES:
         return None
     unique=sorted(set(numbers.ravel().tolist()))
     if len(unique)*32>FIXED_CLIP_RAW_BYTES:
