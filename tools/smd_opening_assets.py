@@ -76,10 +76,25 @@ class Writer:
         (self.output/'data.s').write_text('\n'.join(self.assembly)+'\n')
 
 
-# a clip stepping every tick with at least this many frames keeps its tiles unpacked in ROM, with a
-# table of each cell's tile per frame: such a clip changes most of its cells every presentation, and
-# unpacking those tiles from the room's packed patterns cost more than the rest of its upkeep.
-FIXED_CLIP_FRAMES=8
+# a clip whose steps change many cells keeps its tiles unpacked in ROM, with a table of each cell's
+# tile per frame: the Mega Drive then rewrites the changed tiles in place, where hashing them into
+# the tile cache and unpacking them from the room's packed patterns cost more than the rest of the
+# clip's upkeep. a clip with more unpacked tiles than the cap stays packed; ROM is nearly full.
+FIXED_CLIP_CHANGES=16
+FIXED_CLIP_RAW_BYTES=32768
+
+
+def fixed_clip_tiles(cells,frames):
+    """the clip's room patterns in order, and each cell's index among them per frame; None when the clip
+    changes too few cells per step or has too many tiles to keep unpacked."""
+    numbers=cells[:,:,0].reshape(frames,-1).astype(int)
+    if frames<2 or (numbers!=np.roll(numbers,-1,axis=0)).sum()/frames<FIXED_CLIP_CHANGES:
+        return None
+    unique=sorted(set(numbers.ravel().tolist()))
+    if len(unique)*32>FIXED_CLIP_RAW_BYTES:
+        return None
+    order={number:index for index,number in enumerate(unique)}
+    return unique,[order[number] for number in numbers.ravel().tolist()]
 
 
 def compile_background(image,foreground,clips,storm_mask=None,banks=2):
@@ -227,10 +242,10 @@ def compile_opening(data,output,metadata_source,rooms=26):
             if clip.get('frame_durations'):
                 duration=name+'_durations';lines.append(array(duration,clip['frame_durations'],'u16',32))
             tiles=raw='0'
-            if clip['frame_ticks']==1 and clip['frame_count']>=FIXED_CLIP_FRAMES:
-                numbers=[int(number) for number in cells[:,:,0].ravel()];unique=sorted(set(numbers));order={number:index for index,number in enumerate(unique)}
-                tiles=name+'_tiles';lines.append(array(tiles,[order[number] for number in numbers],'u16',32))
-                raw=name+'_raw';writer.raw(raw,b''.join(result['patterns'][number*32:number*32+32] for number in unique))
+            fixed=fixed_clip_tiles(cells,clip['frame_count'])
+            if fixed:
+                tiles=name+'_tiles';lines.append(array(tiles,fixed[1],'u16',32))
+                raw=name+'_raw';writer.raw(raw,b''.join(result['patterns'][number*32:number*32+32] for number in fixed[0]))
             x,y,width,height=clip['bounds']
             animations.append('{'+','.join(map(str,[x//8,y//8,width//8,height//8,clip['frame_count'],clip['frame_ticks'],clip.get('required_flags',0),clip.get('forbidden_flags',0)]))+','+duration+','+blob+','+str(clip.get('plane',0))+','+tiles+','+raw+'}')
         pointer='0'
