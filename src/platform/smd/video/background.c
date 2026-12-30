@@ -13,6 +13,9 @@
 /* per-slot state bits: an upload is owed, or the slot sits in the free ring. */
 #define SLOT_PENDING 1
 #define SLOT_QUEUED 2
+/* the fewest frames of a clip stepping every presentation that gets fixed slots: a short loop's
+   tiles stay resident in the cache anyway. */
+#define FIXED_CLIP_FRAMES 8
 /* the window's two edge columns, which a scroll step loads anew. */
 #define EDGE_LEFT 0
 #define EDGE_RIGHT 1
@@ -48,6 +51,11 @@ static const SmdStage* stage;
 static DeceptusU16 source_flags;
 static DeceptusI16 scroll_x, scroll_y;
 static DeceptusU32 tile_buffer[8];
+/* a fast clip (one that steps every presentation) gives each of its cells a pattern number of its
+   own above the room's patterns, so the cell keeps one video memory slot whose tile is rewritten
+   when the frame changes; clip_base is the first such number per clip, or EMPTY. pattern_limit is
+   one past the last. */
+static DeceptusU16 clip_base[WORLD_CLIPS], pattern_limit;
 DeceptusU8 smd_background_error, smd_background_full;
 DeceptusU16 smd_background_dma_bytes, smd_background_uploads;
 
@@ -181,6 +189,12 @@ static __inline__ void releaseSlot(DeceptusU16 slot)
       and uploading it again. it is only evicted when its slot is reused. */
    if (!--work.references[slot] && !(work.pending[slot] & SLOT_QUEUED))
    {
+      /* a fast clip cell's tile goes stale once nobody shows it, so its slot keeps nothing. */
+      if (work.resident[slot] >= stage->pattern_count)
+      {
+         hashDelete(hashFind(work.resident[slot], 0));
+         work.resident[slot] = EMPTY;
+      }
       work.pending[slot] |= SLOT_QUEUED;
       tail = work.free_head + work.free_count;
       if (tail >= SMD_WORLD_SLOTS)
@@ -237,6 +251,26 @@ static DeceptusU16 takeFreeSlot(void)
    return EMPTY;
 }
 
+/* owes the slot's tile an upload at the next commit. */
+static void queueUpload(DeceptusU16 slot)
+{
+   if (work.pending[slot] & SLOT_PENDING)
+   {
+      return;
+   }
+   work.pending[slot] |= SLOT_PENDING;
+   if (work.upload_count < MAX_UPLOADS)
+   {
+      work.uploads[work.upload_count++] = slot;
+   }
+   else
+   {
+      work.reload = 1;
+      smd_background_full = 1;
+   }
+   smd_background_dma_bytes += 32;
+}
+
 static DeceptusU16 acquire(DeceptusU16 pattern)
 {
    DeceptusU16 key, slot;
@@ -244,7 +278,7 @@ static DeceptusU16 acquire(DeceptusU16 pattern)
    {
       return 0;
    }
-   if (pattern >= stage->pattern_count)
+   if (pattern >= pattern_limit)
    {
       smd_background_error = 1;
       return 0;
@@ -274,20 +308,7 @@ static DeceptusU16 acquire(DeceptusU16 pattern)
          return 0;
       }
       work.resident[slot] = pattern;
-      if (!(work.pending[slot] & SLOT_PENDING))
-      {
-         work.pending[slot] |= SLOT_PENDING;
-         if (work.upload_count < MAX_UPLOADS)
-         {
-            work.uploads[work.upload_count++] = slot;
-         }
-         else
-         {
-            work.reload = 1;
-            smd_background_full = 1;
-         }
-         smd_background_dma_bytes += 32;
-      }
+      queueUpload(slot);
       if (work.hash_keys[key] == DELETED)
       {
          --work.tombstones;
@@ -339,13 +360,14 @@ static DeceptusU8 cellValue(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y, Dece
    const SmdRomBlob* blob;
    const SmdBackgroundAnimation* clip;
    const DeceptusU8* cell;
-   DeceptusU16 row, column, index, pattern, attributes;
+   DeceptusU16 row, column, index, pattern, attributes, winner;
    pattern = attributes = 0;
    if (x >= 0 && y >= 0 && x < stage->columns && y < stage->rows)
    {
       blob = plane ? &stage->foreground : &stage->background;
       row = y;
       column = x;
+      winner = EMPTY;
       for (index = 0; index < stage->animation_count; ++index)
       {
          clip = &stage->animations[index];
@@ -355,6 +377,7 @@ static DeceptusU8 cellValue(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y, Dece
             blob = &clip->cells;
             row = work.frame[index] * clip->rows + y - clip->top;
             column = x - clip->left;
+            winner = index;
          }
       }
       cell = smdCell(blob, row, column);
@@ -364,6 +387,11 @@ static DeceptusU8 cellValue(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y, Dece
          return 0;
       }
       pattern = ((DeceptusU16)cell[0] << 8) | cell[1];
+      if ((winner != EMPTY) && (clip_base[winner] != EMPTY))
+      {
+         clip = &stage->animations[winner];
+         pattern = clip_base[winner] + (y - clip->top) * clip->columns + column;
+      }
       attributes = ((DeceptusU16)cell[2] << 8) | cell[3];
    }
    *pattern_out = pattern;
@@ -371,10 +399,10 @@ static DeceptusU8 cellValue(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y, Dece
    return 1;
 }
 
-static void storeCell(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y, DeceptusU8 dirty, DeceptusU16 pattern, DeceptusU16 attributes)
+/* marks the map cell for upload, as its plane's column (dirty 1) or within its row. */
+static void markCell(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y, DeceptusU8 dirty)
 {
    DeceptusU16 column, index;
-   work.maps[plane][mapAddress(x, y)] = acquire(pattern) | attributes;
    /* one column per plane goes up as a column; a second in the same presentation, when the window
     * steps more than one cell, goes up with the rows. */
    if ((dirty == 1) && ((work.dirty_column[plane] >= 64) || (work.dirty_column[plane] == (x & 63))))
@@ -402,6 +430,12 @@ static void storeCell(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y, DeceptusU8
       }
       work.dirty_rows[plane][index >> 4] |= 1U << (index & 15);
    }
+}
+
+static void storeCell(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y, DeceptusU8 dirty, DeceptusU16 pattern, DeceptusU16 attributes)
+{
+   work.maps[plane][mapAddress(x, y)] = acquire(pattern) | attributes;
+   markCell(plane, x, y, dirty);
 }
 
 static void loadCell(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y, DeceptusU8 dirty)
@@ -647,6 +681,24 @@ static DeceptusU8 clipCovered(DeceptusU16 index)
    return 0;
 }
 
+/* whether an enabled clip after this one on its plane covers the cell, so that cellValue shows it. */
+static DeceptusU8 cellInLaterClip(DeceptusU16 index, DeceptusI16 x, DeceptusI16 y)
+{
+   const SmdBackgroundAnimation *clip, *other;
+   DeceptusU16 later;
+   clip = &stage->animations[index];
+   for (later = index + 1; later < stage->animation_count; ++later)
+   {
+      other = &stage->animations[later];
+      if ((other->plane == clip->plane) && clipEnabled(other, source_flags) && (x >= other->left) && (y >= other->top) &&
+          (x < other->left + other->columns) && (y < other->top + other->rows))
+      {
+         return 1;
+      }
+   }
+   return 0;
+}
+
 /* sequential reader over one run-length row of map cells. */
 typedef struct SmdCellRun
 {
@@ -808,6 +860,76 @@ static DeceptusU8 cellRunSkip(SmdCellRun* run, DeceptusU16 count)
    return 1;
 }
 
+/* refreshClipRow for a fast clip. a cell keeps its own pattern number and slot, so a changed tile
+   is only rewritten in place, and the map entry only changes with the cell's attributes. a cell a
+   later clip covers shows that clip and is resolved in full. */
+static void refreshFixedClipRow(
+   DeceptusU16 index,
+   DeceptusU16 frame,
+   DeceptusU16 previous,
+   DeceptusI16 y,
+   DeceptusI16 clip_left,
+   DeceptusI16 clip_right,
+   DeceptusU8 covered
+)
+{
+   const SmdBackgroundAnimation* clip;
+   SmdCellRun now, before;
+   const DeceptusU8 *a, *b;
+   DeceptusU16 *entry, pattern, attributes;
+   DeceptusI16 x;
+   clip = &stage->animations[index];
+   if (!cellRunStart(&now, &clip->cells, frame * clip->rows + y - clip->top) ||
+       !cellRunStart(&before, &clip->cells, previous * clip->rows + y - clip->top))
+   {
+      for (x = clip_left; x < clip_right; ++x)
+      {
+         refreshCell(clip->plane, x, y);
+      }
+      return;
+   }
+   if (sameEncodedRow(&now, &before))
+   {
+      return;
+   }
+   if (!cellRunSkip(&now, clip_left - clip->left) || !cellRunSkip(&before, clip_left - clip->left))
+   {
+      smd_background_error = 1;
+      return;
+   }
+   pattern = clip_base[index] + (y - clip->top) * clip->columns + (clip_left - clip->left);
+   for (x = clip_left; x < clip_right; ++x, ++pattern)
+   {
+      a = cellRunNext(&now);
+      b = cellRunNext(&before);
+      if (!a || !b)
+      {
+         smd_background_error = 1;
+         return;
+      }
+      if (a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3])
+      {
+         continue;
+      }
+      entry = &work.maps[clip->plane][mapAddress(x, y)];
+      attributes = ((DeceptusU16)a[2] << 8) | a[3];
+      if ((covered && cellInLaterClip(index, x, y)) || (attributes & 0x7ff) || (work.resident[*entry & 0x7ff] != pattern))
+      {
+         refreshCell(clip->plane, x, y);
+         continue;
+      }
+      if (a[0] != b[0] || a[1] != b[1])
+      {
+         queueUpload(*entry & 0x7ff);
+      }
+      if ((*entry & ~0x7ff) != attributes)
+      {
+         *entry = (*entry & 0x7ff) | attributes;
+         markCell(clip->plane, x, y, 2);
+      }
+   }
+}
+
 /* a new window row in one pass over its run-length row, instead of walking the row from its start
    for each cell. rows a clip covers, or that leave the room, take loadCell per cell; the cells are
    stored in the same order either way, so the cache ends in the same state. skip is a column the
@@ -921,6 +1043,8 @@ static void loadWindow(DeceptusI16 left, DeceptusI16 top)
 
 void smdBackgroundLoad(DeceptusU8 room)
 {
+   const SmdBackgroundAnimation* clip;
+   DeceptusU16 index;
    smd_background_error = smd_graphics_error = 0;
    if (room >= SMD_STAGE_COUNT)
    {
@@ -935,6 +1059,17 @@ void smdBackgroundLoad(DeceptusU8 room)
    }
    memset(&work, 0, sizeof(work));
    work.flags = source_flags;
+   pattern_limit = stage->pattern_count;
+   for (index = 0; index < stage->animation_count; ++index)
+   {
+      clip = &stage->animations[index];
+      clip_base[index] = EMPTY;
+      if ((clip->frame_ticks == 1) && !clip->durations && (clip->frames >= FIXED_CLIP_FRAMES))
+      {
+         clip_base[index] = pattern_limit;
+         pattern_limit += clip->columns * clip->rows;
+      }
+   }
    PAL_setColors(0, stage->palette, 32, CPU);
 }
 
@@ -1072,6 +1207,13 @@ void smdBackgroundPrepare(DeceptusI16 camera_x, DeceptusI16 camera_y)
          clip_bottom = top + WORLD_HEIGHT < clip->top + clip->rows ? top + WORLD_HEIGHT : clip->top + clip->rows;
          for (y = clip_top; y < clip_bottom; ++y)
          {
+            if ((stepped & (1U << index)) && (clip_base[index] != EMPTY))
+            {
+               refreshFixedClipRow(
+                  index, work.frame[index], work.frame[index] ? work.frame[index] - 1 : clip->frames - 1, y, clip_left, clip_right, covered
+               );
+               continue;
+            }
             if (stepped & (1U << index))
             {
                refreshClipRow(
@@ -1124,6 +1266,41 @@ void smdBackgroundPrepare(DeceptusI16 camera_x, DeceptusI16 camera_y)
    }
 }
 
+/* the pattern's tile into tile_buffer; a fast clip cell's number stands for the room pattern the
+   cell shows in its clip's current frame. */
+static DeceptusU8 decodePattern(DeceptusU16 pattern)
+{
+   const SmdBackgroundAnimation* clip;
+   const DeceptusU8* cell;
+   DeceptusU16 index, offset, size;
+   if (pattern >= stage->pattern_count)
+   {
+      for (index = 0; index < stage->animation_count; ++index)
+      {
+         clip = &stage->animations[index];
+         size = clip->columns * clip->rows;
+         if ((clip_base[index] != EMPTY) && (pattern >= clip_base[index]) && (pattern - clip_base[index] < size))
+         {
+            break;
+         }
+      }
+      if (index == stage->animation_count)
+      {
+         smd_background_error = 1;
+         return 0;
+      }
+      offset = pattern - clip_base[index];
+      cell = smdCell(&clip->cells, work.frame[index] * clip->rows + offset / clip->columns, offset % clip->columns);
+      if (!cell)
+      {
+         smd_background_error = 1;
+         return 0;
+      }
+      pattern = ((DeceptusU16)cell[0] << 8) | cell[1];
+   }
+   return smdDecodeBlock(&stage->patterns, pattern, (DeceptusU8*)tile_buffer);
+}
+
 void smdBackgroundCommit(void)
 {
    DeceptusU16 index, slot, plane, row, base, half, rows;
@@ -1136,7 +1313,7 @@ void smdBackgroundCommit(void)
       slot = work.reload ? index : work.uploads[index];
       if ((work.pending[slot] & SLOT_PENDING) && work.resident[slot] != EMPTY)
       {
-         if (!smdDecodeBlock(&stage->patterns, work.resident[slot], (DeceptusU8*)tile_buffer))
+         if (!decodePattern(work.resident[slot]))
          {
             return;
          }
