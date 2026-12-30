@@ -164,6 +164,9 @@ def portable_metadata(source,output):
 # the player's own art, drawn with the actor palette: player.png and the rope climb sheet made from it. the
 # palette is fitted to player.png's frames only; the climb uses the same colours and keeps it unchanged.
 PLAYER_SOURCES=('player.png',rope_assets.PLAYER_SHEET)
+# the player's basic frames come first and make up most of the sprite pieces sent on the way through the
+# rooms: they are kept unpacked in ROM as well, so sending one is a copy instead of an unpack.
+ACTOR_RESOURCES=26
 
 
 def compile_sprites(data,output,writer):
@@ -181,12 +184,18 @@ def compile_sprites(data,output,writer):
         if bank==2:
             colors.append(0x0eee)
         lines.append(array('smd_sprite_palette'+str(bank),colors,'u16',16))
-    descriptors=[];quads=bytearray();offsets=[];masks=[];dedup={}
-    for image,record in zip(images,records):
+    descriptors=[];quads=bytearray();offsets=[];masks=[];dedup={};raw=bytearray();raw_offsets=[];raw_dedup={}
+    for index,(image,record) in enumerate(zip(images,records)):
         bank=2 if record['source'] in PLAYER_SOURCES else 3
         packed,columns,rows,occupied=sprite_chunks(image,palettes[bank]);digest=hashlib.sha256(packed).hexdigest()
         if digest not in dedup:
             dedup[digest]=writer.blob('smd_sprite_gfx'+str(len(dedup)),packed,128)
+        if index<ACTOR_RESOURCES:
+            if record['source']!='player.png':
+                raise ValueError('the unpacked actor frames must be the player\'s')
+            if digest not in raw_dedup:
+                raw_dedup[digest]=len(raw)//128;raw.extend(packed)
+            raw_offsets.append(raw_dedup[digest])
         trim=record.get('trim_offset',[0,0]);name=dedup[digest]
         descriptors.append('{'+name+','+','.join(map(str,[len(packed),columns,rows,*trim,bank]))+'}')
         offsets.append(len(quads));quads.extend(occupied);mask=bytearray(8)
@@ -196,8 +205,10 @@ def compile_sprites(data,output,writer):
         masks.append(mask)
     lines+=[f'const SmdSpriteResource smd_sprite_resources[{len(descriptors)}] = {{',*['    '+value+',' for value in descriptors],'};',
             f'const DeceptusU8 smd_sprite_opaque[{len(masks)}][8] = {{',*['{'+','.join(map(str,mask))+'},' for mask in masks],'};',
-            array('smd_sprite_quad_offsets',offsets,'u16',16),array('smd_sprite_quads',quads,'u8',32)]
-    return lines,dict(resources=len(images),unique_graphics=len(dedup),pieces=len(quads),actor_colors=13,actor_black_slot=33,common_colors=15,ui_white_slot=47)
+            array('smd_sprite_quad_offsets',offsets,'u16',16),array('smd_sprite_quads',quads,'u8',32),
+            array('smd_sprite_raw_pieces',raw_offsets,'u16',16)]
+    writer.raw('smd_sprite_raw',bytes(raw))
+    return lines,dict(raw_actor_bytes=len(raw),resources=len(images),unique_graphics=len(dedup),pieces=len(quads),actor_colors=13,actor_black_slot=33,common_colors=15,ui_white_slot=47)
 
 
 def compile_font(data,writer):
@@ -264,7 +275,7 @@ def compile_opening(data,output,metadata_source,rooms=26):
     sprite_lines,sprite_report=compile_sprites(data,output,writer);font_lines,font_tiles=compile_font(data,writer)
     header=['#ifndef SMD_ASSETS_H','#define SMD_ASSETS_H','#include "deceptus/adventure.h"',
             '#define SMD_OPENING 1',f'#define SMD_STAGE_COUNT {rooms}',f'#define SMD_SPRITE_RESOURCE_COUNT {sprite_resource_count()}',
-            '#define SMD_ACTOR_FIRST 0','#define SMD_SPRITE_QUADS 1','#define SMD_SPRITE_OPAQUE_MASK 1',f'#define SMD_FONT_TILES {font_tiles}',
+            '#define SMD_ACTOR_FIRST 0',f'#define SMD_SPRITE_RAW_RESOURCES {ACTOR_RESOURCES}','#define SMD_SPRITE_QUADS 1','#define SMD_SPRITE_OPAQUE_MASK 1',f'#define SMD_FONT_TILES {font_tiles}',
             '#define SMD_FONT_ROWS 2','#define SMD_FONT_SOURCE_TOP 3','#define SMD_ROM_BLOB_RLE 1',
             'typedef struct SmdRomBlob { const DeceptusU8 *data; const DeceptusU32 *bases; const DeceptusU16 *offsets; DeceptusU16 block_bytes,blocks; DeceptusU8 unit_bytes,group_shift; } SmdRomBlob;',
             'typedef struct SmdBackgroundAnimation { DeceptusU16 left,top,columns,rows,frames,frame_ticks,required_flags,forbidden_flags; const DeceptusU16 *durations; SmdRomBlob cells; DeceptusU8 plane; const DeceptusU16 *tiles; const DeceptusU32 *raw; } SmdBackgroundAnimation;',
@@ -273,6 +284,7 @@ def compile_opening(data,output,metadata_source,rooms=26):
             'typedef struct SmdFontGlyph { DeceptusU16 tile; DeceptusU8 columns; } SmdFontGlyph;',
             'extern const SmdStage smd_stages[SMD_STAGE_COUNT];','extern const SmdSpriteResource smd_sprite_resources[SMD_SPRITE_RESOURCE_COUNT];',
             'extern const DeceptusU8 smd_sprite_opaque[SMD_SPRITE_RESOURCE_COUNT][8],smd_sprite_quads[];','extern const DeceptusU16 smd_sprite_quad_offsets[SMD_SPRITE_RESOURCE_COUNT],smd_sprite_palette2[16],smd_sprite_palette3[16];',
+            'extern const DeceptusU16 smd_sprite_raw_pieces[SMD_SPRITE_RAW_RESOURCES];','extern const DeceptusU32 smd_sprite_raw[];',
             'extern const SmdRomBlob smd_font;','extern const SmdFontGlyph smd_font_glyphs[95];',
             'extern const DeceptusCampaignDef smd_campaign_definition;','extern const DeceptusAdventureDef smd_tutorial_definition;']
     for name,value in re.findall(r'#define (GBA_\w+_FIRST) (\d+)',(ROOT/'assets/generated/gba/gba_assets.h').read_text()):

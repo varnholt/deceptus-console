@@ -798,11 +798,19 @@ static void smdSpritesPreload(void)
       {
          continue;
       }
-      if (!smdDecodeBlock(&smd_sprite_resources[slot->resource].graphics, slot->piece, (DeceptusU8*)smd_sprite_buffer))
+      if (slot->resource < SMD_SPRITE_RAW_RESOURCES)
       {
-         return;
+         /* a piece is four tiles of eight long words. */
+         smdWriteTiles(smd_sprite_raw + (smd_sprite_raw_pieces[slot->resource] + slot->piece) * 32, smdObjTile(index), 4);
       }
-      smdWriteTiles(smd_sprite_buffer, smdObjTile(index), 4);
+      else
+      {
+         if (!smdDecodeBlock(&smd_sprite_resources[slot->resource].graphics, slot->piece, (DeceptusU8*)smd_sprite_buffer))
+         {
+            return;
+         }
+         smdWriteTiles(smd_sprite_buffer, smdObjTile(index), 4);
+      }
       slot->pending = 0;
       --smd_obj_pending_count;
    }
