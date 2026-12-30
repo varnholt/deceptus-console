@@ -2,6 +2,7 @@
 #include <genesis.h>
 #include "deceptus/appearance.h"
 #include "deceptus/enemies.h"
+#include "deceptus/ropelink.h"
 #include "opening_video.h"
 #include "smd_headtorch_resources.h"
 #include "smd_sword_resources.h"
@@ -558,6 +559,22 @@ static void smdSpritesInit(void)
    smd_sprite_room_load = 1;
 }
 
+/* the grab ropes' pieces as the shared drawing emits them, stepped along each link instead of a
+   multiply and a division per piece: in the Mausoleum the shared walk cost about 100 scan lines a
+   picture. */
+static DeceptusU8 smdRopeSprites(const DeceptusEngine* engine, DeceptusSpriteEmitter emit, void* context)
+{
+   DeceptusU8 rope;
+   for (rope = 0; rope < engine->grab_ropes.count; ++rope)
+   {
+      if (isRopeOnScreen(engine, rope) && !emitRopePiecesStepped(engine, rope, emit, context))
+      {
+         return 0;
+      }
+   }
+   return 1;
+}
+
 static void smdSpritesPreparePass(const DeceptusAdventure* game, const DeceptusFrame* frame)
 {
    DeceptusU16 index, other, resource, active_count;
@@ -570,7 +587,7 @@ static void smdSpritesPreparePass(const DeceptusAdventure* game, const DeceptusF
       smd_headtorch_rope,
       smd_headtorch_sword,
       smd_headtorch_lamp_offsets,
-      0
+      smdRopeSprites
    };
    smd_obj_request_count = smd_obj_count = 0;
    smd_sprite_overflow = smd_sprite_blank = 0;
