@@ -284,6 +284,16 @@ python deceptus.py verify dos                     # route replay in a hidden DOS
 
 See [DOS.md](DOS.md) for the package, the route check and the measured speed.
 
+## STM32 builds
+
+```powershell
+python tools/bootstrap_stm32.py                   # arm-none-eabi-gcc and ST's drivers
+python tools/build_stm32.py --simulator           # firmware and Windows simulator in build/stm32/
+python tools/verify_stm32.py                      # route replay on the simulator, no window
+```
+
+See [STM32.md](STM32.md) for the board, flashing and what is not done yet.
+
 ## Packaging
 
 `tools/package_preview.py` verifies and packages the curated four-area preview.

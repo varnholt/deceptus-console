@@ -472,7 +472,8 @@ bounded tile clips.
 Keep gameplay rules and source identities in shared code, then implement the
 new platform's input, graphics/resource layout, audio and save adapters. Reuse
 the lossless source import, not another console's reduced palettes or tiles.
-DOS and STM32 are the next candidates; neither has a backend yet.
+The MS-DOS port draws its 256-colour picture in software; the STM32 port reuses that
+renderer and the DOS rooms with its own main loop and board layer ([STM32](STM32.md)).
 
 ## Water and blob behavior
 

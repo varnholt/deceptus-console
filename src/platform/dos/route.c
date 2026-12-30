@@ -1,6 +1,9 @@
-/* the route check's replay (route.h); built only with DOS_ROUTE. */
+/* the route check's replay (route.h); built only with DOS_ROUTE. the STM32 simulator builds it too
+ * (src/platform/stm32/sim/); only the memory figures are DOS's own. */
 #include "route.h"
+#ifdef __DJGPP__
 #include <dpmi.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include "dos_content.h"
@@ -25,8 +28,10 @@ static DeceptusU32 part_totals[ROUTE_PARTS];
 static RoomTiming timings[ROOMS];
 static DeceptusU16 shots;
 static DeceptusU8 last_room = 0xff;
+#ifdef __DJGPP__
 /* the least free memory seen, read after every room load. */
 static unsigned long least_free = 0xffffffffUL;
+#endif
 
 static DeceptusU32 readLong(FILE* file)
 {
@@ -185,10 +190,12 @@ DeceptusU8 routePictureEnd(const DeceptusAdventure* game, const DeceptusU8* pict
       timing->late += spent > LATE_MICROSECONDS;
       timing->longest = spent > timing->longest ? spent : timing->longest;
    }
+#ifdef __DJGPP__
    else
    {
       least_free = _go32_dpmi_remaining_physical_memory() < least_free ? _go32_dpmi_remaining_physical_memory() : least_free;
    }
+#endif
    last_room = game->campaign.room_index;
    if (step >= step_count)
    {
@@ -213,7 +220,9 @@ void routeClose(const char* failure)
 {
    FILE* file;
    DeceptusU8 room;
+#ifdef __DJGPP__
    __dpmi_free_mem_info memory;
+#endif
    if (!log_file)
    {
       return;
@@ -225,8 +234,10 @@ void routeClose(const char* failure)
    {
       return;
    }
+#ifdef __DJGPP__
    __dpmi_get_free_memory_information(&memory);
    fprintf(file, "memory %lu %lu\n", memory.total_number_of_physical_pages * 4096UL, least_free);
+#endif
    fprintf(file, "parts");
    for (room = 0; room < ROUTE_PARTS; ++room)
    {

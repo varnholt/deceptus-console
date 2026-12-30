@@ -1,0 +1,62 @@
+name: Build STM32
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stm32-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  stm32:
+    # Windows, so one job builds the board firmware and the simulator from the same converted rooms,
+    # and replays the opening route on the simulator.
+    runs-on: windows-2025
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: console
+    steps:
+      - name: Check out console engine
+        uses: actions/checkout@v7
+        with:
+          path: console
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: console/requirements.txt
+
+      - name: Install build dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Install the Arm compiler and ST's drivers
+        run: python tools/bootstrap_stm32.py
+
+      - name: Build STM32 firmware and simulator from original assets
+        run: python tools/build_stm32.py --simulator
+
+      - name: Replay the opening route on the simulator
+        run: python tools/verify_stm32.py
+
+      - name: Upload STM32 firmware and simulator
+        uses: actions/upload-artifact@v7
+        with:
+          name: stm32-${{ github.sha }}
+          path: |
+            console/build/stm32/firmware/firmware.elf
+            console/build/stm32/firmware/firmware.hex
+            console/build/stm32/firmware/firmware.map
+            console/build/stm32/simulator/simulator.exe
+            console/build/stm32/simulator/rooms.bin
+          if-no-files-found: error
+          retention-days: 14

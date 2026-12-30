@@ -57,6 +57,9 @@ python deceptus.py build dos      # the same
 - GitHub Actions builds the package on Linux on every pull request
   (`.github/workflows/build-dos.yml`) and offers it as a download.
 
+The STM32 port ([STM32.md](STM32.md)) draws with the same renderer
+(`src/platform/dos/video/`) and reads the same room files, packed into one image.
+
 The Sound Blaster backend lives in `src/platform/dos/audio/`. When that folder and
 `tools/dos_audio.py` are present, the build compiles them; otherwise it builds the silent
 backend `src/platform/dos/silent.c`. The game talks to either through three calls in
