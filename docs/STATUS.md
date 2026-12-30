@@ -12,6 +12,7 @@ Updated 26 December 2026.
 | SNES (SA-1 cartridge) | All 26 rooms, route passes | a steady 30 fps in the first room, full game speed | Music and sound effects |
 | Mega Drive | All 26 rooms, route passes | about 27 pictures and 50 ticks per second in the first room (83% game speed) | Music and sound effects |
 | MS-DOS (486DX/33, VGA) | All 26 rooms, route passes | 35 of 35 pictures per second in every room on the route, no late picture (DOSBox-X as a 486DX/33) | Sound Blaster music and sound cues; silent without a card |
+| STM32F769I-DISCO (prototype) | All 26 rooms; route passes in the Windows simulator | Not measured: not run on a board yet ([STM32](STM32.md)) | None yet |
 | Native host | Shared simulation, small preview, engine and converter tests | | |
 
 "Route passes" means the 56-checkpoint normal-input route from New Game to the sword

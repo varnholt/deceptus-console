@@ -4,7 +4,7 @@
 
 /* one room's graphics file (tools/dos_assets.py): its palette, 8x8 tiles at one byte per pixel,
  * background and foreground maps, animated cells and sprite frames. the whole file stays in memory
- * while the player is in the room. */
+ * while the player is in the room. the STM32 port reads the same files from flash. */
 
 #define ROOMGFX_TILE_BYTES 64
 #define ROOMGFX_LIGHT_LEVELS 4
@@ -28,7 +28,7 @@ typedef struct __attribute__((packed)) RoomSprite
 
 typedef struct RoomGraphics
 {
-   DeceptusU8* data;
+   const DeceptusU8* data;
    DeceptusU32 size;
    DeceptusU16 width, height, columns, rows, tile_count, resource_count, clip_count, storm_count;
    const DeceptusU8 *palette, *storm, *light, *tiles, *opaque, *sprite_pixels;
@@ -37,8 +37,9 @@ typedef struct RoomGraphics
    const RoomSprite* sprites;
 } RoomGraphics;
 
-/* reads GFX\ROOMnn.GFX in place of the previous room's file; 0 on a missing or damaged file. */
-DeceptusU8 roomGraphicsLoad(RoomGraphics* graphics, DeceptusU8 room);
+/* takes a room's file of size bytes, which stays where it is while the room is shown; 0 when it is
+   damaged. */
+DeceptusU8 roomGraphicsOpen(RoomGraphics* graphics, const DeceptusU8* data, DeceptusU32 size);
 void roomGraphicsRelease(RoomGraphics* graphics);
 /* a resource's sprite frame, or 0 when the room has none for it. */
 const RoomSprite* roomGraphicsSprite(const RoomGraphics* graphics, DeceptusU16 resource);
