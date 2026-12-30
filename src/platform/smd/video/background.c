@@ -879,6 +879,11 @@ static void refreshFixedClipRow(
    DeceptusU16 *entry, pattern, attributes;
    DeceptusI16 x;
    clip = &stage->animations[index];
+   /* the clip lies left or right of the window. */
+   if (clip_left >= clip_right)
+   {
+      return;
+   }
    if (!cellRunStart(&now, &clip->cells, frame * clip->rows + y - clip->top) ||
        !cellRunStart(&before, &clip->cells, previous * clip->rows + y - clip->top))
    {
