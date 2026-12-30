@@ -3,6 +3,7 @@
  * the generated smd_audio_driver.h. */
 #include "audio.h"
 #include <genesis.h>
+#include "arith.h"
 #include "smd_audio_driver.h"
 #include "smd_sounds.h"
 
@@ -119,7 +120,9 @@ static void copyRequests(void)
 static DeceptusU16 songStep(DeceptusU32 frequency)
 {
    DeceptusU32 step;
-   step = frequency / rate;
+   /* the division runs for every channel every frame; gcc's 32-bit library call took most of the
+    * song's output time. */
+   step = arithDivU32U16(frequency, rate);
    return (DeceptusU16)(step > STEP_LIMIT ? STEP_LIMIT : step);
 }
 

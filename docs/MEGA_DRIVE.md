@@ -386,6 +386,17 @@ Mausoleum (its rope and rope sprites), the Sewers and the Crypt remain the slowe
 For every one of the route's 18,241 simulation states the untorn picture and the background
 state (resident patterns, both plane maps, the hardware sprite table) are the same as before.
 
+### The song player
+
+The song is stepped in a line interrupt once a display frame, and it took about 26 scan lines
+of every frame in the rooms that play music (rooms 0 to 20): 16 in the C song player, 8 in
+turning its output into the Z80 driver's requests, mostly a 32-bit library division per channel,
+and 2 in copying them. That time lands in whichever stage runs at that line. The Mega Drive now
+builds the Amiga's 68000 song player (`src/platform/m68k/audio/song.S`, which leaves every field
+of the player as `song.c` does) and divides with the 68000's own instruction (`arithDivU32U16`).
+The interrupt now takes about 19 lines a frame. After 9,000 frames of the song the player's state
+is the same as with the C player, and the route's pictures and game states are unchanged.
+
 ## Retained small prototype
 
 ```powershell
