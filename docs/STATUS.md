@@ -10,7 +10,7 @@ Updated 30 December 2026.
 | Amiga 500 | All 26 rooms | about 24.8 of 25 pictures per second over the route | Music and sound effects |
 | Amiga 1200 | All 26 rooms | about 49.7 of 50 over the route | Music and sound effects |
 | SNES (SA-1 cartridge) | All 26 rooms, route passes | a steady 30 fps in the first room, full game speed | Music and sound effects |
-| Mega Drive | All 26 rooms, route passes | about 40 pictures and 59 ticks per second in the first room (98% game speed) | Music and sound effects |
+| Mega Drive | All 26 rooms, route passes | about 43 pictures and 60 ticks per second in the first room (full game speed); about 95% game speed over the whole route (estimate) | Music and sound effects |
 | MS-DOS (486DX/33, VGA) | All 26 rooms, route passes | 35 of 35 pictures per second in every room on the route, no late picture (DOSBox-X as a 486DX/33) | Sound Blaster music and sound cues; silent without a card |
 | Native host | Shared simulation, small preview, engine and converter tests | | |
 
@@ -18,7 +18,9 @@ Updated 30 December 2026.
 attack replays tick for tick against the native C simulation (`python deceptus.py verify
 gba`, `snes`, `smd`, `dos`; the DOS check runs in DOSBox-X on Windows only). The Amiga route is replayed with local WinUAE harnesses only; there
 is no Amiga verifier in the repository yet. The SNES and Mega Drive figures are measured in the README clips
-(`tools/capture_showcase.py`, December 26; the Mega Drive clip December 30).
+(`tools/capture_showcase.py`, December 26; the Mega Drive clip December 30). The Mega Drive's whole-route
+figure is estimated from the measured cost of every picture of the tick-locked route, leaving out the
+black picture of each room load ([Mega Drive](MEGA_DRIVE.md)).
 
 All five catch up a late picture with extra ticks (up to two on the GBA, three on the SNES,
 the Mega Drive and the A1200, four on the A500 and MS-DOS). In busy rooms a Mega Drive picture

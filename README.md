@@ -14,7 +14,7 @@ the reference game: it plays through on all five systems.
 | Game Boy Advance | Super Nintendo (SA-1) | Mega Drive |
 | :---: | :---: | :---: |
 | ![GBA](docs/media/gba.gif) | ![SNES](docs/media/snes.gif) | ![Mega Drive](docs/media/mega-drive.gif) |
-| 53 fps, full game speed | 30 fps, full game speed | 40 fps, 98% game speed (being optimised) |
+| 53 fps, full game speed | 30 fps, full game speed | 43 fps, full game speed (busier rooms being optimised) |
 
 | Amiga 500 | MS-DOS (486DX/33) |
 | :---: | :---: |
