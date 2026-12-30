@@ -499,6 +499,20 @@ work outside the song player went from about 5.2 to 4.4 scan lines a frame. The 
 takes about 9 lines a frame: about 5 for working out the four channels' output, 2 for reading new
 rows and 1.5 for effects. It is shared with the Amiga, so it stays as it is for now.
 
+### Player frames from ROM and faster unpacking
+
+Every sprite piece that is not yet in video memory is unpacked from ROM and sent during the
+vertical blank. The player's 26 basic frames make up half or more of those pieces in every room,
+so they are now also kept unpacked in ROM (20 KB, `smd_sprite_raw` from
+`tools/smd_opening_assets.py`) and sent with a plain copy. The unpacker (`unpackByteRuns` in
+`video/graphics_io.c`) also fills long repeated runs four bytes at a time; most of a sprite piece
+is transparent, about 110 of its 128 bytes are such runs. Over the route the display frames per
+picture went from 1.87 to 1.81 with the same pictures.
+
+The other sprites cannot all be kept unpacked: they would need about 1.4 MB more ROM. The Crypt's
+nine collapsing platforms alone have about 640 different pieces (82 KB), more than the ROM has
+left (about 42 KB after the player frames).
+
 ## Retained small prototype
 
 ```powershell
