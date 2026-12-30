@@ -430,7 +430,7 @@ Estimated game speed per room, from the measured cost of every picture of the ti
 | 19 Skull Room | 88.0% | 98.3% |
 | 20 Cannon Fodder | 83.3% | 95.4% |
 | 21 Graveyard | 98.2% | 98.3% |
-| 22 Mausoleum | 70.0% | 75.4% |
+| 22 Mausoleum | 70.0% | 74.6% |
 | 23 Old Graves | 95.7% | 100.0% |
 | 24 Owl Shrine | 91.5% | 98.6% |
 | 25 Crypt | 83.1% | 91.2% |
@@ -472,6 +472,18 @@ entries, a third full. A pattern the scroll loader already found missing goes st
 slot instead of being searched for again (`acquireMissing` in `background.c`). Background
 preparation went from about 103 to 90 scan lines per picture over the route, and every scrolling
 room gained one to two points. RAM has about 4 KB left, so the table cannot grow further.
+
+### Kept rope pieces
+
+Drawing a grab rope finds a point along it for every piece, about 2,000 cycles per piece, and the
+Mausoleum's rope has about 15 pieces. In close to half of the pictures where it shows, the rope
+hangs still. The Mega Drive now keeps the pieces of the last rope it drew together with the rope
+points they came from (`smdRopeSprites` in `opening_sprites.h`); while the points are unchanged it
+reuses them and only moves them with the camera. The Mausoleum went from 2.47 to 2.38 display
+frames per picture with the same pictures. Its game speed does not change: the late pictures are
+the ones where the rope swings, and those still pay for the rope's motion (about 135 scan lines a
+tick) and for finding every piece. Finding the pieces by stepping along each link, as the SNES
+does, saved only 15%, because most pieces start a new link and need their divisions anyway.
 
 ## Retained small prototype
 
