@@ -698,8 +698,27 @@ static const DeceptusU8* cellRunNext(SmdCellRun* run)
    return cell;
 }
 
+/* whether two encoded rows are the same bytes, and so hold the same cells. */
+static DeceptusU8 sameEncodedRow(const SmdCellRun* a, const SmdCellRun* b)
+{
+   const DeceptusU8 *x, *y;
+   if ((a->end - a->source) != (b->end - b->source))
+   {
+      return 0;
+   }
+   for (x = a->source, y = b->source; x < a->end; ++x, ++y)
+   {
+      if (*x != *y)
+      {
+         return 0;
+      }
+   }
+   return 1;
+}
+
 /* a clip that stepped to its next frame only changes the cells whose data differs from the frame
-   before; both frames' rows are read side by side instead of resolving every cell of the clip. */
+   before; both frames' rows are read side by side instead of resolving every cell of the clip.
+   a row that repeats the frame before byte for byte is skipped whole. */
 static void refreshClipRow(
    const SmdBackgroundAnimation* clip,
    DeceptusU16 frame,
@@ -716,6 +735,10 @@ static void refreshClipRow(
    DeceptusU8 compare;
    compare = cellRunStart(&now, &clip->cells, frame * clip->rows + y - clip->top) &&
              cellRunStart(&before, &clip->cells, previous * clip->rows + y - clip->top);
+   if (compare && sameEncodedRow(&now, &before))
+   {
+      return;
+   }
    for (x = clip->left; compare && x < clip_left; ++x)
    {
       compare = cellRunNext(&now) && cellRunNext(&before);
