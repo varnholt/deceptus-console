@@ -25,10 +25,11 @@ const DeceptusU8* smdBlockStart(const SmdRomBlob* blob, DeceptusU16 block)
    out to out_end: a code below 128 copies code + 1 bytes, any other repeats the next byte code - 127
    times. returns 0 when a run would pass either end, or the runs do not end together with the output.
    this runs during vblank for every tile a scroll brings in and every sprite piece sent; gcc's loop
-   cost about 128 cycles per byte in run bookkeeping, this one about 22. */
+   cost about 128 cycles per byte in run bookkeeping, this one about 22, and long repeats (most of a
+   sprite piece's transparent bytes) about 3. */
 static DeceptusU8 unpackByteRuns(const DeceptusU8* source, const DeceptusU8* end, DeceptusU8* out, DeceptusU8* out_end)
 {
-   DeceptusU32 code, room;
+   DeceptusU32 code, room, fill;
    DeceptusU8 result;
    __asm__ volatile(
       "1:  cmpa.l  %[end],%[source]\n"
@@ -59,6 +60,31 @@ static DeceptusU8 unpackByteRuns(const DeceptusU8* source, const DeceptusU8* end
       "    cmpa.l  %[end],%[source]\n"
       "    bcc.s   5f\n"
       "    move.b  (%[source])+,%[room]\n"
+      /* a run of nine or more fills long words: the byte spread over all four bytes, after at most
+         one byte to reach an even address, then the last zero to three bytes. */
+      "    cmp.w   #8,%[code]\n"
+      "    bcs.s   6f\n"
+      "    and.w   #0xff,%[room]\n"
+      "    move.w  %[room],%[fill]\n"
+      "    lsl.w   #8,%[fill]\n"
+      "    or.w    %[fill],%[room]\n"
+      "    move.w  %[room],%[fill]\n"
+      "    swap    %[room]\n"
+      "    move.w  %[fill],%[room]\n"
+      "    move.l  %[out],%[fill]\n"
+      "    btst    #0,%[fill]\n"
+      "    beq.s   8f\n"
+      "    move.b  %[room],(%[out])+\n"
+      "    subq.w  #1,%[code]\n"
+      "8:  addq.w  #1,%[code]\n"
+      "    move.w  %[code],%[fill]\n"
+      "    lsr.w   #2,%[fill]\n"
+      "    subq.w  #1,%[fill]\n"
+      "9:  move.l  %[room],(%[out])+\n"
+      "    dbra    %[fill],9b\n"
+      "    and.w   #3,%[code]\n"
+      "    subq.w  #1,%[code]\n"
+      "    bmi.s   1b\n"
       "6:  move.b  %[room],(%[out])+\n"
       "    dbra    %[code],6b\n"
       "    bra.s   1b\n"
@@ -70,7 +96,7 @@ static DeceptusU8 unpackByteRuns(const DeceptusU8* source, const DeceptusU8* end
       "    bra.s   7f\n"
       "5:  st      %[result]\n"
       "7:\n"
-      : [source] "+a"(source), [out] "+a"(out), [code] "=&d"(code), [room] "=&d"(room), [result] "=&d"(result)
+      : [source] "+a"(source), [out] "+a"(out), [code] "=&d"(code), [room] "=&d"(room), [fill] "=&d"(fill), [result] "=&d"(result)
       : [end] "a"(end), [out_end] "a"(out_end)
       : "cc", "memory"
    );
