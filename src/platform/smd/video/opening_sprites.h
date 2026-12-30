@@ -563,7 +563,7 @@ static void smdSpritesInit(void)
    the Mausoleum's pictures. the pieces of the last rope drawn are kept with the points they were
    found for and the camera they were placed at: while the points stay the same, the pieces are the
    same and only move with the camera. a rope longer than the kept pieces is drawn every time. */
-#define SMD_ROPE_KEPT_PIECES 68
+#define SMD_ROPE_KEPT_PIECES 32
 
 typedef struct SmdRopePieces
 {
