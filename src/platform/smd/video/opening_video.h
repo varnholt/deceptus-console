@@ -21,6 +21,8 @@ DeceptusU16 smdGraphicsTile(DeceptusU16 logical);
 /* where a block's packed bytes start; the block after the last one gives the end of the data. */
 const DeceptusU8* smdBlockStart(const SmdRomBlob* blob, DeceptusU16 block);
 DeceptusU8 smdDecodeBlock(const SmdRomBlob* blob, DeceptusU16 block, DeceptusU8* destination);
+/* count tiles from data into video memory from tile on, written through the data port. */
+void smdWriteTiles(const DeceptusU32* data, DeceptusU16 tile, DeceptusU16 count);
 const DeceptusU8* smdCell(const SmdRomBlob* blob, DeceptusU16 row, DeceptusU16 column);
 void smdBackgroundLoad(DeceptusU8 room);
 void smdBackgroundSetFlags(DeceptusU16 flags);

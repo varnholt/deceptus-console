@@ -1117,7 +1117,7 @@ void smdBackgroundCommit(void)
          {
             return;
          }
-         VDP_loadTileData(tile_buffer, slot, 1, DMA);
+         smdWriteTiles(tile_buffer, slot, 1);
       }
       work.pending[slot] &= (DeceptusU8)~SLOT_PENDING;
    }

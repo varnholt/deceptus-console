@@ -682,7 +682,7 @@ static void smdSpritesPreload(void)
       {
          return;
       }
-      VDP_loadTileData(smd_sprite_buffer, smdObjTile(index), 4, DMA);
+      smdWriteTiles(smd_sprite_buffer, smdObjTile(index), 4);
       slot->pending = 0;
       --smd_obj_pending_count;
    }
