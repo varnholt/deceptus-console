@@ -397,6 +397,51 @@ of the player as `song.c` does) and divides with the 68000's own instruction (`a
 The interrupt now takes about 19 lines a frame. After 9,000 frames of the song the player's state
 is the same as with the C player, and the route's pictures and game states are unchanged.
 
+### Tile writes and repeated clip rows
+
+A new background tile or sprite piece went to video memory with one DMA each, and setting up a
+DMA cost about 800 cycles, more than the 68000 needs to write the tile's eight long words to the
+data port itself. `smdWriteTiles` (in `graphics_io.c`) now writes them directly. An animated
+background clip that steps also skips a row whose encoded bytes repeat the previous frame. The
+Altar, whose two clips change every picture and send about ten new tiles each time, gains most:
+2.89 to 2.77 display frames per picture.
+
+Estimated game speed per room, from the measured cost of every picture of the tick-locked route
+(at most three catch-up ticks per picture), before the work of December 30 and now:
+
+| Room | Before | Now |
+| --- | ---: | ---: |
+| 0 Cell | 98.9% | 100.0% |
+| 1 Lower Cells | 92.0% | 99.0% |
+| 2 Crossroads | 86.4% | 96.3% |
+| 3 Upper Cells | 98.0% | 100.0% |
+| 4 Cellar | 96.1% | 98.9% |
+| 5 Guards' Office | 97.6% | 99.5% |
+| 6 Main Hall | 85.1% | 93.9% |
+| 7 Altar | 70.1% | 82.9% |
+| 8 Clockwork Antechamber | 80.3% | 95.6% |
+| 9 Loop | 82.7% | 96.1% |
+| 10 Sewers | 78.9% | 90.6% |
+| 11 Fool's Ledge | 87.8% | 97.3% |
+| 13 Sealed Cells | 85.8% | 96.4% |
+| 14 Flooded Chamber | 86.5% | 96.7% |
+| 15 Rift Engine | 96.4% | 100.0% |
+| 18 Reading Room | 94.2% | 95.0% |
+| 19 Skull Room | 88.0% | 97.3% |
+| 20 Cannon Fodder | 83.3% | 94.7% |
+| 21 Graveyard | 98.2% | 98.3% |
+| 22 Mausoleum | 70.0% | 74.9% |
+| 23 Old Graves | 95.7% | 98.0% |
+| 24 Owl Shrine | 91.5% | 97.1% |
+| 25 Crypt | 83.1% | 90.9% |
+
+Over the whole route the estimate went from about 85% to about 93%. The first room (README clip)
+runs 58.8 ticks and 39.7 pictures per second. The Mausoleum (its rope and rope sprites), the
+Altar, the Sewers and the Crypt remain the slowest rooms.
+
+A 68000 loop for placing a sprite's whole pieces was tried and left out: those pieces were already
+cheap in C, and the route did not get faster.
+
 ## Retained small prototype
 
 ```powershell
