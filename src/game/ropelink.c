@@ -229,7 +229,7 @@ static DeceptusU8 isRopeSteppable(const DeceptusGrabRope* chain)
       dx = (DeceptusI32)chain->x[node] - chain->x[node - 1];
       dy = (DeceptusI32)chain->y[node] - chain->y[node - 1];
       if ((dx > 32767L) || (dx < -32767L) || (dy > 32767L) || (dy < -32767L) ||
-          (chain->cumulative_length[node] - chain->cumulative_length[node - 1] > 32767U))
+          ((DeceptusU16)(chain->cumulative_length[node] - chain->cumulative_length[node - 1]) > 32767U))
       {
          return 0;
       }
@@ -293,7 +293,7 @@ DeceptusU8 emitRopePiecesStepped(const DeceptusEngine* engine, DeceptusU8 rope, 
          }
          else
          {
-            if (total - previous_total != step)
+            if ((DeceptusU16)(total - previous_total) != step)
             {
                step = total - previous_total;
                ropeAxisSetStep(&axis_x, step, link);
