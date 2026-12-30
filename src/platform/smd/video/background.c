@@ -168,12 +168,10 @@ static void rebuildHash(void)
    work.tombstones = 0;
 }
 
-static void releaseCell(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y)
+/* drops one reference to the slot of a map entry that was just cleared. */
+static __inline__ void releaseSlot(DeceptusU16 slot)
 {
-   DeceptusU16 address, slot, tail;
-   address = mapAddress(x, y);
-   slot = work.maps[plane][address] & 0x7ff;
-   work.maps[plane][address] = 0;
+   DeceptusU16 tail;
    if (!slot || !work.references[slot])
    {
       return;
@@ -192,6 +190,16 @@ static void releaseCell(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y)
       work.free_slots[tail] = slot;
       ++work.free_count;
    }
+}
+
+static void releaseCell(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y)
+{
+   DeceptusU16* entry;
+   DeceptusU16 slot;
+   entry = &work.maps[plane][mapAddress(x, y)];
+   slot = *entry & 0x7ff;
+   *entry = 0;
+   releaseSlot(slot);
 }
 
 /* the oldest released slot whose pattern nobody acquired again, with that pattern evicted from the
@@ -562,13 +570,38 @@ static void loadEdgeColumn(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 top, Dec
    }
 }
 
-/* releaseCell for every cell of a window column. */
+/* releaseCell for every cell of a window column, top to bottom. */
 static void releaseColumn(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 top)
 {
-   DeceptusI16 y;
-   for (y = top; y < top + WORLD_HEIGHT; ++y)
+   DeceptusU16 *map, *entry;
+   DeceptusU16 row, slot;
+   map = work.maps[plane] + (x & 63);
+   for (row = 0; row < WORLD_HEIGHT; ++row)
    {
-      releaseCell(plane, x, y);
+      entry = map + (((DeceptusU16)(top + row) & 31) << 6);
+      slot = *entry & 0x7ff;
+      *entry = 0;
+      releaseSlot(slot);
+   }
+}
+
+/* releaseCell for every cell of a window row from left to right, except column skip. */
+static void releaseRow(DeceptusU8 plane, DeceptusI16 y, DeceptusI16 left, DeceptusI16 skip)
+{
+   DeceptusU16 *map, *entry;
+   DeceptusI16 x;
+   DeceptusU16 slot;
+   map = work.maps[plane] + (((DeceptusU16)y & 31) << 6);
+   for (x = left; x < left + WORLD_WIDTH; ++x)
+   {
+      if (x == skip)
+      {
+         continue;
+      }
+      entry = map + (x & 63);
+      slot = *entry & 0x7ff;
+      *entry = 0;
+      releaseSlot(slot);
    }
 }
 
@@ -892,7 +925,7 @@ void smdBackgroundSetFlags(DeceptusU16 flags)
 static void shiftWindow(DeceptusI16 left, DeceptusI16 top)
 {
    DeceptusU16 plane;
-   DeceptusI16 x, y, added;
+   DeceptusI16 added;
    for (plane = 0; plane < 2; ++plane)
    {
       if (left != work.left)
@@ -901,14 +934,12 @@ static void shiftWindow(DeceptusI16 left, DeceptusI16 top)
       }
       if (top != work.top)
       {
-         y = top > work.top ? work.top : work.top + WORLD_HEIGHT - 1;
-         for (x = work.left; x < work.left + WORLD_WIDTH; ++x)
-         {
-            if (left == work.left || x != (left > work.left ? work.left : work.left + WORLD_WIDTH - 1))
-            {
-               releaseCell((DeceptusU8)plane, x, y);
-            }
-         }
+         releaseRow(
+            (DeceptusU8)plane,
+            top > work.top ? work.top : work.top + WORLD_HEIGHT - 1,
+            work.left,
+            (left == work.left) ? -1 : (left > work.left ? work.left : work.left + WORLD_WIDTH - 1)
+         );
       }
    }
    for (plane = 0; plane < 2; ++plane)
