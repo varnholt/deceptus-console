@@ -413,30 +413,33 @@ Estimated game speed per room, from the measured cost of every picture of the ti
 | --- | ---: | ---: |
 | 0 Cell | 98.9% | 100.0% |
 | 1 Lower Cells | 92.0% | 99.0% |
-| 2 Crossroads | 86.4% | 97.5% |
+| 2 Crossroads | 86.4% | 98.4% |
 | 3 Upper Cells | 98.0% | 100.0% |
-| 4 Cellar | 96.1% | 98.9% |
-| 5 Guards' Office | 97.6% | 98.6% |
-| 6 Main Hall | 85.1% | 95.2% |
+| 4 Cellar | 96.1% | 100.0% |
+| 5 Guards' Office | 97.6% | 99.5% |
+| 6 Main Hall | 85.1% | 94.9% |
 | 7 Altar | 70.1% | 87.7% |
-| 8 Clockwork Antechamber | 80.3% | 96.3% |
+| 8 Clockwork Antechamber | 80.3% | 96.4% |
 | 9 Loop | 82.7% | 96.8% |
-| 10 Sewers | 78.9% | 91.7% |
+| 10 Sewers | 78.9% | 92.0% |
 | 11 Fool's Ledge | 87.8% | 99.0% |
 | 13 Sealed Cells | 85.8% | 97.9% |
 | 14 Flooded Chamber | 86.5% | 97.6% |
 | 15 Rift Engine | 96.4% | 100.0% |
 | 18 Reading Room | 94.2% | 100.0% |
 | 19 Skull Room | 88.0% | 98.3% |
-| 20 Cannon Fodder | 83.3% | 95.4% |
-| 21 Graveyard | 98.2% | 98.3% |
-| 22 Mausoleum | 70.0% | 74.6% |
+| 20 Cannon Fodder | 83.3% | 96.0% |
+| 21 Graveyard | 98.2% | 99.9% |
+| 22 Mausoleum | 70.0% | 75.7% |
 | 23 Old Graves | 95.7% | 100.0% |
-| 24 Owl Shrine | 91.5% | 98.6% |
-| 25 Crypt | 83.1% | 91.2% |
+| 24 Owl Shrine | 91.5% | 99.8% |
+| 25 Crypt | 83.1% | 91.5% |
 
-The "Now" column includes the fixed tile slots and the tile cache hash described in the next two
-sections. Over the whole route the estimate went from about 85% to about 94%. The first room (README clip)
+The "Now" column includes the fixed tile slots, the tile cache hash, the kept rope pieces and the
+lighter music interrupt described in the next sections. The first picture after a room load is left
+out of the estimate: it redraws the whole background while the screen is black (up to 20 display
+frames), and the game does not catch up on that time. Over the whole route the estimate went from
+about 85% to about 95%. The first room (README clip)
 runs 58.8 ticks and 39.7 pictures per second. The Mausoleum (its rope and rope sprites), the
 Altar, the Sewers and the Crypt remain the slowest rooms.
 
@@ -484,6 +487,17 @@ frames per picture with the same pictures. Its game speed does not change: the l
 the ones where the rope swings, and those still pay for the rope's motion (about 135 scan lines a
 tick) and for finding every piece. Finding the pieces by stepping along each link, as the SNES
 does, saved only 15%, because most pieces start a new link and need their divisions anyway.
+
+### A lighter music interrupt
+
+Once a frame the music interrupt steps the song and then works out what each of the four sound
+channels plays. It divided every channel's frequency into a playback step and scaled its volume
+every frame, and it stopped the sound CPU every frame to copy the result over. Each channel now
+keeps the last frequency and volume and what they gave, and the sound CPU is only stopped when a
+channel's request changed (`applySong` and `audioLine` in `audio/audio.c`). The interrupt's own
+work outside the song player went from about 5.2 to 4.4 scan lines a frame. The song player itself
+takes about 9 lines a frame: about 5 for working out the four channels' output, 2 for reading new
+rows and 1.5 for effects. It is shared with the Amiga, so it stays as it is for now.
 
 ## Retained small prototype
 
