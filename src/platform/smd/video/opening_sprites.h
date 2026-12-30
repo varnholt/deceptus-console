@@ -559,15 +559,118 @@ static void smdSpritesInit(void)
    smd_sprite_room_load = 1;
 }
 
-/* the grab ropes' pieces as the shared drawing emits them, stepped along each link instead of a
-   multiply and a division per piece: in the Mausoleum the shared walk cost about 100 scan lines a
-   picture. */
+/* a rope's pieces cost about 2,000 cycles each to find, and a rope hangs still in close to half of
+   the Mausoleum's pictures. the pieces of the last rope drawn are kept with the points they were
+   found for and the camera they were placed at: while the points stay the same, the pieces are the
+   same and only move with the camera. a rope longer than the kept pieces is drawn every time. */
+#define SMD_ROPE_KEPT_PIECES 68
+
+typedef struct SmdRopePieces
+{
+   DeceptusFixed node_x[DECEPTUS_GRAB_ROPE_NODES], node_y[DECEPTUS_GRAB_ROPE_NODES];
+   DeceptusI16 x[SMD_ROPE_KEPT_PIECES], y[SMD_ROPE_KEPT_PIECES];
+   DeceptusU8 frame[SMD_ROPE_KEPT_PIECES];
+   DeceptusI16 camera_x, camera_y;
+   DeceptusU8 rope, node_count, count;
+   /* 0 until pieces are kept; 2 while the kept pieces overflowed and must not be used. */
+   DeceptusU8 state;
+} SmdRopePieces;
+
+typedef struct SmdRopeRecording
+{
+   DeceptusSpriteEmitter emit;
+   void* context;
+} SmdRopeRecording;
+
+static SmdRopePieces smd_rope_pieces;
+
+static DeceptusU8 smdRopeRecord(void* context, const DeceptusSpriteAppearance* sprite)
+{
+   const SmdRopeRecording* recording;
+   recording = (const SmdRopeRecording*)context;
+   if (smd_rope_pieces.count < SMD_ROPE_KEPT_PIECES)
+   {
+      smd_rope_pieces.x[smd_rope_pieces.count] = sprite->x;
+      smd_rope_pieces.y[smd_rope_pieces.count] = sprite->y;
+      smd_rope_pieces.frame[smd_rope_pieces.count] = (DeceptusU8)sprite->frame;
+      ++smd_rope_pieces.count;
+   }
+   else
+   {
+      smd_rope_pieces.state = 2;
+   }
+   return recording->emit(recording->context, sprite);
+}
+
+static DeceptusU8 smdRopeKept(const DeceptusEngine* engine, DeceptusU8 rope)
+{
+   const DeceptusGrabRope* chain;
+   DeceptusU8 node;
+   chain = &engine->grab_ropes.ropes[rope];
+   if ((smd_rope_pieces.state != 1) || (smd_rope_pieces.rope != rope) || (smd_rope_pieces.node_count != chain->node_count))
+   {
+      return 0;
+   }
+   for (node = 0; node < chain->node_count; ++node)
+   {
+      if ((smd_rope_pieces.node_x[node] != chain->x[node]) || (smd_rope_pieces.node_y[node] != chain->y[node]))
+      {
+         return 0;
+      }
+   }
+   return 1;
+}
+
+static DeceptusU8 smdRopePieces(const DeceptusEngine* engine, DeceptusU8 rope, DeceptusSpriteEmitter emit, void* context)
+{
+   const DeceptusGrabRope* chain;
+   DeceptusSpriteAppearance piece;
+   SmdRopeRecording recording;
+   DeceptusI16 dx, dy;
+   DeceptusU8 index;
+   if (smdRopeKept(engine, rope))
+   {
+      piece.family = SPRITE_ROPE_LINK;
+      piece.flip_x = 0;
+      dx = (DeceptusI16)(smd_rope_pieces.camera_x - engine->camera_x);
+      dy = (DeceptusI16)(smd_rope_pieces.camera_y - engine->camera_y);
+      for (index = 0; index < smd_rope_pieces.count; ++index)
+      {
+         piece.x = (DeceptusI16)(smd_rope_pieces.x[index] + dx);
+         piece.y = (DeceptusI16)(smd_rope_pieces.y[index] + dy);
+         piece.frame = smd_rope_pieces.frame[index];
+         if (!emit(context, &piece))
+         {
+            return 0;
+         }
+      }
+      return 1;
+   }
+   chain = &engine->grab_ropes.ropes[rope];
+   memcpy(smd_rope_pieces.node_x, chain->x, sizeof(chain->x));
+   memcpy(smd_rope_pieces.node_y, chain->y, sizeof(chain->y));
+   smd_rope_pieces.node_count = chain->node_count;
+   smd_rope_pieces.rope = rope;
+   smd_rope_pieces.camera_x = engine->camera_x;
+   smd_rope_pieces.camera_y = engine->camera_y;
+   smd_rope_pieces.count = 0;
+   smd_rope_pieces.state = 1;
+   recording.emit = emit;
+   recording.context = context;
+   if (!emitRopePieces(engine, rope, smdRopeRecord, &recording))
+   {
+      smd_rope_pieces.state = 0;
+      return 0;
+   }
+   return 1;
+}
+
 static DeceptusU8 smdRopeSprites(const DeceptusEngine* engine, DeceptusSpriteEmitter emit, void* context)
 {
    DeceptusU8 rope;
    for (rope = 0; rope < engine->grab_ropes.count; ++rope)
    {
-      if (isRopeOnScreen(engine, rope) && !emitRopePiecesStepped(engine, rope, emit, context))
+      if (isRopeOnScreen(engine, rope) && !smdRopePieces(engine, rope, emit, context))
       {
          return 0;
       }
