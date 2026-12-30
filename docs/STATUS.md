@@ -1,6 +1,6 @@
 # Current status
 
-Updated 26 December 2026.
+Updated 30 December 2026.
 
 ## Targets
 
@@ -10,7 +10,7 @@ Updated 26 December 2026.
 | Amiga 500 | All 26 rooms | about 24.8 of 25 pictures per second over the route | Music and sound effects |
 | Amiga 1200 | All 26 rooms | about 49.7 of 50 over the route | Music and sound effects |
 | SNES (SA-1 cartridge) | All 26 rooms, route passes | a steady 30 fps in the first room, full game speed | Music and sound effects |
-| Mega Drive | All 26 rooms, route passes | about 27 pictures and 50 ticks per second in the first room (83% game speed) | Music and sound effects |
+| Mega Drive | All 26 rooms, route passes | about 38 pictures and 58 ticks per second in the first room (96% game speed) | Music and sound effects |
 | MS-DOS (486DX/33, VGA) | All 26 rooms, route passes | 35 of 35 pictures per second in every room on the route, no late picture (DOSBox-X as a 486DX/33) | Sound Blaster music and sound cues; silent without a card |
 | Native host | Shared simulation, small preview, engine and converter tests | | |
 
@@ -18,11 +18,12 @@ Updated 26 December 2026.
 attack replays tick for tick against the native C simulation (`python deceptus.py verify
 gba`, `snes`, `smd`, `dos`; the DOS check runs in DOSBox-X on Windows only). The Amiga route is replayed with local WinUAE harnesses only; there
 is no Amiga verifier in the repository yet. The SNES and Mega Drive figures are measured in the README clips
-(`tools/capture_showcase.py`, December 26).
+(`tools/capture_showcase.py`, December 26; the Mega Drive clip December 30).
 
 All five catch up a late picture with extra ticks (up to two on the GBA, three on the SNES,
-the Mega Drive and the A1200, four on the A500 and MS-DOS). The Mega Drive's tick costs about one
-display frame of 68000 time, so it still plays slower than real time.
+the Mega Drive and the A1200, four on the A500 and MS-DOS). In busy rooms a Mega Drive picture
+still often takes longer than three display frames, so there it plays slower than real time
+([Mega Drive](MEGA_DRIVE.md#where-a-presentation-goes-room-by-room)).
 
 More detail per platform: [GBA](../GBA.md), [SNES](SNES.md), [Mega Drive](MEGA_DRIVE.md),
 [Amiga](AMIGA.md), [MS-DOS](DOS.md).
@@ -40,7 +41,7 @@ or better, measured as the share of late pictures per room; the worst room decid
   ([details](AMIGA.md#where-the-a500-is-still-late)).
 - Amiga 1200: done.
 - SNES: full speed in the first room on the SA-1 cartridge; other rooms still need work (#13).
-- Mega Drive: below target; its game tick is too slow for full speed (#12).
+- Mega Drive: below target; busy rooms still take more than three display frames per picture (#12).
 - MS-DOS: done in DOSBox-X as a 486DX/33 (35 pictures a second, no late picture); not tried on a real PC.
 
 The engine stays reusable. Story progression, inventory, equipment rules, enemy

@@ -168,12 +168,10 @@ static void rebuildHash(void)
    work.tombstones = 0;
 }
 
-static void releaseCell(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y)
+/* drops one reference to the slot of a map entry that was just cleared. */
+static __inline__ void releaseSlot(DeceptusU16 slot)
 {
-   DeceptusU16 address, slot, tail;
-   address = mapAddress(x, y);
-   slot = work.maps[plane][address] & 0x7ff;
-   work.maps[plane][address] = 0;
+   DeceptusU16 tail;
    if (!slot || !work.references[slot])
    {
       return;
@@ -192,6 +190,16 @@ static void releaseCell(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y)
       work.free_slots[tail] = slot;
       ++work.free_count;
    }
+}
+
+static void releaseCell(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y)
+{
+   DeceptusU16* entry;
+   DeceptusU16 slot;
+   entry = &work.maps[plane][mapAddress(x, y)];
+   slot = *entry & 0x7ff;
+   *entry = 0;
+   releaseSlot(slot);
 }
 
 /* the oldest released slot whose pattern nobody acquired again, with that pattern evicted from the
@@ -289,6 +297,36 @@ static DeceptusU16 acquire(DeceptusU16 pattern)
    }
    ++work.references[slot];
    return slot;
+}
+
+/* acquire for a cell a scroll brings in. most of its patterns are resident, so their probe, as
+   hashFind makes it, runs here without acquire's call and checks; a pattern that needs a slot, and
+   a pattern out of range, go through acquire. */
+static DeceptusU16 acquireCell(DeceptusU16 pattern)
+{
+   const DeceptusU16* keys;
+   DeceptusU16 key, value, slot;
+   if (!pattern || (pattern >= stage->pattern_count))
+   {
+      return acquire(pattern);
+   }
+   keys = work.hash_keys;
+   key = hashHome(pattern);
+   while (1)
+   {
+      value = keys[key];
+      if (value == pattern)
+      {
+         slot = work.hash_slots[key];
+         ++work.references[slot];
+         return slot;
+      }
+      if (value == EMPTY)
+      {
+         return acquire(pattern);
+      }
+      key = (key + 1) & (WORLD_HASH - 1);
+   }
 }
 
 static DeceptusU8 clipEnabled(const SmdBackgroundAnimation* clip, DeceptusU16 flags)
@@ -454,6 +492,119 @@ static void loadEdgeCell(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y, Deceptu
    storeCell(plane, x, y, 1, ((DeceptusU16)cell[0] << 8) | cell[1], ((DeceptusU16)cell[2] << 8) | cell[3]);
 }
 
+/* whether an enabled clip of the plane covers part of the column, where cellValue reads the clip. */
+static DeceptusU8 columnHasClip(DeceptusU8 plane, DeceptusI16 x)
+{
+   const SmdBackgroundAnimation* clip;
+   DeceptusU16 index;
+   for (index = 0; index < stage->animation_count; ++index)
+   {
+      clip = &stage->animations[index];
+      if ((clip->plane == plane) && clipEnabled(clip, source_flags) && (x >= clip->left) && (x < clip->left + clip->columns))
+      {
+         return 1;
+      }
+   }
+   return 0;
+}
+
+/* the window's new edge column, as loadEdgeCell loads it cell by cell: the checks that hold for
+   the whole column are made once, a cell in the cursor's run is read in place, and a resident
+   pattern is found without acquire's call. a column a clip touches, one outside the room or one
+   that cannot go up as the plane's column keeps the per-cell path. */
+static void loadEdgeColumn(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 top, DeceptusU8 edge)
+{
+   const SmdRomBlob* blob;
+   SmdRowCursor* cursor;
+   DeceptusU16* map;
+   const DeceptusU8 *run, *cell;
+   DeceptusI16 y;
+   DeceptusU16 row, rows, column, offset, count;
+   DeceptusU8 code;
+   blob = plane ? &stage->foreground : &stage->background;
+   column = x & 63;
+   if ((x < 0) || (x >= stage->columns) || (x >= blob->block_bytes / 4) || (blob->unit_bytes != 4) || (stage->rows > blob->blocks) ||
+       ((work.dirty_column[plane] < 64) && (work.dirty_column[plane] != column)) || columnHasClip(plane, x))
+   {
+      for (y = top; y < top + WORLD_HEIGHT; ++y)
+      {
+         loadEdgeCell(plane, x, y, edge);
+      }
+      return;
+   }
+   work.dirty_column[plane] = (DeceptusU8)column;
+   map = work.maps[plane] + column;
+   rows = stage->rows;
+   for (y = top; y < top + WORLD_HEIGHT; ++y)
+   {
+      row = (DeceptusU16)y;
+      offset = (row & 31) << 6;
+      /* rows above and below the room are empty; acquire(0) is slot 0. */
+      if (row >= rows)
+      {
+         map[offset] = 0;
+         continue;
+      }
+      cursor = &work.edges[plane][row & 31][edge];
+      cell = 0;
+      if ((cursor->row_plus_one == row + 1) && ((DeceptusU16)x >= cursor->first))
+      {
+         run = cursor->run;
+         code = *run;
+         count = (code < 128) ? code + 1 : code - 127;
+         if ((DeceptusU16)x - cursor->first < count)
+         {
+            cell = run + 1 + ((code < 128) ? ((DeceptusU16)x - cursor->first) * 4 : 0);
+         }
+      }
+      if (!cell)
+      {
+         cell = cursorCell(cursor, blob, row, (DeceptusU16)x);
+         if (!cell)
+         {
+            smd_background_error = 1;
+            continue;
+         }
+      }
+      map[offset] = acquireCell(((DeceptusU16)cell[0] << 8) | cell[1]) | (((DeceptusU16)cell[2] << 8) | cell[3]);
+   }
+}
+
+/* releaseCell for every cell of a window column, top to bottom. */
+static void releaseColumn(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 top)
+{
+   DeceptusU16 *map, *entry;
+   DeceptusU16 row, slot;
+   map = work.maps[plane] + (x & 63);
+   for (row = 0; row < WORLD_HEIGHT; ++row)
+   {
+      entry = map + (((DeceptusU16)(top + row) & 31) << 6);
+      slot = *entry & 0x7ff;
+      *entry = 0;
+      releaseSlot(slot);
+   }
+}
+
+/* releaseCell for every cell of a window row from left to right, except column skip. */
+static void releaseRow(DeceptusU8 plane, DeceptusI16 y, DeceptusI16 left, DeceptusI16 skip)
+{
+   DeceptusU16 *map, *entry;
+   DeceptusI16 x;
+   DeceptusU16 slot;
+   map = work.maps[plane] + (((DeceptusU16)y & 31) << 6);
+   for (x = left; x < left + WORLD_WIDTH; ++x)
+   {
+      if (x == skip)
+      {
+         continue;
+      }
+      entry = map + (x & 63);
+      slot = *entry & 0x7ff;
+      *entry = 0;
+      releaseSlot(slot);
+   }
+}
+
 /* an animated clip's next frame usually repeats most of its cells. a cell whose pattern and
    attributes already sit in the map keeps its slot, so it is neither re-hashed nor re-sent. */
 static void refreshCellWith(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y, DeceptusU16 pattern, DeceptusU16 attributes)
@@ -608,15 +759,44 @@ static DeceptusU8 rowHasClip(DeceptusU8 plane, DeceptusI16 y, DeceptusI16 left)
    return 0;
 }
 
+/* cellRunNext count times: whole runs are stepped over at once. */
+static DeceptusU8 cellRunSkip(SmdCellRun* run, DeceptusU16 count)
+{
+   DeceptusU16 taken;
+   while (count)
+   {
+      if (!run->left)
+      {
+         if (!cellRunNext(run))
+         {
+            return 0;
+         }
+         --count;
+         continue;
+      }
+      taken = (count < run->left) ? count : run->left;
+      if (run->literal)
+      {
+         run->cell += taken * 4;
+      }
+      run->left -= taken;
+      count -= taken;
+   }
+   return 1;
+}
+
 /* a new window row in one pass over its run-length row, instead of walking the row from its start
    for each cell. rows a clip covers, or that leave the room, take loadCell per cell; the cells are
    stored in the same order either way, so the cache ends in the same state. skip is a column the
-   caller loads itself. */
+   caller loads itself. the cells all go up with the row, which is marked dirty once for the columns
+   stored here, as storeCell would mark it cell by cell. */
 static void loadRow(DeceptusU8 plane, DeceptusI16 y, DeceptusI16 left, DeceptusI16 skip)
 {
    SmdCellRun run;
    const DeceptusU8* cell;
+   DeceptusU16* map;
    DeceptusI16 x, inside_left, inside_right;
+   DeceptusU16 index, column, lowest, highest;
    DeceptusU8 clips;
    if ((y < 0) || (y >= stage->rows) || !cellRunStart(&run, plane ? &stage->foreground : &stage->background, y))
    {
@@ -629,26 +809,30 @@ static void loadRow(DeceptusU8 plane, DeceptusI16 y, DeceptusI16 left, DeceptusI
       }
       return;
    }
-   /* the columns of the window inside the room; cells outside it are empty, which loadCell stores at
-      once. a clip's cells come from its frames through loadCell; the others from the row's runs. */
+   /* the columns of the window inside the room; cells outside it are empty (slot 0). a clip's cells
+      come from its frames through loadCell; the others from the row's runs. */
    inside_left = (left > 0) ? left : 0;
    inside_right = (left + WORLD_WIDTH < stage->columns) ? left + WORLD_WIDTH : stage->columns;
    clips = rowHasClip(plane, y, left);
-   for (x = 0; x < inside_left; ++x)
+   if (!cellRunSkip(&run, (DeceptusU16)inside_left))
    {
-      if (!cellRunNext(&run))
-      {
-         smd_graphics_error = smd_background_error = 1;
-         return;
-      }
+      smd_graphics_error = smd_background_error = 1;
+      return;
    }
+   index = y & 31;
+   map = work.maps[plane] + (index << 6);
+   lowest = 63;
+   highest = 0;
    for (x = left; x < left + WORLD_WIDTH; ++x)
    {
+      column = x & 63;
       if ((x < inside_left) || (x >= inside_right))
       {
          if (x != skip)
          {
-            loadCell(plane, x, y, 2);
+            map[column] = 0;
+            lowest = (column < lowest) ? column : lowest;
+            highest = (column > highest) ? column : highest;
          }
          continue;
       }
@@ -665,11 +849,30 @@ static void loadRow(DeceptusU8 plane, DeceptusI16 y, DeceptusI16 left, DeceptusI
       if (clips && cellInClip(plane, x, y))
       {
          loadCell(plane, x, y, 2);
+         continue;
       }
-      else
-      {
-         storeCell(plane, x, y, 2, ((DeceptusU16)cell[0] << 8) | cell[1], ((DeceptusU16)cell[2] << 8) | cell[3]);
-      }
+      map[column] = acquireCell(((DeceptusU16)cell[0] << 8) | cell[1]) | (((DeceptusU16)cell[2] << 8) | cell[3]);
+      lowest = (column < lowest) ? column : lowest;
+      highest = (column > highest) ? column : highest;
+   }
+   if (lowest > highest)
+   {
+      return;
+   }
+   if (!(work.dirty_rows[plane][index >> 4] & (1U << (index & 15))))
+   {
+      work.row_left[plane][index] = (DeceptusU8)lowest;
+      work.row_right[plane][index] = (DeceptusU8)highest;
+      work.dirty_rows[plane][index >> 4] |= 1U << (index & 15);
+      return;
+   }
+   if (lowest < work.row_left[plane][index])
+   {
+      work.row_left[plane][index] = (DeceptusU8)lowest;
+   }
+   if (highest > work.row_right[plane][index])
+   {
+      work.row_right[plane][index] = (DeceptusU8)highest;
    }
 }
 
@@ -722,27 +925,21 @@ void smdBackgroundSetFlags(DeceptusU16 flags)
 static void shiftWindow(DeceptusI16 left, DeceptusI16 top)
 {
    DeceptusU16 plane;
-   DeceptusI16 x, y, added;
+   DeceptusI16 added;
    for (plane = 0; plane < 2; ++plane)
    {
       if (left != work.left)
       {
-         x = left > work.left ? work.left : work.left + WORLD_WIDTH - 1;
-         for (y = work.top; y < work.top + WORLD_HEIGHT; ++y)
-         {
-            releaseCell((DeceptusU8)plane, x, y);
-         }
+         releaseColumn((DeceptusU8)plane, left > work.left ? work.left : work.left + WORLD_WIDTH - 1, work.top);
       }
       if (top != work.top)
       {
-         y = top > work.top ? work.top : work.top + WORLD_HEIGHT - 1;
-         for (x = work.left; x < work.left + WORLD_WIDTH; ++x)
-         {
-            if (left == work.left || x != (left > work.left ? work.left : work.left + WORLD_WIDTH - 1))
-            {
-               releaseCell((DeceptusU8)plane, x, y);
-            }
-         }
+         releaseRow(
+            (DeceptusU8)plane,
+            top > work.top ? work.top : work.top + WORLD_HEIGHT - 1,
+            work.left,
+            (left == work.left) ? -1 : (left > work.left ? work.left : work.left + WORLD_WIDTH - 1)
+         );
       }
    }
    for (plane = 0; plane < 2; ++plane)
@@ -751,10 +948,7 @@ static void shiftWindow(DeceptusI16 left, DeceptusI16 top)
       if (left != work.left)
       {
          added = left > work.left ? left + WORLD_WIDTH - 1 : left;
-         for (y = top; y < top + WORLD_HEIGHT; ++y)
-         {
-            loadEdgeCell((DeceptusU8)plane, added, y, (left > work.left) ? EDGE_RIGHT : EDGE_LEFT);
-         }
+         loadEdgeColumn((DeceptusU8)plane, added, top, (left > work.left) ? EDGE_RIGHT : EDGE_LEFT);
       }
       if (top != work.top)
       {

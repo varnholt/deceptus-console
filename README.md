@@ -14,7 +14,7 @@ the reference game: it plays through on all five systems.
 | Game Boy Advance | Super Nintendo (SA-1) | Mega Drive |
 | :---: | :---: | :---: |
 | ![GBA](docs/media/gba.gif) | ![SNES](docs/media/snes.gif) | ![Mega Drive](docs/media/mega-drive.gif) |
-| 53 fps, full game speed | 30 fps, full game speed | 27 fps, 83% game speed (being optimised) |
+| 53 fps, full game speed | 30 fps, full game speed | 38 fps, 96% game speed (being optimised) |
 
 | Amiga 500 | MS-DOS (486DX/33) |
 | :---: | :---: |
@@ -59,8 +59,8 @@ below full game speed ([status](docs/STATUS.md)).
 | MS-DOS | 486DX/33, 4 MB, VGA 256 colours, Sound Blaster | Complete route, 35 of 35 fps in every room (DOSBox-X as a 486DX/33) |
 
 Every backend catches up a late frame with extra simulation ticks
-([simulation timing](docs/ARCHITECTURE.md#simulation-timing)); the Mega Drive's tick is still too slow for full
-speed. All five systems play tracked music ([music](docs/ARCHITECTURE.md#music)) and the original's sound effects
+([simulation timing](docs/ARCHITECTURE.md#simulation-timing)); the Mega Drive is still too slow for full
+speed in busy rooms. All five systems play tracked music ([music](docs/ARCHITECTURE.md#music)) and the original's sound effects
 ([sound effects](docs/ARCHITECTURE.md#sound-effects)); MS-DOS plays them through a Sound Blaster
 ([MS-DOS](docs/DOS.md#sound)). Save games and the game beyond the opening are not
 implemented yet; see [status](docs/STATUS.md) and [parity with the original](docs/PARITY.md).

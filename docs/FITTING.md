@@ -20,7 +20,7 @@ the MS-DOS PC build.
 - **Game speed is real time.** Every rate in the content is in seconds; each console
   turns it into ticks for its own tick rate. A late picture is caught up with extra
   ticks, not by slowing the game ([simulation timing](ARCHITECTURE.md#simulation-timing)).
-  The SMD still plays slower than real time; see [status](STATUS.md).
+  The SMD still plays slower than real time in busy rooms; see [status](STATUS.md).
 - **Art changes are made by the converter, never by hand.** Colour fitting, frame
   selection and tinting happen in `tools/`.
 
