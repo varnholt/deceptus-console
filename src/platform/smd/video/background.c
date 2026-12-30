@@ -1064,7 +1064,7 @@ void smdBackgroundLoad(DeceptusU8 room)
    {
       clip = &stage->animations[index];
       clip_base[index] = EMPTY;
-      if ((clip->frame_ticks == 1) && !clip->durations && (clip->frames >= FIXED_CLIP_FRAMES))
+      if ((clip->frame_ticks == 1) && (clip->frames >= FIXED_CLIP_FRAMES))
       {
          clip_base[index] = pattern_limit;
          pattern_limit += clip->columns * clip->rows;
