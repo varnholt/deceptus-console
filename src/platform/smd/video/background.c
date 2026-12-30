@@ -13,9 +13,6 @@
 /* per-slot state bits: an upload is owed, or the slot sits in the free ring. */
 #define SLOT_PENDING 1
 #define SLOT_QUEUED 2
-/* the fewest frames of a clip stepping every presentation that gets fixed slots: a short loop's
-   tiles stay resident in the cache anyway. */
-#define FIXED_CLIP_FRAMES 8
 /* the window's two edge columns, which a scroll step loads anew. */
 #define EDGE_LEFT 0
 #define EDGE_RIGHT 1
@@ -51,10 +48,10 @@ static const SmdStage* stage;
 static DeceptusU16 source_flags;
 static DeceptusI16 scroll_x, scroll_y;
 static DeceptusU32 tile_buffer[8];
-/* a fast clip (one that steps every presentation) gives each of its cells a pattern number of its
-   own above the room's patterns, so the cell keeps one video memory slot whose tile is rewritten
-   when the frame changes; clip_base is the first such number per clip, or EMPTY. pattern_limit is
-   one past the last. */
+/* a fast clip (one the converter gave a table of its cells' unpacked tiles) gives each of its cells
+   a pattern number of its own above the room's patterns, so the cell keeps one video memory slot
+   whose tile is rewritten from ROM when the frame changes; clip_base is the first such number per
+   clip, or EMPTY. pattern_limit is one past the last. */
 static DeceptusU16 clip_base[WORLD_CLIPS], pattern_limit;
 DeceptusU8 smd_background_error, smd_background_full;
 DeceptusU16 smd_background_dma_bytes, smd_background_uploads;
@@ -1069,7 +1066,7 @@ void smdBackgroundLoad(DeceptusU8 room)
    {
       clip = &stage->animations[index];
       clip_base[index] = EMPTY;
-      if ((clip->frame_ticks == 1) && (clip->frames >= FIXED_CLIP_FRAMES))
+      if (clip->tiles)
       {
          clip_base[index] = pattern_limit;
          pattern_limit += clip->columns * clip->rows;
@@ -1271,43 +1268,29 @@ void smdBackgroundPrepare(DeceptusI16 camera_x, DeceptusI16 camera_y)
    }
 }
 
-/* the pattern's tile into tile_buffer; a fast clip cell's number stands for the room pattern the
-   cell shows in its clip's current frame. */
-static DeceptusU8 decodePattern(DeceptusU16 pattern)
+/* the tile of a fast clip cell's own pattern number: the cell's tile in its clip's current frame,
+   unpacked in ROM. */
+static const DeceptusU32* clipTile(DeceptusU16 pattern)
 {
    const SmdBackgroundAnimation* clip;
-   const DeceptusU8* cell;
    DeceptusU16 index, offset, size;
-   if (pattern >= stage->pattern_count)
+   for (index = 0; index < stage->animation_count; ++index)
    {
-      for (index = 0; index < stage->animation_count; ++index)
+      clip = &stage->animations[index];
+      size = clip->columns * clip->rows;
+      if ((clip_base[index] != EMPTY) && (pattern >= clip_base[index]) && (pattern - clip_base[index] < size))
       {
-         clip = &stage->animations[index];
-         size = clip->columns * clip->rows;
-         if ((clip_base[index] != EMPTY) && (pattern >= clip_base[index]) && (pattern - clip_base[index] < size))
-         {
-            break;
-         }
+         offset = pattern - clip_base[index];
+         return clip->raw + clip->tiles[work.frame[index] * size + offset] * 8;
       }
-      if (index == stage->animation_count)
-      {
-         smd_background_error = 1;
-         return 0;
-      }
-      offset = pattern - clip_base[index];
-      cell = smdCell(&clip->cells, work.frame[index] * clip->rows + offset / clip->columns, offset % clip->columns);
-      if (!cell)
-      {
-         smd_background_error = 1;
-         return 0;
-      }
-      pattern = ((DeceptusU16)cell[0] << 8) | cell[1];
    }
-   return smdDecodeBlock(&stage->patterns, pattern, (DeceptusU8*)tile_buffer);
+   smd_background_error = 1;
+   return 0;
 }
 
 void smdBackgroundCommit(void)
 {
+   const DeceptusU32* tile;
    DeceptusU16 index, slot, plane, row, base, half, rows;
    if (smd_background_error)
    {
@@ -1318,11 +1301,23 @@ void smdBackgroundCommit(void)
       slot = work.reload ? index : work.uploads[index];
       if ((work.pending[slot] & SLOT_PENDING) && work.resident[slot] != EMPTY)
       {
-         if (!decodePattern(work.resident[slot]))
+         if (work.resident[slot] >= stage->pattern_count)
          {
-            return;
+            tile = clipTile(work.resident[slot]);
+            if (!tile)
+            {
+               return;
+            }
+            smdWriteTiles(tile, slot, 1);
          }
-         smdWriteTiles(tile_buffer, slot, 1);
+         else
+         {
+            if (!smdDecodeBlock(&stage->patterns, work.resident[slot], (DeceptusU8*)tile_buffer))
+            {
+               return;
+            }
+            smdWriteTiles(tile_buffer, slot, 1);
+         }
       }
       work.pending[slot] &= (DeceptusU8)~SLOT_PENDING;
    }
