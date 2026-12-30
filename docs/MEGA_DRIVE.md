@@ -412,35 +412,40 @@ Estimated game speed per room, from the measured cost of every picture of the ti
 | Room | Before | Now |
 | --- | ---: | ---: |
 | 0 Cell | 98.9% | 100.0% |
-| 1 Lower Cells | 92.0% | 99.0% |
-| 2 Crossroads | 86.4% | 98.4% |
+| 1 Lower Cells | 92.0% | 99.2% |
+| 2 Crossroads | 86.4% | 98.6% |
 | 3 Upper Cells | 98.0% | 100.0% |
 | 4 Cellar | 96.1% | 100.0% |
 | 5 Guards' Office | 97.6% | 99.5% |
-| 6 Main Hall | 85.1% | 94.9% |
-| 7 Altar | 70.1% | 87.7% |
-| 8 Clockwork Antechamber | 80.3% | 96.4% |
-| 9 Loop | 82.7% | 96.8% |
-| 10 Sewers | 78.9% | 92.0% |
+| 6 Main Hall | 85.1% | 95.4% |
+| 7 Altar | 70.1% | 88.4% |
+| 8 Clockwork Antechamber | 80.3% | 97.3% |
+| 9 Loop | 82.7% | 97.3% |
+| 10 Sewers | 78.9% | 92.3% |
 | 11 Fool's Ledge | 87.8% | 99.0% |
-| 13 Sealed Cells | 85.8% | 97.9% |
-| 14 Flooded Chamber | 86.5% | 97.6% |
+| 13 Sealed Cells | 85.8% | 98.0% |
+| 14 Flooded Chamber | 86.5% | 97.4% |
 | 15 Rift Engine | 96.4% | 100.0% |
 | 18 Reading Room | 94.2% | 100.0% |
 | 19 Skull Room | 88.0% | 98.3% |
-| 20 Cannon Fodder | 83.3% | 96.0% |
-| 21 Graveyard | 98.2% | 99.9% |
-| 22 Mausoleum | 70.0% | 75.7% |
-| 23 Old Graves | 95.7% | 100.0% |
-| 24 Owl Shrine | 91.5% | 99.8% |
-| 25 Crypt | 83.1% | 91.5% |
+| 20 Cannon Fodder | 83.3% | 96.4% |
+| 21 Graveyard | 98.2% | 100.0% |
+| 22 Mausoleum | 70.0% | 76.4% |
+| 23 Old Graves | 95.7% | 99.9% |
+| 24 Owl Shrine | 91.5% | 99.9% |
+| 25 Crypt | 83.1% | 92.1% |
 
-The "Now" column includes the fixed tile slots, the tile cache hash, the kept rope pieces and the
-lighter music interrupt described in the next sections. The first picture after a room load is left
+The "Now" column includes the fixed tile slots, the tile cache hash, the kept rope pieces, the
+lighter music interrupt and the player frames from ROM described in the next sections. The first picture after a room load is left
 out of the estimate: it redraws the whole background while the screen is black (up to 20 display
 frames), and the game does not catch up on that time. Over the whole route the estimate went from
-about 85% to about 95%. The first room (README clip)
-runs 58.8 ticks and 39.7 pictures per second. The Mausoleum (its rope and rope sprites), the
+about 85% to about 95%. The first room (README clip, `tools/capture_showcase.py smd --route
+docs/media/showcase-route.json`) runs 59.8 ticks and 43.5 pictures per second on the real
+cartridge, up from 58.8 and 39.7. The same build played with normal input, leaving out the black
+room loads, gives 99.2% game speed in the first room, 97.2% in the Lower Cells and 86.8% in the
+Crossroads (96.7%, 95.0% and 84.1% before). Played that way the route goes wrong in the
+Crossroads: its catch-up ticks put the player a few pixels off, and he takes the door back to the
+first room, so the whole route can only be measured tick-locked. The Mausoleum (its rope and rope sprites), the
 Altar, the Sewers and the Crypt remain the slowest rooms.
 
 A 68000 loop for placing a sprite's whole pieces was tried and left out: those pieces were already
@@ -512,6 +517,16 @@ picture went from 1.87 to 1.81 with the same pictures.
 The other sprites cannot all be kept unpacked: they would need about 1.4 MB more ROM. The Crypt's
 nine collapsing platforms alone have about 640 different pieces (82 KB), more than the ROM has
 left (about 42 KB after the player frames).
+
+### Where the game tick goes
+
+The game's own work per picture is 40 to 80 scan lines in most rooms (the Mausoleum's rope makes
+it 140). Timed per part: the player's movement and collision take 17 to 20 lines a picture in
+every room, of which sideways movement is about half; mechanisms take up to 26 (the Crypt's
+collapsing platforms) and enemies up to 27 (Cannon Fodder). No single part stands out: each
+mechanism or enemy costs a few hundred cycles a tick, spread over overlap tests, timers and
+collision. This code is shared with the other four systems, so it stays as it is until one part
+clearly pays for a change.
 
 ## Retained small prototype
 
