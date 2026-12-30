@@ -1,14 +1,15 @@
 #include <genesis.h>
 #include "opening_video.h"
 
-#define WORLD_HASH 2048
+/* the tile cache's hash holds slot numbers; a slot's pattern is its resident entry. 4096 entries
+   for at most 1408 slots keep the table a third full, so a probe rarely walks past its home. */
+#define WORLD_HASH 4096
 #define WORLD_WIDTH 41
 #define WORLD_HEIGHT 29
 /* the most cells the camera may move in one presentation before the window is loaded anew. */
 #define STEP_CELLS_MAX 4
 #define WORLD_CLIPS 8
 #define EMPTY 65535U
-#define DELETED 65534U
 #define MAX_UPLOADS 192
 /* per-slot state bits: an upload is owed, or the slot sits in the free ring. */
 #define SLOT_PENDING 1
@@ -32,12 +33,12 @@ typedef struct SmdRowCursor
 typedef struct SmdBackgroundWork
 {
    DeceptusU16 resident[SMD_WORLD_SLOTS], references[SMD_WORLD_SLOTS], free_slots[SMD_WORLD_SLOTS];
-   DeceptusU16 hash_keys[WORLD_HASH], hash_slots[WORLD_HASH];
+   DeceptusU16 hash_slots[WORLD_HASH];
    DeceptusU16 maps[2][2048], uploads[MAX_UPLOADS], column[2][32];
    DeceptusU16 frame[WORLD_CLIPS], elapsed[WORLD_CLIPS], dirty_rows[2][2];
    /* per plane and window row (y & 31), a cursor at each edge column. */
    SmdRowCursor edges[2][32][2];
-   DeceptusU16 free_head, free_count, upload_count, flags, tombstones;
+   DeceptusU16 free_head, free_count, upload_count, flags;
    DeceptusI16 left, top;
    DeceptusU8 pending[SMD_WORLD_SLOTS], loaded, reload, dirty_column[2];
    DeceptusU8 row_left[2][32], row_right[2][32];
@@ -65,66 +66,56 @@ static DeceptusU16 mapAddress(DeceptusI16 x, DeceptusI16 y)
    number turned those runs into long probe clusters once released patterns stay resident. */
 static DeceptusU16 hashHome(DeceptusU16 pattern)
 {
-   return (DeceptusU16)((DeceptusU16)(pattern * 40503U) >> 5) & (WORLD_HASH - 1);
+   return (DeceptusU16)((DeceptusU16)(pattern * 40503U) >> 4) & (WORLD_HASH - 1);
 }
 
 /* backward-shift deletion keeps the linear probe table free of tombstones. scrolling releases
-   patterns constantly, and the tombstone rebuild it replaces rehashed every resident slot. */
+   patterns constantly, and a tombstone rebuild rehashed every resident slot. */
 static void hashDelete(DeceptusU16 hole)
 {
-   DeceptusU16 next, home;
+   DeceptusU16 next, home, slot;
    next = hole;
    while (1)
    {
       next = (next + 1) & (WORLD_HASH - 1);
-      if (work.hash_keys[next] == EMPTY)
+      slot = work.hash_slots[next];
+      if (slot == EMPTY)
       {
          break;
       }
-      home = hashHome(work.hash_keys[next]);
+      home = hashHome(work.resident[slot]);
       /* an entry may fill the hole unless its home lies cyclically in (hole, next]. */
       if (hole <= next ? (home <= hole || home > next) : (home <= hole && home > next))
       {
-         work.hash_keys[hole] = work.hash_keys[next];
-         work.hash_slots[hole] = work.hash_slots[next];
+         work.hash_slots[hole] = slot;
          hole = next;
       }
    }
-   work.hash_keys[hole] = EMPTY;
+   work.hash_slots[hole] = EMPTY;
 }
 
-static DeceptusU16 hashFind(DeceptusU16 pattern, DeceptusU8 insert)
+/* the pattern's entry, or the empty entry where it would go; EMPTY when the table is full. */
+static DeceptusU16 hashFind(DeceptusU16 pattern)
 {
-   DeceptusU16 key, count, deleted;
+   DeceptusU16 key, count, slot;
    key = hashHome(pattern);
-   deleted = EMPTY;
    for (count = 0; count < WORLD_HASH; ++count)
    {
-      if (work.hash_keys[key] == pattern)
+      slot = work.hash_slots[key];
+      if ((slot == EMPTY) || (work.resident[slot] == pattern))
       {
          return key;
       }
-      if (work.hash_keys[key] == EMPTY)
-      {
-         return insert && deleted != EMPTY ? deleted : key;
-      }
-      if (insert && deleted == EMPTY && work.hash_keys[key] == DELETED)
-      {
-         deleted = key;
-      }
       key = (key + 1) & (WORLD_HASH - 1);
    }
-   return deleted;
+   return EMPTY;
 }
 
 static void resetCache(void)
 {
    DeceptusU16 index;
    memset(&work, 0, sizeof(work));
-   for (index = 0; index < WORLD_HASH; ++index)
-   {
-      work.hash_keys[index] = EMPTY;
-   }
+   memset(work.hash_slots, 0xff, sizeof(work.hash_slots));
    for (index = 0; index < SMD_WORLD_SLOTS; ++index)
    {
       work.resident[index] = EMPTY;
@@ -147,30 +138,6 @@ static void resetCache(void)
    memset(work.row_right, 63, sizeof(work.row_right));
    work.reload = 1;
    smd_background_full = 1;
-}
-
-static void rebuildHash(void)
-{
-   DeceptusU16 index, key;
-   for (index = 0; index < WORLD_HASH; ++index)
-   {
-      work.hash_keys[index] = EMPTY;
-   }
-   for (index = 1; index < SMD_WORLD_SLOTS; ++index)
-   {
-      if (work.resident[index] != EMPTY)
-      {
-         key = hashFind(work.resident[index], 1);
-         if (key == EMPTY)
-         {
-            smd_background_error = 2;
-            return;
-         }
-         work.hash_keys[key] = work.resident[index];
-         work.hash_slots[key] = index;
-      }
-   }
-   work.tombstones = 0;
 }
 
 /* drops one reference to the slot of a map entry that was just cleared. */
@@ -227,8 +194,8 @@ static DeceptusU16 takeFreeSlot(void)
       }
       if (work.resident[slot] != EMPTY)
       {
-         key = hashFind(work.resident[slot], 0);
-         if (key == EMPTY || work.hash_keys[key] != work.resident[slot])
+         key = hashFind(work.resident[slot]);
+         if ((key == EMPTY) || (work.hash_slots[key] != slot))
          {
             smd_background_error = 2;
             return EMPTY;
@@ -262,6 +229,30 @@ static void queueUpload(DeceptusU16 slot)
    smd_background_dma_bytes += 32;
 }
 
+/* a slot for a pattern that is not resident, with one reference: the oldest released slot, whose
+   tile is sent at the next commit. */
+static DeceptusU16 acquireMissing(DeceptusU16 pattern)
+{
+   DeceptusU16 key, slot;
+   slot = takeFreeSlot();
+   if (slot == EMPTY)
+   {
+      return 0;
+   }
+   /* evicting the slot's previous pattern shifted the probe sequence. */
+   key = hashFind(pattern);
+   if (key == EMPTY)
+   {
+      smd_background_error = 2;
+      return 0;
+   }
+   work.resident[slot] = pattern;
+   queueUpload(slot);
+   work.hash_slots[key] = slot;
+   work.references[slot] = 1;
+   return slot;
+}
+
 static DeceptusU16 acquire(DeceptusU16 pattern)
 {
    DeceptusU16 key, slot;
@@ -274,43 +265,21 @@ static DeceptusU16 acquire(DeceptusU16 pattern)
       smd_background_error = 1;
       return 0;
    }
-   key = hashFind(pattern, 1);
+   key = hashFind(pattern);
    if (key == EMPTY)
    {
       smd_background_error = 2;
       return 0;
    }
-   if (work.hash_keys[key] == pattern)
+   slot = work.hash_slots[key];
+   if (slot == EMPTY)
    {
-      slot = work.hash_slots[key];
-      /* a fast clip cell's tile is only kept current while the cell is shown. */
-      if ((pattern >= stage->pattern_count) && !work.references[slot])
-      {
-         queueUpload(slot);
-      }
+      return acquireMissing(pattern);
    }
-   else
+   /* a fast clip cell's tile is only kept current while the cell is shown. */
+   if ((pattern >= stage->pattern_count) && !work.references[slot])
    {
-      slot = takeFreeSlot();
-      if (slot == EMPTY)
-      {
-         return 0;
-      }
-      /* evicting the slot's previous pattern shifted the probe sequence. */
-      key = hashFind(pattern, 1);
-      if (key == EMPTY)
-      {
-         smd_background_error = 2;
-         return 0;
-      }
-      work.resident[slot] = pattern;
       queueUpload(slot);
-      if (work.hash_keys[key] == DELETED)
-      {
-         --work.tombstones;
-      }
-      work.hash_keys[key] = pattern;
-      work.hash_slots[key] = slot;
    }
    ++work.references[slot];
    return slot;
@@ -321,26 +290,26 @@ static DeceptusU16 acquire(DeceptusU16 pattern)
    a pattern out of range, go through acquire. */
 static DeceptusU16 acquireCell(DeceptusU16 pattern)
 {
-   const DeceptusU16* keys;
-   DeceptusU16 key, value, slot;
+   const DeceptusU16 *slots, *resident;
+   DeceptusU16 key, slot;
    if (!pattern || (pattern >= stage->pattern_count))
    {
       return acquire(pattern);
    }
-   keys = work.hash_keys;
+   slots = work.hash_slots;
+   resident = work.resident;
    key = hashHome(pattern);
    while (1)
    {
-      value = keys[key];
-      if (value == pattern)
+      slot = slots[key];
+      if (slot == EMPTY)
       {
-         slot = work.hash_slots[key];
+         return acquireMissing(pattern);
+      }
+      if (resident[slot] == pattern)
+      {
          ++work.references[slot];
          return slot;
-      }
-      if (value == EMPTY)
-      {
-         return acquire(pattern);
       }
       key = (key + 1) & (WORLD_HASH - 1);
    }
@@ -1148,10 +1117,6 @@ void smdBackgroundPrepare(DeceptusI16 camera_x, DeceptusI16 camera_y)
    left = camera_x / 8;
    top = camera_y / 8;
    smd_background_dma_bytes = 0;
-   if (work.tombstones > 128)
-   {
-      rebuildHash();
-   }
    dirty = stepped = 0;
    for (index = 0; index < stage->animation_count; ++index)
    {

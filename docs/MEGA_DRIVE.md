@@ -413,31 +413,30 @@ Estimated game speed per room, from the measured cost of every picture of the ti
 | --- | ---: | ---: |
 | 0 Cell | 98.9% | 100.0% |
 | 1 Lower Cells | 92.0% | 99.0% |
-| 2 Crossroads | 86.4% | 96.3% |
+| 2 Crossroads | 86.4% | 97.5% |
 | 3 Upper Cells | 98.0% | 100.0% |
 | 4 Cellar | 96.1% | 98.9% |
-| 5 Guards' Office | 97.6% | 99.5% |
-| 6 Main Hall | 85.1% | 93.9% |
-| 7 Altar | 70.1% | 85.4% |
-| 8 Clockwork Antechamber | 80.3% | 95.6% |
-| 9 Loop | 82.7% | 96.1% |
-| 10 Sewers | 78.9% | 90.6% |
-| 11 Fool's Ledge | 87.8% | 97.3% |
-| 13 Sealed Cells | 85.8% | 96.4% |
-| 14 Flooded Chamber | 86.5% | 96.7% |
+| 5 Guards' Office | 97.6% | 98.6% |
+| 6 Main Hall | 85.1% | 95.2% |
+| 7 Altar | 70.1% | 87.7% |
+| 8 Clockwork Antechamber | 80.3% | 96.3% |
+| 9 Loop | 82.7% | 96.8% |
+| 10 Sewers | 78.9% | 91.7% |
+| 11 Fool's Ledge | 87.8% | 99.0% |
+| 13 Sealed Cells | 85.8% | 97.9% |
+| 14 Flooded Chamber | 86.5% | 97.6% |
 | 15 Rift Engine | 96.4% | 100.0% |
-| 18 Reading Room | 94.2% | 95.0% |
-| 19 Skull Room | 88.0% | 97.3% |
-| 20 Cannon Fodder | 83.3% | 94.7% |
+| 18 Reading Room | 94.2% | 100.0% |
+| 19 Skull Room | 88.0% | 98.3% |
+| 20 Cannon Fodder | 83.3% | 95.4% |
 | 21 Graveyard | 98.2% | 98.3% |
-| 22 Mausoleum | 70.0% | 74.9% |
-| 23 Old Graves | 95.7% | 98.0% |
-| 24 Owl Shrine | 91.5% | 97.1% |
-| 25 Crypt | 83.1% | 90.9% |
+| 22 Mausoleum | 70.0% | 75.4% |
+| 23 Old Graves | 95.7% | 100.0% |
+| 24 Owl Shrine | 91.5% | 98.6% |
+| 25 Crypt | 83.1% | 91.2% |
 
-The Altar figure includes the fixed tile slots described in the next section; the other rooms
-moved by less than half a point with that change, which is code layout, not work. Over the whole
-route the estimate went from about 85% to about 93%. The first room (README clip)
+The "Now" column includes the fixed tile slots and the tile cache hash described in the next two
+sections. Over the whole route the estimate went from about 85% to about 94%. The first room (README clip)
 runs 58.8 ticks and 39.7 pictures per second. The Mausoleum (its rope and rope sprites), the
 Altar, the Sewers and the Crypt remain the slowest rooms.
 
@@ -461,6 +460,18 @@ Only the Altar has such a clip. The long water surfaces in the Main Hall and the
 80 to 115 cells per step, but with a slot per cell they would need more slots than video memory
 has (sharing slots between cells with the same tile sequence saves only about a third). The
 Altar's 16 by 16 clip has 64 KB of tiles, more than the ROM has left (about 62 KB).
+
+### A sparser tile cache hash
+
+The background tile cache finds a pattern's video memory slot through a hash table. It held 2048
+entries of pattern and slot side by side for up to 1408 slots, so it was more than two thirds
+full: a lookup of a resident pattern walked about two entries, a pattern that was not resident
+about six, and removing an evicted pattern shifted a long run of entries back. The table now holds
+only slot numbers (a slot's pattern is already in `resident`), so the same 8 KB give 4096
+entries, a third full. A pattern the scroll loader already found missing goes straight to a free
+slot instead of being searched for again (`acquireMissing` in `background.c`). Background
+preparation went from about 103 to 90 scan lines per picture over the route, and every scrolling
+room gained one to two points. RAM has about 4 KB left, so the table cannot grow further.
 
 ## Retained small prototype
 
