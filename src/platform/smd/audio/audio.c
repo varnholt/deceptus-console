@@ -43,6 +43,19 @@ static DeceptusU16 frame_rate;
 static ChannelRequest requests[Z80_CHANNELS];
 static const SoundEffect* volatile cue_pending;
 static DeceptusU16 cue_frames;
+/* whether any request changed since the last copy: a frame with none leaves the Z80 bus alone. */
+static DeceptusU8 requests_changed;
+
+/* the song's last frequency and volume per channel and the step and volume level they gave: a note
+ * mostly keeps both for many frames, and the step's division ran for every channel every frame. */
+typedef struct OutputLevels
+{
+   DeceptusU32 frequency;
+   DeceptusU16 step;
+   DeceptusU8 volume, level, known;
+} OutputLevels;
+
+static OutputLevels levels[Z80_CHANNELS];
 
 static void setTriple(DeceptusU8* field, DeceptusU32 value)
 {
@@ -61,6 +74,7 @@ static void requestStart(DeceptusU8 index, const DeceptusI8* data, DeceptusU32 l
    setTriple(&request->fields[Z80_CHANNEL_LOOP], loop_length);
    ++request->fields[Z80_CHANNEL_SEQUENCE];
    request->changed |= CHANGED_START;
+   requests_changed = 1;
 }
 
 static void requestStep(DeceptusU8 index, DeceptusU16 step)
@@ -72,6 +86,7 @@ static void requestStep(DeceptusU8 index, DeceptusU16 step)
       request->fields[Z80_CHANNEL_STEP] = (DeceptusU8)step;
       request->fields[Z80_CHANNEL_STEP + 1] = (DeceptusU8)(step >> 8);
       request->changed |= CHANGED_STEP;
+      requests_changed = 1;
    }
 }
 
@@ -83,6 +98,7 @@ static void requestVolume(DeceptusU8 index, DeceptusU8 volume)
    {
       request->fields[Z80_CHANNEL_VOLUME] = (DeceptusU8)(Z80_VOLUME_PAGE + volume);
       request->changed |= CHANGED_VOLUME;
+      requests_changed = 1;
    }
 }
 
@@ -130,6 +146,7 @@ static void applySong(void)
 {
    SongOutput* output;
    const SongSample* sample;
+   OutputLevels* level;
    DeceptusU8 index;
    if (player.song == 0)
    {
@@ -155,8 +172,20 @@ static void applySong(void)
             requestStart(index, sample->data + output->offset, sample->length - output->offset, sample->loop_length);
          }
       }
-      requestStep(index, songStep(output->frequency));
-      requestVolume(index, (DeceptusU8)((output->volume * VOLUME_MAX + SONG_VOLUME_MAX / 2) / SONG_VOLUME_MAX));
+      level = &levels[index];
+      if (!level->known || (level->frequency != output->frequency))
+      {
+         level->frequency = output->frequency;
+         level->step = songStep(output->frequency);
+      }
+      if (!level->known || (level->volume != output->volume))
+      {
+         level->volume = output->volume;
+         level->level = (DeceptusU8)((output->volume * VOLUME_MAX + SONG_VOLUME_MAX / 2) / SONG_VOLUME_MAX);
+      }
+      level->known = 1;
+      requestStep(index, level->step);
+      requestVolume(index, level->level);
    }
 }
 
@@ -189,9 +218,13 @@ static HINTERRUPT_CALLBACK audioLine(void)
    songAdvance(&player, frame_rate);
    applyCue();
    applySong();
-   Z80_requestBus(TRUE);
-   copyRequests();
-   Z80_releaseBus();
+   if (requests_changed)
+   {
+      requests_changed = 0;
+      Z80_requestBus(TRUE);
+      copyRequests();
+      Z80_releaseBus();
+   }
 }
 
 /* each volume's page holds every signed sample scaled by volume / VOLUME_MAX / VOLUME_HEADROOM,
@@ -230,6 +263,8 @@ void audioStart(const Song* song)
    control[Z80_CONTROL_GO] = 1;
    Z80_releaseBus();
    memset(requests, 0, sizeof(requests));
+   memset(levels, 0, sizeof(levels));
+   requests_changed = 0;
    songStart(&player, song);
    cue_pending = 0;
    cue_frames = 0;
