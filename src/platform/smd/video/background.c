@@ -229,6 +229,30 @@ static void queueUpload(DeceptusU16 slot)
    smd_background_dma_bytes += 32;
 }
 
+/* a slot for a pattern that is not resident, with one reference: the oldest released slot, whose
+   tile is sent at the next commit. */
+static DeceptusU16 acquireMissing(DeceptusU16 pattern)
+{
+   DeceptusU16 key, slot;
+   slot = takeFreeSlot();
+   if (slot == EMPTY)
+   {
+      return 0;
+   }
+   /* evicting the slot's previous pattern shifted the probe sequence. */
+   key = hashFind(pattern);
+   if (key == EMPTY)
+   {
+      smd_background_error = 2;
+      return 0;
+   }
+   work.resident[slot] = pattern;
+   queueUpload(slot);
+   work.hash_slots[key] = slot;
+   work.references[slot] = 1;
+   return slot;
+}
+
 static DeceptusU16 acquire(DeceptusU16 pattern)
 {
    DeceptusU16 key, slot;
@@ -247,32 +271,15 @@ static DeceptusU16 acquire(DeceptusU16 pattern)
       smd_background_error = 2;
       return 0;
    }
-   if (work.hash_slots[key] != EMPTY)
+   slot = work.hash_slots[key];
+   if (slot == EMPTY)
    {
-      slot = work.hash_slots[key];
-      /* a fast clip cell's tile is only kept current while the cell is shown. */
-      if ((pattern >= stage->pattern_count) && !work.references[slot])
-      {
-         queueUpload(slot);
-      }
+      return acquireMissing(pattern);
    }
-   else
+   /* a fast clip cell's tile is only kept current while the cell is shown. */
+   if ((pattern >= stage->pattern_count) && !work.references[slot])
    {
-      slot = takeFreeSlot();
-      if (slot == EMPTY)
-      {
-         return 0;
-      }
-      /* evicting the slot's previous pattern shifted the probe sequence. */
-      key = hashFind(pattern);
-      if (key == EMPTY)
-      {
-         smd_background_error = 2;
-         return 0;
-      }
-      work.resident[slot] = pattern;
       queueUpload(slot);
-      work.hash_slots[key] = slot;
    }
    ++work.references[slot];
    return slot;
@@ -297,7 +304,7 @@ static DeceptusU16 acquireCell(DeceptusU16 pattern)
       slot = slots[key];
       if (slot == EMPTY)
       {
-         return acquire(pattern);
+         return acquireMissing(pattern);
       }
       if (resident[slot] == pattern)
       {
