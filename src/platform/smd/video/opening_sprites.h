@@ -49,6 +49,8 @@ static union
 static DeceptusU8 smd_obj_fast_budget;
 /* lines touched by the fast budget, so the fit check skips the empty part of the screen. */
 static DeceptusI16 smd_obj_budget_top, smd_obj_budget_bottom;
+/* all slivers entered in the fast budget: no line can hold more than all objects and slivers. */
+static DeceptusU16 smd_obj_budget_slivers;
 static DeceptusU16 smd_obj_request_count, smd_obj_count;
 static DeceptusU8 smd_sprite_overflow, smd_sprite_room_load, smd_sprite_blank;
 static DeceptusU8 smd_sprite_initialized;
@@ -226,6 +228,7 @@ static void smdObjPiece(
       --smd_obj_budget.ranges.objects[bottom];
       smd_obj_budget.ranges.slivers[top] += slivers;
       smd_obj_budget.ranges.slivers[bottom] -= slivers;
+      smd_obj_budget_slivers += slivers;
    }
    else
    {
@@ -322,6 +325,7 @@ static void smdObjBudgetAdd(DeceptusI16 y, DeceptusI16 height, DeceptusU16 objec
    smd_obj_budget.ranges.objects[bottom] -= objects;
    smd_obj_budget.ranges.slivers[top] += slivers;
    smd_obj_budget.ranges.slivers[bottom] -= slivers;
+   smd_obj_budget_slivers += slivers;
 }
 
 /* smdObjQuads under the fast budget for a piece that cannot be one 16x16 object: each 8-pixel
@@ -574,6 +578,7 @@ static void smdSpritesPreparePass(const DeceptusAdventure* game, const DeceptusF
    memset(&smd_obj_budget, 0, sizeof(smd_obj_budget));
    smd_obj_budget_top = 224;
    smd_obj_budget_bottom = 0;
+   smd_obj_budget_slivers = 0;
    for (index = 0; index < SMD_OBJ_PIECES; ++index)
    {
       smd_obj_slots[index].used = 0;
@@ -622,6 +627,12 @@ static DeceptusU8 smdObjBudgetFits(void)
 {
    DeceptusI16 objects, slivers;
    DeceptusI16 line;
+   /* a scene with at most 20 objects and 40 slivers in all fits on every line; most scenes do, and
+      the line walk below cost up to about 9,000 cycles. */
+   if ((smd_obj_count <= 20) && (smd_obj_budget_slivers <= 40))
+   {
+      return 1;
+   }
    for (line = smd_obj_budget_top, objects = slivers = 0; line < smd_obj_budget_bottom; ++line)
    {
       objects += smd_obj_budget.ranges.objects[line];
