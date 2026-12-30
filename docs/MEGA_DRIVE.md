@@ -318,6 +318,74 @@ is identical at every one of the route's 18,244 pictures, and the decoder gives
 the same bytes for all 90,719 blocks of the generated data. Route (with the
 music added since) 53,275 to 51,136 display frames.
 
+### Scroll loads, tile unpacking and the sprite line budget
+
+Timing every stage on the tick-locked route showed a scroll column costing about 580 scan
+lines, about 10 lines (4,900 cycles) per cell, although finding the cell and its pattern is
+little work. The time went into bookkeeping per cell: the column's checks repeated for every
+cell, a call per cell for the pattern cache and the release, and 32-bit address arithmetic
+around each. A new edge column (`loadEdgeColumn`) now makes the checks once, reads a cell
+that lies in the cursor's run in place and finds a resident pattern with an inline probe
+(`acquireCell`); a new row steps over whole runs to the window instead of one cell at a
+time and marks its dirty range once; the leaving column and row clear their map entries in
+one loop each. Cells are stored and released in the same order as before.
+
+Unpacking a 32-byte background tile took about 4,100 cycles, a 128-byte sprite piece about
+7,500: gcc's loop spent its time on per-run bookkeeping. The byte runs are now unpacked by a
+68000 loop (`unpackByteRuns` in `graphics_io.c`) at about 22 cycles per byte. It gives the same
+bytes as the C loop for all 89,632 tile and sprite piece blocks of the opening.
+
+The sprite line budget walked every line the sprites cover, up to about 9,000 cycles. A scene
+with at most 20 objects and 40 slivers in all cannot exceed the per-line limits, so the walk now
+only runs for busier scenes.
+
+Busy scan lines per picture over the route (one display frame is 262 lines; 1 tick per picture):
+
+| Stage | Before | After |
+| --- | ---: | ---: |
+| Background preparation | 175 | 106 |
+| Sprite preparation | 131 | 118 |
+| Background commit | 68 | 50 |
+| Sprite piece uploads | 35 | 24 |
+| Game tick | 54 | 53 |
+
+Display frames per picture on the tick-locked route, by room (fewer is faster; 3 or less keeps
+full game speed with three catch-up ticks):
+
+| Room | Before | After |
+| --- | ---: | ---: |
+| 0 Cell | 1.57 | 1.34 |
+| 1 Lower Cells | 2.06 | 1.74 |
+| 2 Crossroads | 2.34 | 1.86 |
+| 3 Upper Cells | 1.82 | 1.48 |
+| 4 Cellar | 1.90 | 1.63 |
+| 5 Guards' Office | 1.75 | 1.51 |
+| 6 Main Hall | 2.35 | 1.98 |
+| 7 Altar | 3.53 | 2.96 |
+| 8 Clockwork Antechamber | 2.84 | 2.24 |
+| 9 Loop | 2.76 | 2.18 |
+| 10 Sewers | 2.97 | 2.47 |
+| 11 Fool's Ledge | 2.29 | 1.78 |
+| 13 Sealed Cells | 2.44 | 2.01 |
+| 14 Flooded Chamber | 2.32 | 1.83 |
+| 15 Rift Engine | 1.89 | 1.43 |
+| 18 Reading Room | 2.05 | 1.55 |
+| 19 Skull Room | 2.45 | 2.09 |
+| 20 Cannon Fodder | 2.64 | 2.12 |
+| 21 Graveyard | 1.93 | 1.62 |
+| 22 Mausoleum | 2.83 | 2.53 |
+| 23 Old Graves | 1.94 | 1.56 |
+| 24 Owl Shrine | 2.29 | 1.82 |
+| 25 Crypt | 2.57 | 2.32 |
+
+The whole tick-locked route took 38,115 display frames instead of 47,377. On the ordinary
+cartridge the first room (README clip, route steps 2-5) runs 57.6 ticks and 37.7 pictures per
+second (96% game speed), up from 49.6 and 27.0. The Altar (its animated background), the
+Mausoleum (its rope and rope sprites), the Sewers and the Crypt remain the slowest rooms.
+
+For every one of the route's 18,241 simulation states the untorn picture and the background
+state (resident patterns, both plane maps, the hardware sprite table) are the same as before.
+
 ## Retained small prototype
 
 ```powershell
