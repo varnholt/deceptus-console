@@ -65,8 +65,39 @@ class Writer:
         self.zlib_bytes+=len(zlib.compress(payload,9))
         return '{'+name+'_rle,'+name+'_bases,'+name+'_offsets,'+','.join(map(str,[block_bytes,len(offsets)-1,unit_bytes,shift]))+'}'
 
+    def raw(self,name,payload):
+        # stored as is, for data the 68000 reads in place.
+        (self.output/(name+'.bin')).write_bytes(payload)
+        self.assembly+=['.balign 4','.global '+name,name+':','.incbin "'+(self.output/(name+'.bin')).as_posix()+'"']
+        self.externs.append('extern const DeceptusU32 '+name+'[];')
+        self.rle_bytes+=len(payload)
+
     def finish(self):
         (self.output/'data.s').write_text('\n'.join(self.assembly)+'\n')
+
+
+# a clip whose steps change many cells keeps its tiles unpacked in ROM, with a table of each cell's
+# tile per frame: the Mega Drive then rewrites the changed tiles in place, where hashing them into
+# the tile cache and unpacking them from the room's packed patterns cost more than the rest of the
+# clip's upkeep. each cell holds a video memory slot of its own, so a large clip (the long water
+# surfaces) would crowd out the rest of the room, and a clip with more unpacked tiles than the cap
+# stays packed because ROM is nearly full.
+FIXED_CLIP_CHANGES=16
+FIXED_CLIP_CELLS=64
+FIXED_CLIP_RAW_BYTES=32768
+
+
+def fixed_clip_tiles(cells,frames):
+    """the clip's room patterns in order, and each cell's index among them per frame; None when the clip
+    changes too few cells per step, has too many cells, or too many tiles to keep unpacked."""
+    numbers=cells[:,:,0].reshape(frames,-1).astype(int)
+    if frames<2 or numbers.shape[1]>FIXED_CLIP_CELLS or (numbers!=np.roll(numbers,-1,axis=0)).sum()/frames<FIXED_CLIP_CHANGES:
+        return None
+    unique=sorted(set(numbers.ravel().tolist()))
+    if len(unique)*32>FIXED_CLIP_RAW_BYTES:
+        return None
+    order={number:index for index,number in enumerate(unique)}
+    return unique,[order[number] for number in numbers.ravel().tolist()]
 
 
 def compile_background(image,foreground,clips,storm_mask=None,banks=2):
@@ -213,8 +244,13 @@ def compile_opening(data,output,metadata_source,rooms=26):
             duration='0'
             if clip.get('frame_durations'):
                 duration=name+'_durations';lines.append(array(duration,clip['frame_durations'],'u16',32))
+            tiles=raw='0'
+            fixed=fixed_clip_tiles(cells,clip['frame_count'])
+            if fixed:
+                tiles=name+'_tiles';lines.append(array(tiles,fixed[1],'u16',32))
+                raw=name+'_raw';writer.raw(raw,b''.join(result['patterns'][number*32:number*32+32] for number in fixed[0]))
             x,y,width,height=clip['bounds']
-            animations.append('{'+','.join(map(str,[x//8,y//8,width//8,height//8,clip['frame_count'],clip['frame_ticks'],clip.get('required_flags',0),clip.get('forbidden_flags',0)]))+','+duration+','+blob+','+str(clip.get('plane',0))+'}')
+            animations.append('{'+','.join(map(str,[x//8,y//8,width//8,height//8,clip['frame_count'],clip['frame_ticks'],clip.get('required_flags',0),clip.get('forbidden_flags',0)]))+','+duration+','+blob+','+str(clip.get('plane',0))+','+tiles+','+raw+'}')
         pointer='0'
         if animations:
             pointer=prefix+'_animations';lines+=['static const SmdBackgroundAnimation '+pointer+'[] = {',*['    '+value+',' for value in animations],'};']
@@ -231,7 +267,7 @@ def compile_opening(data,output,metadata_source,rooms=26):
             '#define SMD_ACTOR_FIRST 0','#define SMD_SPRITE_QUADS 1','#define SMD_SPRITE_OPAQUE_MASK 1',f'#define SMD_FONT_TILES {font_tiles}',
             '#define SMD_FONT_ROWS 2','#define SMD_FONT_SOURCE_TOP 3','#define SMD_ROM_BLOB_RLE 1',
             'typedef struct SmdRomBlob { const DeceptusU8 *data; const DeceptusU32 *bases; const DeceptusU16 *offsets; DeceptusU16 block_bytes,blocks; DeceptusU8 unit_bytes,group_shift; } SmdRomBlob;',
-            'typedef struct SmdBackgroundAnimation { DeceptusU16 left,top,columns,rows,frames,frame_ticks,required_flags,forbidden_flags; const DeceptusU16 *durations; SmdRomBlob cells; DeceptusU8 plane; } SmdBackgroundAnimation;',
+            'typedef struct SmdBackgroundAnimation { DeceptusU16 left,top,columns,rows,frames,frame_ticks,required_flags,forbidden_flags; const DeceptusU16 *durations; SmdRomBlob cells; DeceptusU8 plane; const DeceptusU16 *tiles; const DeceptusU32 *raw; } SmdBackgroundAnimation;',
             'typedef struct SmdStage { SmdRomBlob patterns,background,foreground; const DeceptusU16 *palette; DeceptusU16 columns,rows,pattern_count; const SmdBackgroundAnimation *animations; DeceptusU8 animation_count; const char *title; const DeceptusU8 *storm_entries; DeceptusU8 storm_count; } SmdStage;',
             'typedef struct SmdSpriteResource { SmdRomBlob graphics; DeceptusU16 bytes; DeceptusU8 columns,rows,trim_x,trim_y,palette_bank; } SmdSpriteResource;',
             'typedef struct SmdFontGlyph { DeceptusU16 tile; DeceptusU8 columns; } SmdFontGlyph;',

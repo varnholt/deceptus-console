@@ -418,7 +418,7 @@ Estimated game speed per room, from the measured cost of every picture of the ti
 | 4 Cellar | 96.1% | 98.9% |
 | 5 Guards' Office | 97.6% | 99.5% |
 | 6 Main Hall | 85.1% | 93.9% |
-| 7 Altar | 70.1% | 82.9% |
+| 7 Altar | 70.1% | 85.4% |
 | 8 Clockwork Antechamber | 80.3% | 95.6% |
 | 9 Loop | 82.7% | 96.1% |
 | 10 Sewers | 78.9% | 90.6% |
@@ -435,12 +435,32 @@ Estimated game speed per room, from the measured cost of every picture of the ti
 | 24 Owl Shrine | 91.5% | 97.1% |
 | 25 Crypt | 83.1% | 90.9% |
 
-Over the whole route the estimate went from about 85% to about 93%. The first room (README clip)
+The Altar figure includes the fixed tile slots described in the next section; the other rooms
+moved by less than half a point with that change, which is code layout, not work. Over the whole
+route the estimate went from about 85% to about 93%. The first room (README clip)
 runs 58.8 ticks and 39.7 pictures per second. The Mausoleum (its rope and rope sprites), the
 Altar, the Sewers and the Crypt remain the slowest rooms.
 
 A 68000 loop for placing a sprite's whole pieces was tried and left out: those pieces were already
 cheap in C, and the route did not get faster.
+
+### Fixed tile slots for the Altar's waterfall
+
+The Altar's 3 by 12 cell clip changes about 18 of its 36 tiles every picture, and almost every new
+tile was a pattern the cache had already thrown out, so each one was hashed, given a slot and
+unpacked from the room's packed patterns. The converter now picks clips like this one (at least 16
+changed cells per step, at most 64 cells, at most 32 KB of tiles) and stores their tiles unpacked
+in ROM with a table of which tile each cell shows in each frame (`fixed_clip_tiles` in
+`tools/smd_opening_assets.py`). On the Mega Drive each cell of such a clip gets a pattern number of
+its own, so it keeps one video memory slot, and a step only rewrites the changed tiles from ROM
+(`refreshFixedClipRow` and `clipTile` in `background.c`). The map entry only changes when the
+cell's flip or palette does. The Altar went from 2.77 to 2.49 display frames per picture; the
+pictures are the same.
+
+Only the Altar has such a clip. The long water surfaces in the Main Hall and the Sewers change
+80 to 115 cells per step, but with a slot per cell they would need more slots than video memory
+has (sharing slots between cells with the same tile sequence saves only about a third). The
+Altar's 16 by 16 clip has 64 KB of tiles, more than the ROM has left (about 62 KB).
 
 ## Retained small prototype
 
