@@ -184,17 +184,7 @@ static __inline__ void releaseSlot(DeceptusU16 slot)
    /* a released pattern stays resident and hashed at the back of the free ring, so an animated
       clip that cycles back to it, or a scroll that returns, finds it in VRAM instead of decoding
       and uploading it again. it is only evicted when its slot is reused. */
-   if (--work.references[slot])
-   {
-      return;
-   }
-   /* a fast clip cell's tile goes stale once nobody shows it, so its slot keeps nothing. */
-   if (work.resident[slot] >= stage->pattern_count)
-   {
-      hashDelete(hashFind(work.resident[slot], 0));
-      work.resident[slot] = EMPTY;
-   }
-   if (!(work.pending[slot] & SLOT_QUEUED))
+   if (!--work.references[slot] && !(work.pending[slot] & SLOT_QUEUED))
    {
       work.pending[slot] |= SLOT_QUEUED;
       tail = work.free_head + work.free_count;
@@ -293,6 +283,11 @@ static DeceptusU16 acquire(DeceptusU16 pattern)
    if (work.hash_keys[key] == pattern)
    {
       slot = work.hash_slots[key];
+      /* a fast clip cell's tile is only kept current while the cell is shown. */
+      if ((pattern >= stage->pattern_count) && !work.references[slot])
+      {
+         queueUpload(slot);
+      }
    }
    else
    {
