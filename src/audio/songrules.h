@@ -1,5 +1,5 @@
 /* FastTracker 2's numbers for the song player (src/audio/song.c). plain #defines only, so a platform's
- * assembler player includes the same values (src/platform/amiga/audio/song.S). */
+ * assembler player includes the same values (src/platform/m68k/audio/song.S). */
 #ifndef SONG_RULES_H
 #define SONG_RULES_H
 

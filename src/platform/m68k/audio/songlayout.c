@@ -1,18 +1,19 @@
-/* the song player's structures as the 68000 player (song.S) addresses them. tools/build_amiga_opening.py
- * compiles this file to assembler text and keeps its "#define" lines as songlayout.h, so the offsets
- * always come from include/deceptus/song.h as the compiler lays it out. */
+/* the song player's structures as the 68000 player (song.S) addresses them. the Amiga and Mega Drive
+ * build scripts compile this file to assembler text and keep its "#define" lines as songlayout.h, so the
+ * offsets always come from include/deceptus/song.h as each compiler lays it out. */
 #include <stddef.h>
 #include "deceptus/song.h"
 
 #define LAYOUT(name, value) __asm__ volatile("\n#define " #name " %c0" : : "n"(value))
 
 /* song.S copies a pattern cell's five fields into the channel in one run. */
-typedef char CellFieldsAdjacent[((offsetof(SongChannel, cell_instrument) == offsetof(SongChannel, cell_note) + 1) &&
-                                 (offsetof(SongChannel, cell_volume) == offsetof(SongChannel, cell_note) + 2) &&
-                                 (offsetof(SongChannel, effect) == offsetof(SongChannel, cell_note) + 3) &&
-                                 (offsetof(SongChannel, parameter) == offsetof(SongChannel, cell_note) + 4))
-                                   ? 1
-                                   : -1];
+typedef char CellFieldsAdjacent
+   [((offsetof(SongChannel, cell_instrument) == offsetof(SongChannel, cell_note) + 1) &&
+     (offsetof(SongChannel, cell_volume) == offsetof(SongChannel, cell_note) + 2) &&
+     (offsetof(SongChannel, effect) == offsetof(SongChannel, cell_note) + 3) &&
+     (offsetof(SongChannel, parameter) == offsetof(SongChannel, cell_note) + 4))
+       ? 1
+       : -1];
 
 void songLayout(void)
 {

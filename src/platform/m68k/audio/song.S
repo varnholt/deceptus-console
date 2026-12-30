@@ -1,5 +1,5 @@
-/* the song player of include/deceptus/song.h in 68000 assembler, for the Amiga build in place of
- * src/audio/song.c. it follows song.c step by step and leaves every field of the player as song.c
+/* the song player of include/deceptus/song.h in 68000 assembler, for the Amiga and Mega Drive builds in
+ * place of src/audio/song.c. it follows song.c step by step and leaves every field of the player as song.c
  * does; song.c stays the reference. the compiled C spends most of its time on the per-tick channel
  * updates; here they keep their values in registers (below), and the game's song plays in some 57%
  * of the C's time.
