@@ -1,3 +1,4 @@
+#include <genesis.h>
 #include "opening_video.h"
 
 DeceptusU8 smd_graphics_error;
@@ -170,4 +171,28 @@ const DeceptusU8* smdCell(const SmdRomBlob* blob, DeceptusU16 row, DeceptusU16 c
    }
    smd_graphics_error = 1;
    return 0;
+}
+
+/* a DMA of one tile cost about 800 cycles in register set-up and checks, more than the 68000 takes
+   to write the tile's eight long words to the data port itself. */
+void smdWriteTiles(const DeceptusU32* data, DeceptusU16 tile, DeceptusU16 count)
+{
+   volatile DeceptusU32* port;
+   DeceptusU32 address;
+   port = (volatile DeceptusU32*)VDP_DATA_PORT;
+   address = (DeceptusU32)tile * 32;
+   VDP_setAutoInc(2);
+   *(volatile DeceptusU32*)VDP_CTRL_PORT = 0x40000000UL | ((address & 0x3fff) << 16) | (address >> 14);
+   for (; count; --count)
+   {
+      port[0] = data[0];
+      port[0] = data[1];
+      port[0] = data[2];
+      port[0] = data[3];
+      port[0] = data[4];
+      port[0] = data[5];
+      port[0] = data[6];
+      port[0] = data[7];
+      data += 8;
+   }
 }
