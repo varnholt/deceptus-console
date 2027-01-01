@@ -101,7 +101,9 @@ def build(sdk, data, output, scene="tutorial", assets_dir=None, reuse_assets=Fal
              '-I' + str(ROOT / 'src/platform/smd/include'), '-I' + str(ROOT / 'include'), '-I' + str(generated), '-I' + str(sdk / 'inc'), '-I' + str(sdk / 'res'),
              # 68000 arithmetic primitives (include/arith.h), shared with the Amiga: gcc otherwise calls its
              # 32-bit library routines even for 16x16 products and divisions the cpu does in one instruction.
-             '-DPLATFORM_ARITH', '-I' + str(ROOT / 'src/platform/m68k')]
+             '-DPLATFORM_ARITH', '-I' + str(ROOT / 'src/platform/m68k'),
+             # the grab rope's solve in 68000 assembler (src/platform/m68k/grabrope_solve.S).
+             '-DPLATFORM_GRAB_ROPE_SOLVE']
     if os.environ.get('DECEPTUS_PACING_LOCKED') == '1':
         # one tick per presentation, for the tick-exact route verifiers (include/deceptus/pacing.h).
         flags.append('-DDECEPTUS_PACING_LOCKED')
@@ -116,7 +118,7 @@ def build(sdk, data, output, scene="tutorial", assets_dir=None, reuse_assets=Fal
          '-c', sdk / 'src/boot/sega.s', '-o', folder / 'sega.o'], output)
     sources = ['src/engine/player/playerwater.c', 'src/engine/player/playerrope.c',
                'src/engine/mechanisms/grabrope.c', 'src/engine/mechanisms/grabropemotion.c', 'src/engine/mechanisms/moveablebox.c', 'src/engine/mechanisms/crusher.c', 'src/engine/mechanisms/floorspikes.c', 'src/engine/mechanisms/spikeball.c', 'src/engine/mechanisms/checkpointclock.c', 'src/engine/mechanisms/extra.c', 'src/engine/animation.c', 'src/engine/world.c',
-               'src/engine/entities.c', 'src/engine/events.c', 'src/engine/mechanisms.c', 'src/engine/logic.c', 'src/engine/pacing.c', 'src/engine/arith.c', 'src/platform/m68k/arith_root.c',
+               'src/engine/entities.c', 'src/engine/events.c', 'src/engine/mechanisms.c', 'src/engine/logic.c', 'src/engine/pacing.c', 'src/engine/arith.c', 'src/platform/m68k/arith_root.c', 'src/platform/m68k/grabrope_solve.S',
                'src/game/enemies.c', 'src/game/deceptus.c', 'src/platform/smd/main.c']
     sources = [ROOT / source for source in sources]
     if opening:
