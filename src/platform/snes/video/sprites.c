@@ -731,6 +731,7 @@ void snesSpritesStage(DeceptusU8 staging_index)
    DeceptusU16 index, pieces;
    SnesSpriteStaging* staging;
    staging = &snes_sprite_stagings[staging_index];
+   staging->tile_dma_first = 0;
    staging->tile_dma_count = 0;
    snesSpritesStagePalettes(staging);
 #ifdef SNES_SA1

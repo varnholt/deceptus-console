@@ -20,10 +20,10 @@ void snesSpritesInitVideo(void)
    oamClear(0, 0);
 }
 
-void snesSpritesUploadTiles(DeceptusU8 index)
+void snesSpritesUploadTiles(DeceptusU8 index, DeceptusU16 commit_vblank)
 {
    SnesSpriteStaging* staging;
-   DeceptusU16 first, count;
+   DeceptusU16 count;
    staging = stagingAt(index);
    if (staging->blank)
    {
@@ -33,27 +33,51 @@ void snesSpritesUploadTiles(DeceptusU8 index)
    {
       return;
    }
-   for (first = 0; first < staging->tile_dma_count; first += count)
+   while (staging->tile_dma_first < staging->tile_dma_count)
    {
-      count = staging->tile_dma_count - first;
+      count = staging->tile_dma_count - staging->tile_dma_first;
       if (count > SNES_PRELOAD_PIECES * 2)
       {
          count = SNES_PRELOAD_PIECES * 2;
       }
       if (!staging->forced_blank)
       {
+         /* a vblank of their own only while the commit's is still ahead: the commit's own vblank
+            carries what is left more cheaply than a display frame more. */
+         if ((DeceptusI16)(commit_vblank - (snesVblankCount() + 1)) <= 0)
+         {
+            return;
+         }
          snesWaitForVblank();
       }
-      snesVramRunDma(&staging->tile_dma[first], count);
+      snesVramRunDma(&staging->tile_dma[staging->tile_dma_first], count);
+      staging->tile_dma_first += count;
    }
-   staging->tile_dma_count = 0;
 }
 
 DeceptusU16 snesSpritesCommitLines(DeceptusU8 index)
 {
    const SnesSpriteStaging* staging;
    staging = stagingAt(index);
-   return SNES_COMMIT_FIXED_LINES + staging->tile_dma_count;
+   return SNES_COMMIT_FIXED_LINES + staging->tile_dma_count - staging->tile_dma_first;
+}
+
+/* as many staged tiles as lines (of the vblank left) take, at one line each, without the oam. */
+void snesSpritesCommitTiles(DeceptusU8 index, DeceptusU16 lines)
+{
+   SnesSpriteStaging* staging;
+   DeceptusU16 count;
+   staging = stagingAt(index);
+   count = staging->tile_dma_count - staging->tile_dma_first;
+   if (count > lines)
+   {
+      count = lines;
+   }
+   if (count != 0)
+   {
+      snesVramRunDma(&staging->tile_dma[staging->tile_dma_first], count);
+      staging->tile_dma_first += count;
+   }
 }
 
 /* every video transfer of the sprite commit: palettes, oam and the staged tiles the oam refers to,
@@ -67,7 +91,8 @@ void snesSpritesCommitTransfers(DeceptusU8 index)
       dmaCopyCGram((u8*)staging->palette_buffer, 128, staging->palette_count * 32);
    }
    dmaCopyOAram((u8*)staging->oam, 0, SNES_OBJ_OAM_BYTES);
-   snesVramRunDma(staging->tile_dma, staging->tile_dma_count);
+   snesVramRunDma(&staging->tile_dma[staging->tile_dma_first], staging->tile_dma_count - staging->tile_dma_first);
+   staging->tile_dma_first = 0;
    staging->tile_dma_count = 0;
 }
 

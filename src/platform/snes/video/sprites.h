@@ -34,7 +34,9 @@ typedef struct SnesSpriteStaging
    DeceptusU16 palette_count;
    /* both 64-byte halves of every newly needed piece. */
    SnesVramDmaCommand tile_dma[SNES_OBJ_PIECES * 2];
-   DeceptusU16 tile_dma_count, upload_bytes;
+   /* the transfers from tile_dma_first on are still to run: the earlier ones went up ahead of the
+    * commit. */
+   DeceptusU16 tile_dma_first, tile_dma_count, upload_bytes;
    /* blank: tile pressure needs forced blank. forced_blank: the tiles go up without waiting for
     * vblank. deferred: few enough tiles for the commit vblank to carry them. */
    DeceptusU8 blank, forced_blank, deferred;
@@ -58,11 +60,14 @@ void snesSpritesPrepare(const DeceptusAdventure* game, const DeceptusFrame* fram
 void snesSpritesStage(DeceptusU8 staging);
 
 /* S-CPU, on a staging the preparation is done with: OBJ video setup at room load; the tiles that
- * do not wait for the commit vblank (forced blank at tile pressure, then vblanks of their own);
- * the commit, which writes oam itself. */
+ * do not wait for the commit vblank (forced blank at tile pressure, then vblanks of their own before
+ * commit_vblank, the vblank count the commit is due at); the commit, which writes oam itself. tiles
+ * that missed their own vblanks go up with the commit: those the rest of a vblank can take while
+ * the remaining commit needs more lines than it has left, the others with the oam. */
 void snesSpritesInitVideo(void);
-void snesSpritesUploadTiles(DeceptusU8 staging);
+void snesSpritesUploadTiles(DeceptusU8 staging, DeceptusU16 commit_vblank);
 DeceptusU16 snesSpritesCommitLines(DeceptusU8 staging);
+void snesSpritesCommitTiles(DeceptusU8 staging, DeceptusU16 lines);
 void snesSpritesCommitTransfers(DeceptusU8 staging);
 
 /* the prepared presentation, for the main loop and the emulator checks. */

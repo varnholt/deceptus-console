@@ -579,6 +579,8 @@ static DeceptusU16 previous_vblank;
  * checks that the packet is complete and the pad not read yet, and above 9, during which they
  * compare video memory with the work area. */
 #define SNES_PHASE_COMMITTING 11
+/* vblank lines kept free when sprite tiles fill the rest of a vblank: the check and the runner's set-up. */
+#define SNES_TILE_BATCH_MARGIN 3
 
 static void presentStart(DeceptusU8 ticks, DeceptusU8 buffer)
 {
@@ -608,7 +610,7 @@ static DeceptusU8 ticksUntilNextVblank(DeceptusU8 room_loaded)
 
 int main(void)
 {
-   DeceptusU16 commit_vblank;
+   DeceptusU16 commit_vblank, lines;
    DeceptusU8 room_loaded, ticks, buffer, committed, serial, started;
    snesClearGameRam();
 #ifdef SNES_SA1
@@ -642,7 +644,7 @@ int main(void)
       audioPlayCues();
       snesUiPrepare(SNES_GAME);
       deceptus_debug[11] = 13;
-      snesSpritesUploadTiles(buffer);
+      snesSpritesUploadTiles(buffer, previous_vblank + SNES_FRAMES_PER_PICTURE);
       deceptus_debug[11] = 14;
       debugWrite(buffer);
       /* phase 15 tells emulator checks the packet is complete and the pad not read yet. */
@@ -686,10 +688,13 @@ int main(void)
          started = 1;
       }
       /* every video transfer first, while vblank lasts. when the background leaves too little of it,
-         the sprites take the next vblank; their tiles and the oam that refers to them stay together. */
+         sprite tiles fill what is left and the rest of the sprites take the next vblank: the oam
+         goes up with the last of the tiles it refers to, into slots the shown oam does not use. */
       snesBackgroundCommit(committed);
-      if (!screen_blanked && snesVblankLinesLeft() < snesSpritesCommitLines(committed) + snesStormCommitLines(committed))
+      while (!screen_blanked && snesVblankLinesLeft() < snesSpritesCommitLines(committed) + snesStormCommitLines(committed))
       {
+         lines = snesVblankLinesLeft();
+         snesSpritesCommitTiles(committed, lines > SNES_TILE_BATCH_MARGIN ? lines - SNES_TILE_BATCH_MARGIN : 0);
          snesWaitForVblank();
       }
       snesSpritesCommitTransfers(committed);
