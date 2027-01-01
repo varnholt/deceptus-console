@@ -842,12 +842,13 @@ static DeceptusU8 cellRunSkip(SmdCellRun* run, DeceptusU16 count)
    return 1;
 }
 
-/* a fast clip that stepped to its next frame. the converter lists the cells that differ from the
-   frame before (fixed_clip_changes in tools/smd_opening_assets.py), so only those are visited, where
-   reading both frames' rows cost about 3,500 cycles per row. a cell keeps its own pattern number and
-   slot, so a changed tile is only rewritten in place, and the map entry only changes with the cell's
-   attributes. a cell a later clip covers shows that clip and is resolved in full. */
-static void refreshFixedClip(
+/* a clip that stepped to its next frame, when the converter listed the cells that differ from the
+   frame before (clip_changes in tools/smd_opening_assets.py): only those are visited, where reading
+   both frames' rows cost about 3,500 cycles per row. a fast clip's cell keeps its own pattern number
+   and slot, so a changed tile is only rewritten in place, and the map entry only changes with the
+   cell's attributes. any other cell takes the listed pattern. a cell a later clip covers shows that
+   clip and is resolved in full. */
+static void refreshChangedCells(
    DeceptusU16 index,
    DeceptusI16 clip_left,
    DeceptusI16 clip_top,
@@ -857,18 +858,18 @@ static void refreshFixedClip(
 )
 {
    const SmdBackgroundAnimation* clip;
-   const DeceptusU8 *change, *end;
-   DeceptusU16 *entry, attributes, cell, row_start;
+   const DeceptusU16 *change, *end;
+   DeceptusU16 *entry, cell, row_start;
    DeceptusI16 x, y;
    clip = &stage->animations[index];
-   change = clip->changes + clip->change_offsets[work.frame[index]];
-   end = clip->changes + clip->change_offsets[work.frame[index] + 1];
+   change = clip->changes + clip->change_offsets[work.frame[index]] * 3;
+   end = clip->changes + clip->change_offsets[work.frame[index] + 1] * 3;
    /* the cells come in order, row by row. */
    row_start = 0;
    y = clip->top;
    for (; change < end; change += 3)
    {
-      cell = change[0] & 127;
+      cell = change[0] & 0x7fff;
       while (cell >= row_start + clip->columns)
       {
          row_start += clip->columns;
@@ -879,20 +880,31 @@ static void refreshFixedClip(
       {
          continue;
       }
+      if (clip_base[index] == EMPTY)
+      {
+         if (covered)
+         {
+            refreshCell(clip->plane, x, y);
+         }
+         else
+         {
+            refreshCellWith(clip->plane, x, y, change[1], change[2]);
+         }
+         continue;
+      }
       entry = &work.maps[clip->plane][mapAddress(x, y)];
-      attributes = ((DeceptusU16)change[1] << 8) | change[2];
-      if ((covered && cellInLaterClip(index, x, y)) || (attributes & 0x7ff) || (work.resident[*entry & 0x7ff] != clip_base[index] + cell))
+      if ((covered && cellInLaterClip(index, x, y)) || (change[2] & 0x7ff) || (work.resident[*entry & 0x7ff] != clip_base[index] + cell))
       {
          refreshCell(clip->plane, x, y);
          continue;
       }
-      if (change[0] & 128)
+      if (change[0] & 0x8000)
       {
          queueUpload(*entry & 0x7ff);
       }
-      if ((*entry & ~0x7ff) != attributes)
+      if ((*entry & ~0x7ff) != change[2])
       {
-         *entry = (*entry & 0x7ff) | attributes;
+         *entry = (*entry & 0x7ff) | change[2];
          markCell(clip->plane, x, y, 2);
       }
    }
@@ -1206,9 +1218,9 @@ void smdBackgroundPrepare(DeceptusI16 camera_x, DeceptusI16 camera_y)
          clip_top = top > clip->top ? top : clip->top;
          clip_right = left + WORLD_WIDTH < clip->left + clip->columns ? left + WORLD_WIDTH : clip->left + clip->columns;
          clip_bottom = top + WORLD_HEIGHT < clip->top + clip->rows ? top + WORLD_HEIGHT : clip->top + clip->rows;
-         if ((stepped & (1U << index)) && (clip_base[index] != EMPTY))
+         if ((stepped & (1U << index)) && clip->changes)
          {
-            refreshFixedClip(index, clip_left, clip_top, clip_right, clip_bottom, covered);
+            refreshChangedCells(index, clip_left, clip_top, clip_right, clip_bottom, covered);
             continue;
          }
          for (y = clip_top; y < clip_bottom; ++y)
