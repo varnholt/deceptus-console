@@ -25,6 +25,17 @@ typedef struct SmdObjSlot
 } SmdObjSlot;
 
 static SmdObjRequest smd_obj_requests[SMD_OBJ_REQUESTS];
+/* a request with this resource stands for a run of rope links: its x is the first of them in
+   smd_rope_links and its y how many. a link is one 16x16 piece, as if it were a request of its own. */
+#define SMD_OBJ_ROPE_LINKS 65535U
+#define SMD_ROPE_LINKS 64
+typedef struct SmdRopeLink
+{
+   DeceptusU16 resource;
+   DeceptusI16 x, y;
+} SmdRopeLink;
+static SmdRopeLink smd_rope_links[SMD_ROPE_LINKS];
+static DeceptusU16 smd_rope_link_count, smd_rope_link_runs;
 static DeceptusU16 smd_obj_active_resources[SMD_OBJ_REQUESTS];
 static SmdObjSlot smd_obj_slots[SMD_OBJ_PIECES];
 static DeceptusU8 smd_obj_heads[SMD_SPRITE_RESOURCE_COUNT], smd_obj_epochs[SMD_SPRITE_RESOURCE_COUNT];
@@ -509,6 +520,45 @@ static void __attribute__((noinline)) smdObjEmitRequest(const SmdObjRequest* req
    smdObjLinkPieces(resource, 0);
 }
 
+/* smdObjEmitRequest for each link of a run, one piece each: the pieces' slots are found without
+   indexing a resource per link, and the links share one pass. */
+static void __attribute__((noinline)) smdObjEmitRopeLinks(const SmdObjRequest* request)
+{
+   const SmdRopeLink *link, *end;
+   DeceptusU16 slot, count, quads, attributes;
+   count = smd_obj_count;
+   for (link = &smd_rope_links[request->x], end = link + request->y; link < end; ++link)
+   {
+      quads = smd_sprite_quads[smd_sprite_quad_offsets[link->resource]];
+      if ((link->y <= -16) || (link->y >= 224) || !quads || (link->x <= -16) || (link->x >= 320))
+      {
+         continue;
+      }
+      slot = smdObjSlotFor(link->resource, 0);
+      if (slot == 65535)
+      {
+         continue;
+      }
+      attributes = TILE_ATTR_FULL(smd_sprite_resources[link->resource].palette_bank, 0, 0, 0, 0) | smdObjTile(slot);
+      if (quads == 15 || ((quads & 5) && (quads & 10)))
+      {
+         if (count >= 80)
+         {
+            smd_sprite_overflow = 1;
+            continue;
+         }
+         smdObjHardware(count, link->x, link->y, SPRITE_SIZE(2, 2), attributes);
+         ++count;
+         smdObjBudgetAdd(link->y, 16, 1, 2);
+      }
+      else
+      {
+         count = smdObjSplit(count, link->x, link->y, attributes, quads);
+      }
+   }
+   smd_obj_count = count;
+}
+
 /* the exact-budget pass, for scenes whose fast packing does not fit: every piece is checked
    line by line through smdObjQuads. kept apart so it does not cost the fast loop registers. */
 static void __attribute__((noinline)) smdObjEmitRequestExact(const SmdObjRequest* request)
@@ -573,6 +623,27 @@ typedef struct SmdRopePieces
    DeceptusU8 state;
 } SmdRopePieces;
 
+/* a run of rope links under the current budget: the exact pass takes each link as a request. */
+static void smdObjEmitRopeLinksAs(const SmdObjRequest* request)
+{
+   SmdObjRequest single;
+   DeceptusU16 index;
+   if (smd_obj_fast_budget)
+   {
+      smdObjEmitRopeLinks(request);
+      return;
+   }
+   single.flip = 0;
+   single.priority = 2;
+   for (index = request->x; index < request->x + request->y; ++index)
+   {
+      single.resource = smd_rope_links[index].resource;
+      single.x = smd_rope_links[index].x;
+      single.y = smd_rope_links[index].y;
+      smdObjEmitRequestExact(&single);
+   }
+}
+
 static SmdRopePieces smd_rope_pieces;
 
 /* the points of the rope the kept pieces, or their overflow, were found for. */
@@ -595,6 +666,62 @@ static DeceptusU8 smdRopeKept(const DeceptusEngine* engine, DeceptusU8 rope)
    return 1;
 }
 
+/* the kept pieces as smdObjAdd would request them, in one request for the run: what smdObjAdd
+   drops off screen is left out, and once the requests would have run out the rest are dropped as
+   well. the rope comes last in a presentation's sprites, so no request after it is affected. returns 0, with nothing added, when the links
+   do not fit smd_rope_links. */
+static DeceptusU8 smdRopeLinksAdd(const DeceptusEngine* engine)
+{
+   const RopePiece* kept;
+   const SmdSpriteResource* entry;
+   SmdRopeLink* link;
+   SmdObjRequest* request;
+   DeceptusU16 index, first, resource, requests;
+   DeceptusI16 x, y;
+   /* the requests taken so far had every earlier link been a request of its own. */
+   requests = smd_obj_request_count - smd_rope_link_runs + smd_rope_link_count;
+   if ((smd_rope_link_count + smd_rope_pieces.count > SMD_ROPE_LINKS) || (smd_obj_request_count >= SMD_OBJ_REQUESTS))
+   {
+      return 0;
+   }
+   first = smd_rope_link_count;
+   link = &smd_rope_links[first];
+   for (index = 0, kept = smd_rope_pieces.pieces; index < smd_rope_pieces.count; ++index, ++kept)
+   {
+      resource = SMD_ROPE_LINK_FIRST + kept->frame;
+      entry = &smd_sprite_resources[resource];
+      x = (DeceptusI16)(kept->x - engine->camera_x + entry->trim_x);
+      y = (DeceptusI16)(kept->y - engine->camera_y + entry->trim_y);
+      if (x >= 320 || y >= 224 || x + 16 <= 0 || y + 16 <= 0)
+      {
+         continue;
+      }
+      /* each link would have taken a request of its own; the run's request is the first of them. */
+      if (requests + (link - &smd_rope_links[first]) >= SMD_OBJ_REQUESTS)
+      {
+         smd_sprite_overflow = 1;
+         break;
+      }
+      link->resource = resource;
+      link->x = x;
+      link->y = y;
+      ++link;
+   }
+   if (link == &smd_rope_links[first])
+   {
+      return 1;
+   }
+   smd_rope_link_count = (DeceptusU16)(link - smd_rope_links);
+   ++smd_rope_link_runs;
+   request = &smd_obj_requests[smd_obj_request_count++];
+   request->resource = SMD_OBJ_ROPE_LINKS;
+   request->x = (DeceptusI16)first;
+   request->y = (DeceptusI16)(smd_rope_link_count - first);
+   request->flip = 0;
+   request->priority = 2;
+   return 1;
+}
+
 static DeceptusU8 smdRopePieces(const DeceptusEngine* engine, DeceptusU8 rope, DeceptusSpriteEmitter emit, void* context)
 {
    const DeceptusGrabRope* chain;
@@ -614,6 +741,10 @@ static DeceptusU8 smdRopePieces(const DeceptusEngine* engine, DeceptusU8 rope, D
    if (smd_rope_pieces.state != 1)
    {
       return emitRopePieces(engine, rope, emit, context);
+   }
+   if ((emit == smdObjAppearance) && smdRopeLinksAdd(engine))
+   {
+      return 1;
    }
    piece.family = SPRITE_ROPE_LINK;
    piece.flip_x = 0;
@@ -658,6 +789,7 @@ static void smdSpritesPreparePass(const DeceptusAdventure* game, const DeceptusF
       smdRopeSprites
    };
    smd_obj_request_count = smd_obj_count = 0;
+   smd_rope_link_count = smd_rope_link_runs = 0;
    smd_sprite_overflow = smd_sprite_blank = 0;
    smd_obj_free_cursor = 0;
    memset(&smd_obj_budget, 0, sizeof(smd_obj_budget));
@@ -682,6 +814,19 @@ static void smdSpritesPreparePass(const DeceptusAdventure* game, const DeceptusF
    for (index = 0; index < smd_obj_request_count; ++index)
    {
       resource = smd_obj_requests[index].resource;
+      if (resource == SMD_OBJ_ROPE_LINKS)
+      {
+         for (other = smd_obj_requests[index].x; other < smd_obj_requests[index].x + smd_obj_requests[index].y; ++other)
+         {
+            resource = smd_rope_links[other].resource;
+            if (smd_obj_epochs[resource] != smd_obj_epoch)
+            {
+               smd_obj_epochs[resource] = smd_obj_epoch;
+               smd_obj_active_resources[active_count++] = resource;
+            }
+         }
+         continue;
+      }
       if (smd_obj_epochs[resource] != smd_obj_epoch)
       {
          smd_obj_epochs[resource] = smd_obj_epoch;
@@ -697,7 +842,11 @@ static void smdSpritesPreparePass(const DeceptusAdventure* game, const DeceptusF
    }
    for (index = 0; index < smd_obj_request_count; ++index)
    {
-      if (smd_obj_fast_budget)
+      if (smd_obj_requests[index].resource == SMD_OBJ_ROPE_LINKS)
+      {
+         smdObjEmitRopeLinksAs(&smd_obj_requests[index]);
+      }
+      else if (smd_obj_fast_budget)
       {
          smdObjEmitRequest(&smd_obj_requests[index]);
       }

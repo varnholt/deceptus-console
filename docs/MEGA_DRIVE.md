@@ -739,6 +739,18 @@ pictures).
 | 22 Mausoleum | 84.4% | 85.9% |
 | Whole route | 93.5% | 95.2% |
 
+### Rope links as one sprite request
+
+Switching the Mausoleum's rope sprites off (a test only) made that room 8.5 points faster: 4.8 for
+sending the links and 3.7 for finding them. The rope's 30 links each went through the general
+sprite path as a request of its own, with its emitter call, its request and its pass over the
+resource's pieces. The kept links are now added as one request for the whole run (`smdRopeLinksAdd`
+and `smdObjEmitRopeLinks` in `video/opening_sprites.h`). Each link is still one 16x16 piece with the
+same slot, the same place in the sprite list and the same line budget, links off screen are left
+out as before, and a run too long for the new table, or the exact-budget pass, takes the old path.
+Pictures unchanged (0 differences over 18,241 pictures). The Mausoleum went from 85.9% to 87.1%;
+other rooms stay within measurement noise.
+
 ## Retained small prototype
 
 ```powershell
