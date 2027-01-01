@@ -1,48 +1,14 @@
 #include <genesis.h>
+#include "background_work.h"
 #include "opening_video.h"
 
-/* the tile cache's hash holds slot numbers; a slot's pattern is its resident entry. 4096 entries
-   for at most 1408 slots keep the table a third full, so a probe rarely walks past its home. */
-#define WORLD_HASH 4096
 #define WORLD_WIDTH 41
 #define WORLD_HEIGHT 29
 /* the most cells the camera may move in one presentation before the window is loaded anew. */
 #define STEP_CELLS_MAX 4
-#define WORLD_CLIPS 8
-#define EMPTY 65535U
-#define MAX_UPLOADS 192
-/* per-slot state bits: an upload is owed, or the slot sits in the free ring. */
-#define SLOT_PENDING 1
-#define SLOT_QUEUED 2
 /* the window's two edge columns, which a scroll step loads anew. */
 #define EDGE_LEFT 0
 #define EDGE_RIGHT 1
-
-/* a reader parked in one run-length map row: the run holding the last cell read. reading the next
-   or the same column is then one step, where a reader from the row's start walks every run before
-   the column. */
-typedef struct SmdRowCursor
-{
-   const DeceptusU8* run;
-   /* the row read plus one; 0 when the cursor holds no row. */
-   DeceptusU16 row_plus_one;
-   /* the column of the run's first cell. */
-   DeceptusU16 first;
-} SmdRowCursor;
-
-typedef struct SmdBackgroundWork
-{
-   DeceptusU16 resident[SMD_WORLD_SLOTS], references[SMD_WORLD_SLOTS], free_slots[SMD_WORLD_SLOTS];
-   DeceptusU16 hash_slots[WORLD_HASH];
-   DeceptusU16 maps[2][2048], uploads[MAX_UPLOADS], column[2][32];
-   DeceptusU16 frame[WORLD_CLIPS], elapsed[WORLD_CLIPS], dirty_rows[2][2];
-   /* per plane and window row (y & 31), a cursor at each edge column. */
-   SmdRowCursor edges[2][32][2];
-   DeceptusU16 free_head, free_count, upload_count, flags;
-   DeceptusI16 left, top;
-   DeceptusU8 pending[SMD_WORLD_SLOTS], loaded, reload, dirty_column[2];
-   DeceptusU8 row_left[2][32], row_right[2][32];
-} SmdBackgroundWork;
 
 static SmdBackgroundWork work;
 
@@ -72,7 +38,7 @@ DeceptusU8 smdScrollRow(
    DeceptusU16 pattern_count
 );
 DeceptusU16 smdTileAcquire(DeceptusU16 pattern);
-DeceptusU16 smdTileAcquireMissing(DeceptusU16 pattern);
+DeceptusU16 smdTileAcquireMissing(DeceptusU16 pattern, SmdBackgroundWork* cache);
 const DeceptusU8* smdTileCursorCell(void* cursor, const SmdRomBlob* blob, DeceptusU16 row, DeceptusU16 column);
 static const SmdStage* stage;
 static DeceptusU16 source_flags;
@@ -95,31 +61,6 @@ static DeceptusU16 mapAddress(DeceptusI16 x, DeceptusI16 y)
 static DeceptusU16 hashHome(DeceptusU16 pattern)
 {
    return (DeceptusU16)((DeceptusU16)(pattern * 40503U) >> 4) & (WORLD_HASH - 1);
-}
-
-/* backward-shift deletion keeps the linear probe table free of tombstones. scrolling releases
-   patterns constantly, and a tombstone rebuild rehashed every resident slot. */
-static void hashDelete(DeceptusU16 hole)
-{
-   DeceptusU16 next, home, slot;
-   next = hole;
-   while (1)
-   {
-      next = (next + 1) & (WORLD_HASH - 1);
-      slot = work.hash_slots[next];
-      if (slot == EMPTY)
-      {
-         break;
-      }
-      home = hashHome(work.resident[slot]);
-      /* an entry may fill the hole unless its home lies cyclically in (hole, next]. */
-      if (hole <= next ? (home <= hole || home > next) : (home <= hole && home > next))
-      {
-         work.hash_slots[hole] = slot;
-         hole = next;
-      }
-   }
-   work.hash_slots[hole] = EMPTY;
 }
 
 /* the pattern's entry, or the empty entry where it would go; EMPTY when the table is full. */
@@ -202,41 +143,6 @@ static void releaseCell(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y)
    releaseSlot(slot);
 }
 
-/* the oldest released slot whose pattern nobody acquired again, with that pattern evicted from the
-   hash. slots revived while queued are dropped from the ring here and requeued on release. */
-static DeceptusU16 takeFreeSlot(void)
-{
-   DeceptusU16 slot, key;
-   while (work.free_count)
-   {
-      slot = work.free_slots[work.free_head];
-      if (++work.free_head >= SMD_WORLD_SLOTS)
-      {
-         work.free_head = 0;
-      }
-      --work.free_count;
-      work.pending[slot] &= (DeceptusU8)~SLOT_QUEUED;
-      if (work.references[slot])
-      {
-         continue;
-      }
-      if (work.resident[slot] != EMPTY)
-      {
-         key = hashFind(work.resident[slot]);
-         if ((key == EMPTY) || (work.hash_slots[key] != slot))
-         {
-            smd_background_error = 2;
-            return EMPTY;
-         }
-         hashDelete(key);
-         work.resident[slot] = EMPTY;
-      }
-      return slot;
-   }
-   smd_background_error = 2;
-   return EMPTY;
-}
-
 /* owes the slot's tile an upload at the next commit. */
 static void queueUpload(DeceptusU16 slot)
 {
@@ -258,27 +164,11 @@ static void queueUpload(DeceptusU16 slot)
 }
 
 /* a slot for a pattern that is not resident, with one reference: the oldest released slot, whose
-   tile is sent at the next commit. */
+   tile is sent at the next commit (acquireMissing in scroll_cells.S, which the scroll loops call
+   directly). */
 static DeceptusU16 acquireMissing(DeceptusU16 pattern)
 {
-   DeceptusU16 key, slot;
-   slot = takeFreeSlot();
-   if (slot == EMPTY)
-   {
-      return 0;
-   }
-   /* evicting the slot's previous pattern shifted the probe sequence. */
-   key = hashFind(pattern);
-   if (key == EMPTY)
-   {
-      smd_background_error = 2;
-      return 0;
-   }
-   work.resident[slot] = pattern;
-   queueUpload(slot);
-   work.hash_slots[key] = slot;
-   work.references[slot] = 1;
-   return slot;
+   return smdTileAcquireMissing(pattern, &work);
 }
 
 static DeceptusU16 acquire(DeceptusU16 pattern)
@@ -474,11 +364,6 @@ static const DeceptusU8* cursorCell(SmdRowCursor* cursor, const SmdRomBlob* blob
 DeceptusU16 smdTileAcquire(DeceptusU16 pattern)
 {
    return acquire(pattern);
-}
-
-DeceptusU16 smdTileAcquireMissing(DeceptusU16 pattern)
-{
-   return acquireMissing(pattern);
 }
 
 const DeceptusU8* smdTileCursorCell(void* cursor, const SmdRomBlob* blob, DeceptusU16 row, DeceptusU16 column)

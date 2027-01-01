@@ -694,6 +694,29 @@ slots. Pictures unchanged (0 differences over 18,241 pictures).
 | 10 Sewers | 80.0% | 83.4% |
 | Whole route | 92.1% | 92.5% |
 
+### Free tile slots taken in assembler
+
+A late picture in the Main Hall needs about 40 tiles the cache does not hold. For each, the cache
+takes the oldest free slot, removes that slot's old tile from the hash (moving later entries back
+into the gap), finds the new tile's place in the hash and owes the tile an upload. The compiled C
+spent most of its time converting 16-bit slot numbers into addresses. This now runs in 68000
+assembler (`acquireMissing` in `video/scroll_cells.S`), called straight from the scroll loops and,
+through `smdTileAcquireMissing`, from `video/background.c`. The assembler finds the cache's fields
+through offsets that the build takes from the compiler (`video/backgroundlayout.c`, the same way
+`songlayout.c` serves the song player), so a change to the structure in `video/background_work.h`
+cannot leave it reading the wrong field. It takes the same slots in the same order. Pictures
+unchanged (0 differences over 18,241 pictures).
+
+| Room | Before | After |
+| --- | ---: | ---: |
+| 6 Main Hall | 90.7% | 91.5% |
+| 7 Altar | 86.0% | 87.6% |
+| 9 Loop | 90.3% | 91.8% |
+| 10 Sewers | 83.4% | 86.1% |
+| 11 Fool's Ledge | 93.1% | 95.5% |
+| 20 Cannon Fodder | 89.9% | 91.1% |
+| Whole route | 92.5% | 93.5% |
+
 ## Retained small prototype
 
 ```powershell
