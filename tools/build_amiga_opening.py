@@ -32,7 +32,7 @@ OPENING_SOURCES = (
     'src/platform/amiga/video/tilearchive.c', 'src/platform/amiga/system/lz4.c', 'src/platform/amiga/system/wordlz.c',
     'src/platform/amiga/opening.c', 'src/platform/amiga/video/messagebox.c', 'src/platform/amiga/video/opening_streamed.c',
     'src/platform/amiga/video/opening_ui.c', 'src/platform/amiga/video/roomlabel.c',
-    'src/platform/amiga/video/scrollsurface.c', 'src/platform/amiga/video/ropecache.c',
+    'src/platform/amiga/video/scrollsurface.c', 'src/platform/amiga/video/ropecache.c', 'src/platform/m68k/ropepieces.c',
     'src/platform/amiga/video/bobrequest.S',
 )
 
