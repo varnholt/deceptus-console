@@ -31,6 +31,7 @@ def driver_constants(source):
 def compile_audio(sdk, data, generated, folder):
     """The Z80 driver, its layout for C, the songs and the sound cues; returns the C sources to build."""
     import music_assets
+    import song_streams
     import sound_assets
     source = ROOT / 'src/platform/smd/audio/audio_driver.s80'
     driver = folder / 'audio_driver.bin'
@@ -55,14 +56,15 @@ def compile_audio(sdk, data, generated, folder):
     rate = constants['YM_RATE_NTSC'] / constants['DAC_TIMER_DIVISOR']
     bank = sound_assets.compile_bank(data, rate, 'smd_sounds', tail=constants['BLOCK'])
     (generated / 'smd_sounds.c').write_text(newline.join(['#include "smd_sounds.h"', *bank]) + newline)
-    write_layout(sdk, generated, 'src/platform/m68k/audio/songlayout.c', 'songlayout.h')
-    return [ROOT / 'src/platform/m68k/audio/song.S', ROOT / 'src/platform/smd/audio/audio.c', generated / 'smd_audio_driver.c',
-            generated / 'songs.c', generated / 'smd_sounds.c']
+    # the song interrupt reads each tick's outputs, traced from the shared player, instead of running it.
+    streams = song_streams.compile_streams(generated, folder)
+    return [ROOT / 'src/platform/smd/audio/songstream.c', ROOT / 'src/platform/smd/audio/audio.c', generated / 'smd_audio_driver.c',
+            generated / 'songs.c', streams, generated / 'smd_sounds.c']
 
 
 def write_layout(sdk, generated, source, header):
     """header: the structure offsets a 68000 assembler file addresses, as this compiler lays out the
-    structures source includes (songlayout.c for song.S, backgroundlayout.c for scroll_cells.S)."""
+    structures source includes (backgroundlayout.c for scroll_cells.S)."""
     assembly = subprocess.run([str(sdk / 'bin/gcc.exe'), '-m68000', '-B' + str(sdk / 'bin'), '-ffreestanding', '-S', '-o', '-',
                                '-I' + str(ROOT / 'src/platform/smd/include'), '-I' + str(ROOT / 'include'), '-I' + str(generated),
                                '-I' + str(sdk / 'inc'), '-I' + str(sdk / 'res'), str(ROOT / source)],

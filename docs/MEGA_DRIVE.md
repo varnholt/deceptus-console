@@ -703,7 +703,7 @@ spent most of its time converting 16-bit slot numbers into addresses. This now r
 assembler (`acquireMissing` in `video/scroll_cells.S`), called straight from the scroll loops and,
 through `smdTileAcquireMissing`, from `video/background.c`. The assembler finds the cache's fields
 through offsets that the build takes from the compiler (`video/backgroundlayout.c`, the same way
-`songlayout.c` serves the song player), so a change to the structure in `video/background_work.h`
+`songlayout.c` serves the Amiga's song player), so a change to the structure in `video/background_work.h`
 cannot leave it reading the wrong field. It takes the same slots in the same order. Pictures
 unchanged (0 differences over 18,241 pictures).
 
@@ -767,6 +767,37 @@ differences over 18,241 pictures).
 | 20 Cannon Fodder | 92.8% | 93.6% |
 | 25 Crypt | 89.3% | 91.6% |
 | Whole route | 95.2% | 95.5% |
+
+### The song read from a traced stream
+
+Running the song player took about 9.6 scan lines of every frame; switching it off (a test only)
+made the route 0.9 points faster. The Mega Drive no longer runs the player. The build runs the
+shared player (`src/audio/song.c`) on the build machine, tick by tick, until its whole state
+repeats, and writes what its four outputs (sample start, frequency, volume) and the tempo do on
+each tick as a byte stream (`tools/song_streams.py`, with `tools/song_trace.c`; it needs `clang`,
+as the GBA build does). The first pass through the song mostly plays the same ticks as the loop
+that follows, so it points into the loop for those runs. The line interrupt now only reads the
+changes of the ticks due (`audio/songstream.c`). The rest of the interrupt is unchanged, and the
+Amiga keeps its 68000 player.
+
+The outputs are the player's, tick for tick: the build plays the stream back against the trace
+over the first pass and two loops and stops if a tick differs, and on the cartridge a test build
+ran the 68000 player (`song.S`, which the Mega Drive used until now) and the stream side by side
+for 24,000 ticks, the first pass and almost four loops, with no difference in any output. So the
+sound chip gets the same requests every frame. The stream takes about 38 KB of ROM (about 77 KB
+stay free) and the player's state in RAM shrinks from the full player to a few pointers and the
+four outputs. Pictures unchanged (0 differences over 18,241 pictures).
+
+| Room | Before | After |
+| --- | ---: | ---: |
+| 2 Crossroads | 97.1% | 97.8% |
+| 6 Main Hall | 95.2% | 95.8% |
+| 7 Altar | 89.5% | 91.1% |
+| 8 Clockwork Antechamber | 93.0% | 95.3% |
+| 9 Loop | 95.2% | 96.2% |
+| 10 Sewers | 89.3% | 90.8% |
+| 20 Cannon Fodder | 93.4% | 94.8% |
+| Whole route | 95.4% | 96.1% |
 
 ## Retained small prototype
 

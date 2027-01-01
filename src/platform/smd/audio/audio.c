@@ -6,6 +6,7 @@
 #include "arith.h"
 #include "smd_audio_driver.h"
 #include "smd_sounds.h"
+#include "songstream.h"
 
 /* timer A counts from its register value up to this, then runs out. */
 #define TIMER_A_RANGE 1024
@@ -22,7 +23,7 @@
 /* four channels at full volume sum to the DAC's full range. */
 #define VOLUME_HEADROOM 4
 
-typedef char ChannelsMatch[(Z80_CHANNELS == 4) && (SONG_CHANNELS_MAX >= Z80_CHANNELS) ? 1 : -1];
+typedef char ChannelsMatch[(Z80_CHANNELS == 4) && (SONG_STREAM_CHANNELS >= Z80_CHANNELS) ? 1 : -1];
 
 /* a channel's request as the driver's table lays it out, built up during a frame and copied in one
  * go: the Z80 stops while the 68000 holds its bus, and the DAC with it. */
@@ -36,7 +37,7 @@ typedef struct ChannelRequest
 #define CHANGED_STEP 2
 #define CHANGED_VOLUME 4
 
-static SongPlayer player;
+static SongStreamPlayer player;
 static volatile DeceptusU8 playing;
 static DeceptusU16 rate;
 static DeceptusU16 frame_rate;
@@ -215,7 +216,7 @@ static HINTERRUPT_CALLBACK audioLine(void)
    {
       return;
    }
-   songAdvance(&player, frame_rate);
+   songStreamAdvance(&player, frame_rate);
    applyCue();
    applySong();
    if (requests_changed)
@@ -265,7 +266,7 @@ void audioStart(const Song* song)
    memset(requests, 0, sizeof(requests));
    memset(levels, 0, sizeof(levels));
    requests_changed = 0;
-   songStart(&player, song);
+   songStreamStart(&player, song);
    cue_pending = 0;
    cue_frames = 0;
    playing = 1;
@@ -301,7 +302,7 @@ void audioPlaySong(const Song* song)
    /* the song's interrupt steps the player and writes the requests: masked, it cannot see the
     * change half done. */
    SYS_disableInts();
-   songStart(&player, song);
+   songStreamStart(&player, song);
    for (index = 0; index < Z80_CHANNELS; ++index)
    {
       if ((index != CUE_CHANNEL) || !cue_frames)
