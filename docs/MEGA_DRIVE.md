@@ -542,7 +542,6 @@ The two loops that load a new column and a new row now run in 68000 assembler
 the rare cases (a row reader that has to walk its row, a pattern that is not in video memory, an
 animated cell) call the same C code, so the cache picks the same slots and the pictures are the
 same (0 differences over the 18,241 pictures of the tick-locked route). A column now takes about a
-third of the time.
 
 Real game speed (`python tools/speed_report.py --system smd`), before and after:
 
