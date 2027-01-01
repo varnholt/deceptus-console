@@ -751,6 +751,23 @@ out as before, and a run too long for the new table, or the exact-budget pass, t
 Pictures unchanged (0 differences over 18,241 pictures). The Mausoleum went from 85.9% to 87.1%;
 other rooms stay within measurement noise.
 
+### Sprite pieces packed by rows
+
+Switching off the sending of new sprite pieces to video memory (a test only) made the Crypt 6.8
+points faster and Cannon Fodder 2.9: their enemies bring new animation frames all the time, and each
+16x16 piece was unpacked from byte runs, one step per byte. Sprite pieces now use the same row
+codes as the room tiles (`Writer.tile_rows` in `tools/smd_opening_assets.py`, four tiles to a
+piece; `unpackTileRowsToPort` in `video/graphics_io.c` runs on to the end of the piece). They take
+about 18 KB more ROM than the byte runs did, which leaves about 106 KB free. Pictures unchanged (0
+differences over 18,241 pictures).
+
+| Room | Before | After |
+| --- | ---: | ---: |
+| 6 Main Hall | 95.2% | 95.9% |
+| 20 Cannon Fodder | 92.8% | 93.6% |
+| 25 Crypt | 89.3% | 91.6% |
+| Whole route | 95.2% | 95.5% |
+
 ## Retained small prototype
 
 ```powershell
