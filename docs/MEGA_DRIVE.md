@@ -528,6 +528,42 @@ mechanism or enemy costs a few hundred cycles a tick, spread over overlap tests,
 collision. This code is shared with the other four systems, so it stays as it is until one part
 clearly pays for a change.
 
+### Scroll loads in assembler
+
+A real profile of the route (stage timers in a local speed-report build) showed that in every slow
+room most of a picture goes to the background, not to the mechanisms: preparing it takes 250 to 650
+scan lines a picture and sending it 100 to 330, against 50 to 120 for the game tick. Nearly all of
+the preparation is scrolling. Each step of the window loads a new column or row of cells on both
+planes, about 350 lines a step, and a moving camera makes one or two steps a picture. The compiled
+C spent about 1,000 cycles a cell, most of it moving values between registers and the stack.
+
+The two loops that load a new column and a new row now run in 68000 assembler
+(`video/scroll_cells.S`). They look each cell's pattern up in the tile cache exactly as before, and
+the rare cases (a row reader that has to walk its row, a pattern that is not in video memory, an
+animated cell) call the same C code, so the cache picks the same slots and the pictures are the
+same (0 differences over the 18,241 pictures of the tick-locked route). A column now takes about a
+third of the time.
+
+Real game speed (`python tools/speed_report.py --system smd`), before and after:
+
+| Room | Before | After |
+| --- | ---: | ---: |
+| 2 Crossroads | 84.0% | 87.2% |
+| 6 Main Hall | 81.7% | 82.8% |
+| 7 Altar | 76.1% | 77.2% |
+| 8 Clockwork Antechamber | 76.4% | 81.9% |
+| 9 Loop | 78.8% | 82.5% |
+| 10 Sewers | 70.3% | 72.9% |
+| 11 Fool's Ledge | 85.2% | 87.2% |
+| 13 Sealed Cells | 83.4% | 86.5% |
+| 14 Flooded Chamber | 85.7% | 89.2% |
+| 19 Skull Room | 89.9% | 92.0% |
+| 20 Cannon Fodder | 80.1% | 83.7% |
+| 22 Mausoleum | 69.3% | 70.8% |
+| 24 Owl Shrine | 87.1% | 89.8% |
+| 25 Crypt | 81.9% | 83.9% |
+| Whole route | 84.2% | 86.5% |
+
 ## Retained small prototype
 
 ```powershell
