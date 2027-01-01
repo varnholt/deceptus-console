@@ -826,6 +826,46 @@ The pieces are the same: on the route, all 100 searches gave the C's pieces, and
 piece. Pictures unchanged (0 differences over 18,241 pictures). The Mausoleum went from 87.1% to
 89.0%, the route from 96.2% to 96.4%.
 
+## Sprite frames placed from a kept shape
+
+Turning the sprite requests into hardware sprites cost 8.6 points in the Crypt and 5.5 in the
+Sewers. For every request, each 16x16 piece of the frame was looked up in the tile slots, tested
+against the screen edges and written as one or two hardware sprites. Between pictures most
+requests show a frame that was just shown, only at another position.
+
+The last eight frames placed (by frame and flip) now keep their hardware sprites relative to the
+request's position, with their rows for the sprite-per-line budget. A request of a kept frame
+copies them with its position added. At a screen edge, the sprites the piece loop would skip are
+left out and the rest enter the budget one by one. A frame is kept only when it was placed wholly
+on screen, and it is dropped as soon as one of its tile slots is given to another piece, so the
+kept sprites always point at the right tiles. On the route, most requests are
+placed this way (`smdObjEmitRequestShaped` in `src/platform/smd/video/opening_sprites.h`).
+
+Work memory is nearly full: the library's heap and the stack live in what the game leaves free, and
+a first version with 16 larger shapes left no room and the cartridge did not start. The shapes
+therefore store offsets as bytes and take 736 bytes; about 650 bytes stay free.
+
+Keeping sent frames longer in video memory does not help. The Crypt's frames need about 270 pieces
+over the room, more than three times the 80 sprite slots, so most frames cannot stay. Reusing the
+slot shown longest ago instead of the next free one made the Crypt drop from 91.4% to 81.1%:
+animations that cycle through more frames than fit lose each frame just before it comes back.
+Loading a room's frames at room start does not fit either.
+
+Pictures unchanged (0 differences over 18,241 pictures).
+
+| Room | Before | After |
+| --- | ---: | ---: |
+| 6 Main Hall | 95.6% | 96.4% |
+| 7 Altar | 91.9% | 92.1% |
+| 8 Clockwork Antechamber | 95.7% | 96.0% |
+| 9 Loop | 96.4% | 97.3% |
+| 10 Sewers | 90.9% | 92.7% |
+| 13 Sealed Cells | 97.6% | 98.5% |
+| 20 Cannon Fodder | 95.0% | 95.8% |
+| 22 Mausoleum | 89.0% | 90.0% |
+| 25 Crypt | 91.4% | 92.4% |
+| Whole route | 96.4% | 96.9% |
+
 ## Retained small prototype
 
 ```powershell

@@ -102,6 +102,72 @@ static void smdObjAdd(DeceptusU16 resource, DeceptusI16 x, DeceptusI16 y, Decept
    request->priority = priority;
 }
 
+/* a frame's hardware objects relative to its position, as the last wholly on-screen request of
+   that frame and flip produced them. while none of the frame's slots is reused, a later request of
+   that frame and flip copies them with its position added instead of looking up and placing every
+   piece; at a screen edge the objects smdObjEmitRequest would skip are left out. */
+#define SMD_OBJ_SHAPES 8
+#define SMD_OBJ_SHAPE_OBJECTS 12
+#define SMD_OBJ_SHAPE_ROWS 6
+#define SMD_OBJ_SHAPE_NONE 65535U
+/* offsets are bytes because work memory is nearly full: the library's heap and the stack live
+   in what the game leaves free. frames whose objects lie further out are not kept. */
+typedef struct SmdObjShapeObject
+{
+   DeceptusU16 attributes;
+   DeceptusI8 y, x;
+} SmdObjShapeObject;
+typedef struct SmdObjShapeRow
+{
+   DeceptusI8 y;
+   DeceptusU8 height, objects, slivers;
+} SmdObjShapeRow;
+typedef struct SmdObjShape
+{
+   DeceptusU16 resource, stamp;
+   DeceptusU8 flip, object_count, row_count;
+   DeceptusU8 sizes[SMD_OBJ_SHAPE_OBJECTS];
+   SmdObjShapeObject objects[SMD_OBJ_SHAPE_OBJECTS];
+   SmdObjShapeRow rows[SMD_OBJ_SHAPE_ROWS];
+} SmdObjShape;
+static SmdObjShape smd_obj_shapes[SMD_OBJ_SHAPES];
+static DeceptusU16 smd_obj_shape_stamp;
+
+/* the kept shape of a frame and flip, or 0. */
+static SmdObjShape* smdObjShapeFind(DeceptusU16 resource, DeceptusU16 flip)
+{
+   SmdObjShape* shape;
+   for (shape = smd_obj_shapes; shape < smd_obj_shapes + SMD_OBJ_SHAPES; ++shape)
+   {
+      if ((shape->resource == resource) && (shape->flip == flip))
+      {
+         return shape;
+      }
+   }
+   return 0;
+}
+
+static void smdObjShapesReset(void)
+{
+   DeceptusU16 index;
+   for (index = 0; index < SMD_OBJ_SHAPES; ++index)
+   {
+      smd_obj_shapes[index].resource = SMD_OBJ_SHAPE_NONE;
+   }
+}
+
+static void smdObjShapeForget(DeceptusU16 resource)
+{
+   SmdObjShape* shape;
+   for (shape = smd_obj_shapes; shape < smd_obj_shapes + SMD_OBJ_SHAPES; ++shape)
+   {
+      if (shape->resource == resource)
+      {
+         shape->resource = SMD_OBJ_SHAPE_NONE;
+      }
+   }
+}
+
 static DeceptusU16 smdObjTile(DeceptusU16 slot)
 {
    return SMD_OBJECT_FIRST + slot * SMD_OBJECT_TILES_PER_SLOT;
@@ -154,6 +220,7 @@ static DeceptusU16 __attribute__((noinline)) smdObjSlotFor(DeceptusU16 resource,
    slot = &smd_obj_slots[index];
    if (slot->valid)
    {
+      smdObjShapeForget(slot->resource);
       previous = 0;
       link = smd_obj_heads[slot->resource];
       while (link && link != index + 1)
@@ -188,6 +255,7 @@ static void smdObjResetCache(void)
    memset(smd_obj_heads, 0, sizeof(smd_obj_heads));
    smd_obj_unused = smd_obj_free_cursor = 0;
    smd_obj_pending_count = 0;
+   smdObjShapesReset();
 }
 
 /* the same fields VDP_setSpriteFull writes, without an out-of-line library call per object. */
@@ -520,6 +588,192 @@ static void __attribute__((noinline)) smdObjEmitRequest(const SmdObjRequest* req
    smdObjLinkPieces(resource, 0);
 }
 
+/* a request no piece of which is culled at the screen edges. */
+static DeceptusU8 smdObjWhollyVisible(const SmdObjRequest* request)
+{
+   const SmdSpriteResource* resource;
+   resource = &smd_sprite_resources[request->resource];
+   return (request->x >= 0) && (request->y >= 0) && (request->x + resource->columns * 16 <= 320) &&
+          (request->y + resource->rows * 16 <= 224);
+}
+
+/* keeps the objects smdObjEmitRequest placed from index first on, relative to the request. */
+static void smdObjShapeRecord(const SmdObjRequest* request, DeceptusU16 first)
+{
+   SmdObjShape* shape;
+   const VDPSprite* sprite;
+   SmdObjShapeObject* object;
+   SmdObjShapeRow* row;
+   DeceptusU16 index, count, height, slivers;
+   DeceptusI16 x, y;
+   count = smd_obj_count - first;
+   if (count > SMD_OBJ_SHAPE_OBJECTS)
+   {
+      return;
+   }
+   /* the shape used longest ago makes room. */
+   shape = smd_obj_shapes;
+   for (index = 1; index < SMD_OBJ_SHAPES; ++index)
+   {
+      if ((DeceptusU16)(smd_obj_shape_stamp - smd_obj_shapes[index].stamp) > (DeceptusU16)(smd_obj_shape_stamp - shape->stamp))
+      {
+         shape = &smd_obj_shapes[index];
+      }
+   }
+   shape->resource = SMD_OBJ_SHAPE_NONE;
+   shape->stamp = smd_obj_shape_stamp++;
+   shape->row_count = 0;
+   for (index = 0; index < count; ++index)
+   {
+      sprite = &vdpSpriteCache[first + index];
+      x = (DeceptusI16)(sprite->x - 0x80 - request->x);
+      y = (DeceptusI16)(sprite->y - 0x80 - request->y);
+      if ((x < -128) || (x > 127) || (y < -128) || (y > 127))
+      {
+         return;
+      }
+      object = &shape->objects[index];
+      object->attributes = sprite->attribut & 0x7fff;
+      object->y = (DeceptusI8)y;
+      object->x = (DeceptusI8)x;
+      shape->sizes[index] = sprite->size;
+      /* the budget counts a 16x16 object as two slivers and a split column as one. */
+      height = ((sprite->size & 3) + 1) * 8;
+      slivers = sprite->size == SPRITE_SIZE(2, 2) ? 2 : 1;
+      for (row = shape->rows; row < shape->rows + shape->row_count; ++row)
+      {
+         if ((row->y == object->y) && (row->height == height))
+         {
+            break;
+         }
+      }
+      if (row == shape->rows + shape->row_count)
+      {
+         if (shape->row_count == SMD_OBJ_SHAPE_ROWS)
+         {
+            return;
+         }
+         ++shape->row_count;
+         row->y = object->y;
+         row->height = (DeceptusU8)height;
+         row->objects = row->slivers = 0;
+      }
+      ++row->objects;
+      row->slivers += slivers;
+   }
+   shape->object_count = (DeceptusU8)count;
+   shape->flip = request->flip;
+   shape->resource = request->resource;
+}
+
+/* places a request from its frame's kept shape; 0 when there is none to use. */
+static DeceptusU8 smdObjEmitShape(const SmdObjRequest* request)
+{
+   SmdObjShape* shape;
+   const SmdObjShapeObject* object;
+   const SmdObjShapeRow* row;
+   const DeceptusU8* size;
+   VDPSprite* sprite;
+   DeceptusU16 count, priority, index;
+   DeceptusI16 x, y;
+   shape = smdObjShapeFind(request->resource, request->flip);
+   count = smd_obj_count;
+   if (!shape || (count + shape->object_count > 80))
+   {
+      return 0;
+   }
+   shape->stamp = smd_obj_shape_stamp++;
+   x = request->x + 0x80;
+   y = request->y + 0x80;
+   priority = request->priority == SMD_PRIORITY_ABOVE_PLANES ? 0x8000 : 0;
+   sprite = &vdpSpriteCache[count];
+   object = shape->objects;
+   size = shape->sizes;
+   for (index = shape->object_count; index; --index, ++object, ++sprite)
+   {
+      sprite->y = y + object->y;
+      sprite->size = *size++;
+      sprite->link = (DeceptusU8)++count;
+      sprite->attribut = object->attributes | priority;
+      sprite->x = x + object->x;
+   }
+   smd_obj_count = count;
+   for (row = shape->rows, index = shape->row_count; index; --index, ++row)
+   {
+      smdObjBudgetAdd(request->y + row->y, row->height, row->objects, row->slivers);
+   }
+   return 1;
+}
+
+/* smdObjEmitShape for a request that reaches over a screen edge: an object is left out exactly
+   when smdObjEmitRequest would skip its piece or column, and enters the budget on its own. */
+static DeceptusU8 smdObjEmitShapeClipped(const SmdObjRequest* request)
+{
+   SmdObjShape* shape;
+   const SmdObjShapeObject* object;
+   VDPSprite* sprite;
+   DeceptusU16 count, priority, index;
+   DeceptusU8 size;
+   DeceptusI16 x, y, width, height;
+   shape = smdObjShapeFind(request->resource, request->flip);
+   count = smd_obj_count;
+   if (!shape || (count + shape->object_count > 80))
+   {
+      return 0;
+   }
+   shape->stamp = smd_obj_shape_stamp++;
+   priority = request->priority == SMD_PRIORITY_ABOVE_PLANES ? 0x8000 : 0;
+   sprite = &vdpSpriteCache[count];
+   object = shape->objects;
+   for (index = 0; index < shape->object_count; ++index, ++object)
+   {
+      x = request->x + object->x;
+      y = request->y + object->y;
+      size = shape->sizes[index];
+      width = (DeceptusI16)((size >> 2) + 1) * 8;
+      height = (DeceptusI16)((size & 3) + 1) * 8;
+      if ((x <= -width) || (x >= 320) || (y <= -height) || (y >= 224))
+      {
+         continue;
+      }
+      smdObjBudgetAdd(y, height, 1, width >> 3);
+      sprite->y = y + 0x80;
+      sprite->size = size;
+      sprite->link = (DeceptusU8)++count;
+      sprite->attribut = object->attributes | priority;
+      sprite->x = x + 0x80;
+      ++sprite;
+   }
+   smd_obj_count = count;
+   return 1;
+}
+
+/* smdObjEmitRequest, from the frame's kept shape when there is one. */
+static void smdObjEmitRequestShaped(const SmdObjRequest* request)
+{
+   DeceptusU16 first;
+   DeceptusU8 overflow;
+   if (!smdObjWhollyVisible(request))
+   {
+      if (!smdObjEmitShapeClipped(request))
+      {
+         smdObjEmitRequest(request);
+      }
+      return;
+   }
+   if (smdObjEmitShape(request))
+   {
+      return;
+   }
+   first = smd_obj_count;
+   overflow = smd_sprite_overflow;
+   smdObjEmitRequest(request);
+   if (!overflow && !smd_sprite_overflow)
+   {
+      smdObjShapeRecord(request, first);
+   }
+}
+
 /* smdObjEmitRequest for each link of a run, one piece each: the pieces' slots are found without
    indexing a resource per link, and the links share one pass. */
 static void __attribute__((noinline)) smdObjEmitRopeLinks(const SmdObjRequest* request)
@@ -849,7 +1103,7 @@ static void smdSpritesPreparePass(const DeceptusAdventure* game, const DeceptusF
       }
       else if (smd_obj_fast_budget)
       {
-         smdObjEmitRequest(&smd_obj_requests[index]);
+         smdObjEmitRequestShaped(&smd_obj_requests[index]);
       }
       else
       {
