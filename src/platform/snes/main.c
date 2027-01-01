@@ -588,7 +588,13 @@ static DeceptusU8 ticksUntilNextVblank(DeceptusU8 room_loaded)
    DeceptusU8 ticks;
    next_vblank = snes_vblank_count + 1;
    ticks = deceptusPacingTicks(&pacing, room_loaded ? 1 : next_vblank - previous_vblank);
-   speedReportPicture(SNES_GAME->campaign.room_index, room_loaded ? 1 : next_vblank - previous_vblank, &pacing);
+#if defined(SPEED_REPORT) && defined(SNES_SA1)
+   /* the SA-1 owns the report (its globals are in BW-RAM): it counts the picture before its ticks. */
+   SNES_SA1_MAILBOX->speed_elapsed = room_loaded ? 1 : next_vblank - previous_vblank;
+   SNES_SA1_MAILBOX->speed_dropped = pacing.dropped_ticks;
+#else
+   speedReportPicture(SNES_GAME->campaign.room_index, room_loaded ? 1 : next_vblank - previous_vblank, pacing.dropped_ticks);
+#endif
    previous_vblank = next_vblank;
    return ticks;
 }

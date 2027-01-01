@@ -30,6 +30,10 @@ typedef struct SnesSa1Mailbox
    /* present and prepare: the presentation buffer (background packet and sprite staging) the
     * preparation fills; the S-CPU commits the other one meanwhile. */
    DeceptusU16 buffer;
+#ifdef SPEED_REPORT
+   /* present: the picture's display frames and the pacing's dropped ticks (deceptus/speedreport.h). */
+   DeceptusU16 speed_elapsed, speed_dropped;
+#endif
 } SnesSa1Mailbox;
 
 #define SNES_SA1_MAILBOX ((volatile SnesSa1Mailbox*)0x3100)

@@ -212,7 +212,7 @@ int main(bool hard_reset)
       /* vtimer once, so the measurement sees the frames the pacing saw. */
       elapsed = room_loaded ? 1 : (DeceptusU16)(vtimer - previous_vblank);
       ticks = deceptusPacingTicks(&pacing, elapsed);
-      speedReportPicture(adventure.campaign.room_index, elapsed, &pacing);
+      speedReportPicture(adventure.campaign.room_index, elapsed, pacing.dropped_ticks);
 #else
       ticks = deceptusPacingTicks(&pacing, room_loaded ? 1 : (DeceptusU16)(vtimer - previous_vblank));
 #endif

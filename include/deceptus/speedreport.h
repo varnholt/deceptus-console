@@ -2,14 +2,15 @@
 #define SPEED_REPORT_H
 
 #include "deceptus/adventure.h"
-#include "deceptus/pacing.h"
 
 /* game speed per room over the opening route, at the build's real pacing (tools/speed_report.py).
  *
  * a SPEED_REPORT build plays the route from inside the game: every simulation tick takes the route's
  * input for that tick, so the path is the same however many ticks a picture runs. each picture adds
- * its display frames and the ticks the pacing limit dropped to the room it was shown in; the first
- * picture after a room load is left out, as the pacing does not make up for the load either. the
+ * its display frames and the ticks the pacing limit dropped to the room it was shown in. the first
+ * SPEED_REPORT_LOAD_PICTURES pictures after a room load are left out: the load and its full redraw
+ * (which the SNES commits with its second picture) are not game speed, and the pacing does not make
+ * up for the load either. the
  * route's checkpoints are compared as the route passes them. when the route ends, finished is set
  * and the counters stop.
  *
@@ -19,6 +20,7 @@
 #define SPEED_REPORT_ROOMS 32
 #define SPEED_REPORT_MARKER_0 0x5350
 #define SPEED_REPORT_MARKER_1 0x4452
+#define SPEED_REPORT_LOAD_PICTURES 2
 
 typedef struct SpeedReportRoom
 {
@@ -36,9 +38,10 @@ typedef struct SpeedReport
    DeceptusU16 checkpoints;       /* checkpoints passed */
    DeceptusU16 failed_checkpoint; /* index + 1 of the first checkpoint that did not match, 0 for none */
    DeceptusU16 final_room;
-   DeceptusU16 step, step_ticks;  /* route position: step and ticks already run of it */
-   DeceptusU16 picture_room;      /* room of the previous picture, to leave out the first after a load */
-   DeceptusU16 dropped_total;     /* the pacing's dropped ticks at the previous picture */
+   DeceptusU16 step, step_ticks; /* route position: step and ticks already run of it */
+   DeceptusU16 picture_room;     /* room of the previous picture, to see a load */
+   DeceptusU16 load_pictures;    /* pictures still to leave out after the load */
+   DeceptusU16 dropped_total;    /* the pacing's dropped ticks at the previous picture */
    SpeedReportRoom rooms[SPEED_REPORT_ROOMS];
 } SpeedReport;
 
@@ -59,12 +62,13 @@ extern const DeceptusU16 speed_route_checkpoint_count;
 extern SpeedReport speed_report;
 /* the input for the tick about to run (buttons are the player's, ignored); counts the tick. */
 DeceptusU16 speedReportTick(const DeceptusAdventure* game, DeceptusU16 buttons);
-/* after deceptusPacingTicks for a picture that came elapsed_frames display frames after the last. */
-void speedReportPicture(DeceptusU8 room, DeceptusU16 elapsed_frames, const DeceptusPacing* pacing);
+/* after deceptusPacingTicks for a picture that came elapsed_frames display frames after the last;
+ * dropped_ticks is the pacing's count (DeceptusPacing). */
+void speedReportPicture(DeceptusU8 room, DeceptusU16 elapsed_frames, DeceptusU16 dropped_ticks);
 DeceptusU8 speedReportFinished(void);
 #else
 #define speedReportTick(game, buttons) (buttons)
-#define speedReportPicture(room, elapsed_frames, pacing)
+#define speedReportPicture(room, elapsed_frames, dropped_ticks)
 #define speedReportFinished() 0
 #endif
 

@@ -5,8 +5,8 @@
 #include <stdio.h>
 #include "deceptus/game.h"
 #include "deceptus/pacing.h"
-#include "deceptus/speedreport.h"
 #include "deceptus/renderblend.h"
+#include "deceptus/speedreport.h"
 #include "dos_content.h"
 #include "rooms.h"
 #include "route.h"
@@ -128,7 +128,9 @@ int main(void)
          previous_shown = shown;
          /* a room load reads from disk and is not made up for. */
          ticks = deceptusPacingTicks(&pacing, room_loaded ? 1 : (DeceptusU16)(elapsed > 255 ? 255 : elapsed));
-         speedReportPicture(adventure.campaign.room_index, room_loaded ? 1 : (DeceptusU16)(elapsed > 255 ? 255 : elapsed), &pacing);
+         speedReportPicture(
+            adventure.campaign.room_index, room_loaded ? 1 : (DeceptusU16)(elapsed > 255 ? 255 : elapsed), pacing.dropped_ticks
+         );
       }
       room_loaded = 0;
       routePictureStart();

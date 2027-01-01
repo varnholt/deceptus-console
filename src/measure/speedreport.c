@@ -1,6 +1,5 @@
 /* game speed per room over the opening route (include/deceptus/speedreport.h); built only with
- * SPEED_REPORT. no multiplication or division: on the SNES the S-CPU calls in here too, and this
- * object is built with the SA-1's arithmetic. */
+ * SPEED_REPORT. */
 #include "deceptus/speedreport.h"
 
 SpeedReport speed_report;
@@ -57,8 +56,7 @@ DeceptusU16 speedReportTick(const DeceptusAdventure* game, DeceptusU16 buttons)
    {
       return 0;
    }
-   while ((speed_report.step < speed_route_step_count) &&
-          (speed_report.step_ticks >= speed_route_steps[speed_report.step << 1]))
+   while ((speed_report.step < speed_route_step_count) && (speed_report.step_ticks >= speed_route_steps[speed_report.step << 1]))
    {
       finishStep(game);
    }
@@ -76,12 +74,12 @@ DeceptusU16 speedReportTick(const DeceptusAdventure* game, DeceptusU16 buttons)
    return speed_route_steps[(speed_report.step << 1) + 1];
 }
 
-void speedReportPicture(DeceptusU8 room, DeceptusU16 elapsed_frames, const DeceptusPacing* pacing)
+void speedReportPicture(DeceptusU8 room, DeceptusU16 elapsed_frames, DeceptusU16 dropped_ticks)
 {
    SpeedReportRoom* counters;
    DeceptusU16 dropped;
-   dropped = (DeceptusU16)(pacing->dropped_ticks - speed_report.dropped_total);
-   speed_report.dropped_total = pacing->dropped_ticks;
+   dropped = (DeceptusU16)(dropped_ticks - speed_report.dropped_total);
+   speed_report.dropped_total = dropped_ticks;
    if (speed_report.finished || (speed_report.marker[0] != SPEED_REPORT_MARKER_0) || (room >= SPEED_REPORT_ROOMS))
    {
       return;
@@ -89,6 +87,11 @@ void speedReportPicture(DeceptusU8 room, DeceptusU16 elapsed_frames, const Decep
    if (room != speed_report.picture_room)
    {
       speed_report.picture_room = room;
+      speed_report.load_pictures = SPEED_REPORT_LOAD_PICTURES;
+   }
+   if (speed_report.load_pictures)
+   {
+      --speed_report.load_pictures;
       return;
    }
    counters = &speed_report.rooms[room];

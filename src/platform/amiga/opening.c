@@ -127,8 +127,11 @@ __attribute__((optimize("Os"))) int main(void)
       elapsed = (DeceptusI32)(show - previous_show);
       /* a room load reads from disk and is not made up for. */
       ticks = deceptusPacingTicks(&pacing, room_loaded ? 1 : (DeceptusU16)(elapsed < 0 ? 0 : (elapsed > 255 ? 255 : elapsed)));
-      speedReportPicture(adventure.campaign.room_index, room_loaded ? 1 : (DeceptusU16)(elapsed < 0 ? 0 : (elapsed > 255 ? 255 : elapsed)),
-                         &pacing);
+      speedReportPicture(
+         adventure.campaign.room_index,
+         room_loaded ? 1 : (DeceptusU16)(elapsed < 0 ? 0 : (elapsed > 255 ? 255 : elapsed)),
+         pacing.dropped_ticks
+      );
       previous_show = show;
       room_loaded = 0;
       amiga_debug[11] = pacing.dropped_ticks;

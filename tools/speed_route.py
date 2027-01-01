@@ -22,7 +22,7 @@ def enabled():
 def extra_sources():
     """The measurement sources to add to a build, or none when SPEED_REPORT is not set."""
     route = os.environ.get(ENVIRONMENT)
-    return [ROOT / 'src/game/speedreport.c', Path(route)] if route else []
+    return [ROOT / 'src/measure/speedreport.c', Path(route)] if route else []
 
 
 def route_steps(platform, tick_hz=60):

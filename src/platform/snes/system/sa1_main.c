@@ -20,6 +20,7 @@ static void advance(volatile SnesSa1Mailbox* mailbox)
 {
    DeceptusU16 ticks;
    mailbox->room_changed = 0;
+   speedReportPicture(snes_sa1_adventure.campaign.room_index, mailbox->speed_elapsed, mailbox->speed_dropped);
    for (ticks = mailbox->ticks; ticks; --ticks)
    {
       if (deceptusAdventureTick(&snes_sa1_adventure, speedReportTick(&snes_sa1_adventure, mailbox->buttons)))

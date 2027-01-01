@@ -43,7 +43,7 @@ ROOM_NAMES = {0: 'Cell', 1: 'Lower Cells', 2: 'Crossroads', 3: 'Upper Cells', 4:
               18: 'Reading Room', 19: 'Skull Room', 20: 'Cannon Fodder', 21: 'Graveyard', 22: 'Mausoleum',
               23: 'Old Graves', 24: 'Owl Shrine', 25: 'Crypt'}
 MARKER = (0x5350, 0x4452)
-HEADER_WORDS = 10
+HEADER_WORDS = 11
 ROOMS = 32
 ROOM_WORDS = 5
 REPORT_WORDS = HEADER_WORDS + ROOMS * ROOM_WORDS
@@ -66,7 +66,7 @@ def config():
                 sgdk=sgdk(settings), amiga_sdk=amiga_sdk(settings))
 
 
-def build(system, locked, settings, log):
+def build(system, locked, settings, log, reuse_assets=False):
     """Builds the measurement variant of one system into its own folder; returns the program path."""
     folder = folder_for(system, locked)
     folder.mkdir(parents=True, exist_ok=True)
@@ -98,6 +98,9 @@ def build(system, locked, settings, log):
     else:
         command = [*python, ROOT / 'tools/build_dos.py', '--data', data, '--output-dir', folder]
         program = folder / 'package/DECEPTUS.EXE'
+    if reuse_assets:
+        # the build scripts check that the converted assets still match their sources and converters.
+        command.append('--reuse-room-assets' if system == 'gba' else '--reuse-assets')
     with open(log, 'w') as output:
         result = subprocess.run(list(map(str, command)), cwd=ROOT, env=environment, stdout=output,
                                 stderr=subprocess.STDOUT)
@@ -231,13 +234,16 @@ class HiddenDesktop:
         self.kernel32.CloseHandle(info.hThread)
 
 
-def wait_for_file(path, timeout, what):
+def wait_for_file(path, timeout, what, ended=None):
+    """the report file's bytes; ended is a file the emulated system writes when the program has exited."""
     started = time.time()
     while time.time() - started < timeout:
         time.sleep(2)
         if path.exists() and path.stat().st_size >= REPORT_WORDS * 2:
             time.sleep(1)
             return path.read_bytes()
+        if ended and ended.exists():
+            raise RuntimeError(f'{what}: the program ended without a report')
     raise RuntimeError(f'{what}: no report after {timeout} s')
 
 
@@ -246,18 +252,20 @@ def amiga_config(system, folder, settings):
     (the game times its music with them) but plays nothing."""
     drive = folder / 'drive'
     (drive / 's').mkdir(parents=True, exist_ok=True)
-    (drive / 's/startup-sequence').write_bytes(b'Build:deceptus-amiga.exe\n')
-    values = dict(use_gui='no', kickstart_rom_file=str(KICKSTARTS[system]), ntsc='false', boot_rom_uae='automatic',
-                  cpu_cycle_exact='true', cpu_memory_cycle_exact='true', blitter_cycle_exact='true',
-                  sound_output='interrupts', joyport0='mouse', joyport1='kbd2', fastmem_size=0,
-                  filesystem=f'rw,dh0:{drive}', filesystem2=f'rw,DH1:Build:{folder},-128')
+    # the second line tells a program that ended without a report from one that still runs.
+    (drive / 's/startup-sequence').write_bytes(b'FailAt 1000\nBuild:deceptus-amiga.exe\nEcho >Build:ended.txt "ended"\n')
+    # the machine first: a quickstart line resets every setting before it.
     if system == 'a500':
         # 1 MiB of slow RAM instead of 512 KiB: the 60 Hz content and the route do not fit a stock A500.
         # slow RAM sits on the chip bus, so the speed is the same.
-        values.update(quickstart='a500,1', cpu_model='68000', chipmem_size=1, bogomem_size=4)
+        values = dict(quickstart='a500,1', cpu_model='68000', chipmem_size=1, bogomem_size=4)
     else:
-        values.update(quickstart='a1200,1', cpu_model='68020', cpu_multiplier=4, chipset='aga', chipmem_size=4,
+        values = dict(quickstart='a1200,1', cpu_model='68020', cpu_multiplier=4, chipset='aga', chipmem_size=4,
                       bogomem_size=0, cpu_24bit_addressing='false')
+    values.update(use_gui='no', kickstart_rom_file=str(KICKSTARTS[system]), ntsc='false', boot_rom_uae='automatic',
+                  cpu_cycle_exact='true', cpu_memory_cycle_exact='true', blitter_cycle_exact='true',
+                  sound_output='interrupts', joyport0='mouse', joyport1='kbd2', fastmem_size=0,
+                  filesystem=f'rw,dh0:{drive}', filesystem2=f'rw,DH1:Build:{folder},-128')
     lines = [f'{key}={value}' for key, value in values.items()]
     lines += ['win32.start_not_captured=yes', 'win32.start_minimized=true', 'win32.minimize_inactive=false',
               'win32.iconified_pause=false', 'win32.iconified_nosound=true', 'win32.active_not_captured_pause=false',
@@ -271,6 +279,7 @@ def run_amiga(system, program, settings):
     folder = program.parent
     report_file = folder / 'speed-report.bin'
     report_file.unlink(missing_ok=True)
+    (folder / 'ended.txt').unlink(missing_ok=True)
     for kickstart in KICKSTARTS.values():
         if not kickstart.is_file():
             raise RuntimeError(f'{system}: Kickstart ROM {kickstart} missing')
@@ -278,7 +287,7 @@ def run_amiga(system, program, settings):
     desktop = HiddenDesktop()
     process = desktop.start([emulator, '-f', amiga_config(system, folder, settings)], folder)
     try:
-        payload = wait_for_file(report_file, AMIGA_TIMEOUT, system)
+        payload = wait_for_file(report_file, AMIGA_TIMEOUT, system, folder / 'ended.txt')
     finally:
         desktop.stop(process)
     report = find_report(payload)
@@ -385,6 +394,7 @@ def main():
     parser.add_argument('--system', default='all', help='all, or a comma-separated list of ' + ', '.join(SYSTEMS))
     parser.add_argument('--locked', action='store_true', help='one tick per picture: every room must show 100%%')
     parser.add_argument('--skip-build', action='store_true', help='measure the builds of a previous run')
+    parser.add_argument('--reuse-assets', action='store_true', help='keep the converted assets of a previous build')
     parser.add_argument('--measure-only', help=argparse.SUPPRESS)
     args = parser.parse_args()
     settings = config()
@@ -403,7 +413,7 @@ def main():
             log.parent.mkdir(parents=True, exist_ok=True)
             print(f'{system}: building', flush=True)
             try:
-                build(system, args.locked, settings, log)
+                build(system, args.locked, settings, log, args.reuse_assets)
             except RuntimeError as error:
                 failed[system] = str(error)
     running = {}

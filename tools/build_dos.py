@@ -137,6 +137,9 @@ def build(data, output, reuse_assets=False, route=False):
         sources += [ROOT / name for name in ROUTE_SOURCES]
         # the replay runs one tick per picture (include/deceptus/pacing.h).
         defines += ['DOS_ROUTE', 'DECEPTUS_PACING_LOCKED']
+    if os.environ.get('DECEPTUS_PACING_LOCKED') == '1' and not route:
+        # one tick per presentation (include/deceptus/pacing.h).
+        defines.append('DECEPTUS_PACING_LOCKED')
     if speed_route.enabled():
         # game speed measurement on the opening route (tools/speed_report.py).
         sources += speed_route.extra_sources()
