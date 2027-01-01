@@ -38,6 +38,9 @@ DeceptusU8 snes_obj_heads[SNES_SPRITE_RESOURCE_COUNT];
 static DeceptusU8 snes_obj_epochs[SNES_SPRITE_RESOURCE_COUNT];
 static DeceptusU8 snes_obj_epoch;
 static DeceptusU16 snes_obj_unused, snes_obj_free_cursor;
+/* the slots given a new piece since the last staging, which uploads them. */
+static DeceptusU8 snes_obj_new_slots[SNES_OBJ_PIECES];
+static DeceptusU16 snes_obj_new_count;
 DeceptusU8 snes_obj_oam[SNES_OBJ_OAM_BYTES];
 /* per scanline one load word: the objects on the line plus 95 in the low byte, its 8-pixel slivers
  * plus 93 in the high byte. adding a piece sets bit 7 or 15 exactly when the line would hold more
@@ -48,6 +51,11 @@ DeceptusU8 snes_obj_oam[SNES_OBJ_OAM_BYTES];
 DeceptusU16 snes_obj_line_load[224];
 static const DeceptusU16* snes_obj_palettes[8];
 static DeceptusU16 snes_obj_palette_count;
+/* the palettes the stagings have sent to cgram so far, none after a room load: every staging is
+ * committed, in order. */
+static const DeceptusU16* snes_obj_cgram[8];
+/* the oam entries the staging sends: those this frame or the previous one wrote. */
+static DeceptusU16 snes_obj_oam_entries;
 /* tile pressure: a needed piece found no slot that is neither used nor on screen. */
 static DeceptusU8 snes_sprite_blank;
 static DeceptusU16 snes_obj_request_count;
@@ -162,6 +170,10 @@ DeceptusU16 snesObjSlotFor(DeceptusU16 resource, DeceptusU16 piece)
    }
    slot->resource = resource;
    slot->piece = piece;
+   if (!slot->pending)
+   {
+      snes_obj_new_slots[snes_obj_new_count++] = (DeceptusU8)index;
+   }
    slot->valid = slot->used = slot->pending = 1;
    slot->next = snes_obj_heads[resource];
    snes_obj_heads[resource] = (DeceptusU8)(index + 1);
@@ -173,6 +185,7 @@ static void snesObjResetCache(void)
    memset(snes_obj_slots, 0, sizeof(snes_obj_slots));
    memset(snes_obj_heads, 0, sizeof(snes_obj_heads));
    snes_obj_unused = snes_obj_free_cursor = 0;
+   snes_obj_new_count = 0;
 }
 
 static DeceptusU8 snesObjPalette(const DeceptusU16* palette)
@@ -624,6 +637,7 @@ void snesSpritesReset(void)
    }
    snes_sprite_room_load = 1;
    snes_obj_shown = SNES_OBJ_PIECES;
+   memset(snes_obj_cgram, 0, sizeof(snes_obj_cgram));
 }
 
 void snesSpritesPrepare(const DeceptusAdventure* game, const DeceptusFrame* frame)
@@ -645,6 +659,7 @@ void snesSpritesPrepare(const DeceptusAdventure* game, const DeceptusFrame* fram
    snes_obj_request_count = snes_obj_count = snes_obj_palette_count = 0;
    snes_sprite_overflow = snes_sprite_blank = 0;
    snes_obj_free_cursor = 0;
+   snes_obj_oam_entries = snes_obj_shown;
    snesObjBegin();
    SNES_OBJ_PROFILE(2);
    if (!deceptusAppearanceVisit(game, frame, &appearance, &snes_sprite_animation, snesObjAppearance, 0))
@@ -689,14 +704,30 @@ void snesSpritesPrepare(const DeceptusAdventure* game, const DeceptusFrame* fram
 #endif
    }
    snes_obj_shown = snes_obj_count;
+   if (snes_obj_oam_entries < snes_obj_count)
+   {
+      snes_obj_oam_entries = snes_obj_count;
+   }
    SNES_OBJ_PROFILE(8);
 }
 
+/* a transfer that continues the previous one in both memories extends it: every transfer costs
+ * the commit vblank time of its own on top of its bytes. */
 static void snesObjStageTileDma(SnesSpriteStaging* staging, const DeceptusU8* source, DeceptusU16 target)
 {
    dmaMemory memory;
    SnesVramDmaCommand* command;
    memory.mem.p = (void*)source;
+   if (staging->tile_dma_count)
+   {
+      command = &staging->tile_dma[staging->tile_dma_count - 1];
+      if ((command->bank == memory.mem.c.bank) && (command->source + command->bytes == memory.mem.c.addr) &&
+          (command->source < memory.mem.c.addr) && (command->target + command->bytes / 2 == target))
+      {
+         command->bytes += 64;
+         return;
+      }
+   }
    command = &staging->tile_dma[staging->tile_dma_count++];
    command->source = memory.mem.c.addr;
    command->bank = memory.mem.c.bank;
@@ -709,32 +740,112 @@ static void snesSpritesStagePalettes(SnesSpriteStaging* staging)
 {
    DeceptusU16 index;
    staging->palette_count = snes_obj_palette_count;
+   staging->palette_bytes = 0;
+   for (index = 0; index < snes_obj_palette_count; ++index)
+   {
+      if (snes_obj_cgram[index] != snes_obj_palettes[index])
+      {
+         staging->palette_bytes = snes_obj_palette_count * 32;
+      }
+   }
+   if (staging->palette_bytes == 0)
+   {
+      return;
+   }
    for (index = 0; index < snes_obj_palette_count; ++index)
    {
       memcpy(staging->palette_buffer[index], snes_obj_palettes[index], 32);
+      snes_obj_cgram[index] = snes_obj_palettes[index];
    }
 }
 
-static void snesObjStagePiece(SnesSpriteStaging* staging, DeceptusU16 index, SnesObjSlot* slot)
+#ifdef SNES_SA1
+extern DeceptusU8 snes_sprite_tile_buffers[];
+#endif
+
+/* one half of a piece: the top or bottom row of its four tiles. on the SA-1 cartridge a piece
+ * next to another new one is copied into the staging's buffer while there is room, in the order
+ * the halves lie in video memory, so that neighbouring slots continue one transfer. */
+static void snesObjStageHalf(SnesSpriteStaging* staging, DeceptusU16 index, DeceptusU16 half, DeceptusU8 neighbour)
 {
-   DeceptusU16 tile;
    const DeceptusU8* graphics;
-   tile = 0x6000 + snesObjTile(index) * 16;
-   graphics = snes_sprite_resources[slot->resource].graphics + slot->piece * 128;
-   snesObjStageTileDma(staging, graphics, tile);
-   snesObjStageTileDma(staging, graphics + 64, tile + 256);
-   slot->pending = 0;
+   const SnesObjSlot* slot;
+   slot = &snes_obj_slots[index];
+   graphics = snes_sprite_resources[slot->resource].graphics + slot->piece * 128 + half * 64;
+#ifdef SNES_SA1
+   if (neighbour && (staging->buffer_used < SNES_SPRITE_TILE_BUFFER))
+   {
+      memcpy(staging->buffer + staging->buffer_used, graphics, 64);
+      graphics = staging->buffer + staging->buffer_used;
+      staging->buffer_used += 64;
+   }
+#endif
+   snesObjStageTileDma(staging, graphics, 0x6000 + snesObjTile(index) * 16 + half * 256);
+}
+
+/* whether the new piece at a position of the sorted list has a new piece in the slot before or
+ * after it, in the same row. */
+static DeceptusU8 snesObjNewNeighbour(DeceptusU16 position, DeceptusU16 first, DeceptusU16 end)
+{
+   DeceptusU8 slot;
+   slot = snes_obj_new_slots[position];
+   if ((position > first) && (snes_obj_new_slots[position - 1] + 1 == slot))
+   {
+      return 1;
+   }
+   if ((position + 1 < end) && (snes_obj_new_slots[position + 1] == slot + 1))
+   {
+      return 1;
+   }
+   return 0;
+}
+
+/* the new pieces in slot order, a row of eight slots at a time: its top halves, then its bottom
+ * halves, which lie sixteen tiles further on. */
+static void snesObjStageNew(SnesSpriteStaging* staging)
+{
+   DeceptusU16 index, other, first, end, half;
+   DeceptusU8 slot;
+   for (index = 1; index < snes_obj_new_count; ++index)
+   {
+      slot = snes_obj_new_slots[index];
+      for (other = index; (other > 0) && (snes_obj_new_slots[other - 1] > slot); --other)
+      {
+         snes_obj_new_slots[other] = snes_obj_new_slots[other - 1];
+      }
+      snes_obj_new_slots[other] = slot;
+   }
+   for (first = 0; first < snes_obj_new_count; first = end)
+   {
+      for (end = first + 1; (end < snes_obj_new_count) && ((snes_obj_new_slots[end] >> 3) == (snes_obj_new_slots[first] >> 3)); ++end)
+      {
+      }
+      for (half = 0; half < 2; ++half)
+      {
+         for (index = first; index < end; ++index)
+         {
+            snesObjStageHalf(staging, snes_obj_new_slots[index], half, snesObjNewNeighbour(index, first, end));
+         }
+      }
+      for (index = first; index < end; ++index)
+      {
+         snes_obj_slots[snes_obj_new_slots[index]].pending = 0;
+      }
+   }
+   snes_obj_new_count = 0;
 }
 
 void snesSpritesStage(DeceptusU8 staging_index)
 {
-   DeceptusU16 index, pieces;
+   DeceptusU16 index, pieces, eighths;
    SnesSpriteStaging* staging;
    staging = &snes_sprite_stagings[staging_index];
    staging->tile_dma_count = 0;
    snesSpritesStagePalettes(staging);
+   staging->oam_bytes = snes_obj_oam_entries * 4;
 #ifdef SNES_SA1
-   memcpy(staging->oam_copy, snes_obj_oam, SNES_OBJ_OAM_BYTES);
+   memcpy(staging->oam_copy, snes_obj_oam, staging->oam_bytes);
+   memcpy(staging->oam_copy + 512, snes_obj_oam + 512, 32);
    staging->oam = staging->oam_copy;
 #else
    staging->oam = snes_obj_oam;
@@ -749,15 +860,12 @@ void snesSpritesStage(DeceptusU8 staging_index)
       staging->forced_blank = 1;
    }
    snes_sprite_room_load = 0;
-   pieces = 0;
-   for (index = 0; index < SNES_OBJ_PIECES; ++index)
-   {
-      if (snes_obj_slots[index].pending)
-      {
-         snesObjStagePiece(staging, index, &snes_obj_slots[index]);
-         ++pieces;
-      }
-   }
+#ifdef SNES_SA1
+   staging->buffer = snes_sprite_tile_buffers + staging_index * SNES_SPRITE_TILE_BUFFER;
+   staging->buffer_used = 0;
+#endif
+   pieces = snes_obj_new_count;
+   snesObjStageNew(staging);
    /* a vblank of its own costs up to a display frame; the commit vblank takes a few tiles. */
    staging->deferred = 0;
    if ((staging->forced_blank == 0) && (pieces != 0) && (pieces <= SNES_DEFERRED_PIECES))
@@ -765,4 +873,10 @@ void snesSpritesStage(DeceptusU8 staging_index)
       staging->deferred = 1;
    }
    staging->upload_bytes = pieces * 128;
+   eighths = 0;
+   for (index = 0; index < staging->tile_dma_count; ++index)
+   {
+      eighths += snesTransferEighths(staging->tile_dma[index].bytes);
+   }
+   staging->tile_lines = (eighths + 7) / 8;
 }

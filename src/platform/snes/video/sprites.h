@@ -9,14 +9,19 @@
 
 #define SNES_OBJ_PIECES 128
 #define SNES_OBJ_OAM_BYTES 544
-/* vblank lines the sprite commit needs, measured: palettes and oam take about six with their
-   library calls, each staged 64-byte tile transfer about one; plus a margin. */
+/* vblank lines the sprite commit needs, measured: about two for the check and the calls, palettes
+   and oam about five, then the tile transfers (snesTransferEighths); plus a margin. */
 #define SNES_COMMIT_FIXED_LINES 10
+/* the vblank time of one tile transfer in eighths of a line: its bytes move at 170 a line, and it
+   costs five eighths on top. */
+#define snesTransferEighths(bytes) (((bytes) >> 5) + ((bytes) >> 6) + 5)
 /* newly needed pieces the commit vblank takes; more are uploaded in vblanks of their own. */
 #define SNES_DEFERRED_PIECES 8
-/* pieces one vblank of its own takes: two transfers each at about 0.7 lines, after the sdk's five
-   lines of interrupt handler, within the 37 lines of vblank. */
-#define SNES_PRELOAD_PIECES 16
+/* tile transfer eighths of a line one vblank of its own takes, after the sdk's five lines of interrupt
+   handler, within the 37 lines of vblank. */
+#define SNES_PRELOAD_EIGHTHS (28 * 8)
+/* bytes of one staging's tile buffer on the SA-1 cartridge: 64 pieces. */
+#define SNES_SPRITE_TILE_BUFFER 8192
 
 typedef struct SnesObjSlot
 {
@@ -29,12 +34,20 @@ typedef struct SnesObjSlot
 #define SNES_SPRITE_STAGINGS 2
 typedef struct SnesSpriteStaging
 {
-   /* the frame's object palettes in cgram order, so one transfer carries them all. */
+   /* the frame's object palettes in cgram order, so one transfer carries them all. palette_bytes
+    * is zero when cgram holds them already, and the buffer is not filled then. */
    DeceptusU16 palette_buffer[8][16];
-   DeceptusU16 palette_count;
-   /* both 64-byte halves of every newly needed piece. */
+   DeceptusU16 palette_count, palette_bytes;
+   /* the bytes of the oam's low table the commit writes: the entries this frame or the previous
+    * one wrote. the others are hidden in oam already. */
+   DeceptusU16 oam_bytes;
+   /* both 64-byte halves of every newly needed piece, neighbours in video memory in one transfer:
+    * on the SA-1 cartridge from copies in buffer, whose first buffer_used bytes are taken. */
    SnesVramDmaCommand tile_dma[SNES_OBJ_PIECES * 2];
-   DeceptusU16 tile_dma_count, upload_bytes;
+   DeceptusU16 tile_dma_count, upload_bytes, buffer_used;
+   /* vblank lines the tile transfers take, rounded up. */
+   DeceptusU16 tile_lines;
+   DeceptusU8* buffer;
    /* blank: tile pressure needs forced blank. forced_blank: the tiles go up without waiting for
     * vblank. deferred: few enough tiles for the commit vblank to carry them. */
    DeceptusU8 blank, forced_blank, deferred;
@@ -64,6 +77,8 @@ void snesSpritesInitVideo(void);
 void snesSpritesUploadTiles(DeceptusU8 staging);
 DeceptusU16 snesSpritesCommitLines(DeceptusU8 staging);
 void snesSpritesCommitTransfers(DeceptusU8 staging);
+/* the commit's palette and oam transfers (sprites_tables.asm). */
+void snesObjRunTables(const DeceptusU8* palettes, DeceptusU16 palette_bytes, const DeceptusU8* oam, DeceptusU16 oam_bytes);
 
 /* the prepared presentation, for the main loop and the emulator checks. */
 DeceptusU8 snesSpritesBlank(DeceptusU8 staging);

@@ -444,8 +444,13 @@ def build(sdk, data, full_game=False, scene="tutorial", rooms=26, reuse_assets=F
         run([assembler, *(["-DSNES_SA1"] if sa1 else []), "-d", "-s", "-x", "-o", "background_ram.obj",
              ROOT / "src/platform/snes/video/background_ram.asm"], folder)
         objects.append("background_ram.obj")
+        if sa1:
+            run([assembler, "-d", "-s", "-x", "-o", "sprites_ram.obj", ROOT / "src/platform/snes/video/sprites_ram.asm"], folder)
+            objects.append("sprites_ram.obj")
         run([assembler, "-d", "-s", "-x", "-o", "vram_dma.obj", ROOT / "src/platform/snes/system/vram_dma.asm"], folder)
         objects.append("vram_dma.obj")
+        run([assembler, "-d", "-s", "-x", "-o", "sprites_tables.obj", ROOT / "src/platform/snes/video/sprites_tables.asm"], folder)
+        objects.append("sprites_tables.obj")
         run([assembler, "-d", "-s", "-x", "-o", "game_ram.obj", ROOT / "src/platform/snes/system/game_ram.asm"], folder)
         objects.append("game_ram.obj")
         run([assembler, "-d", "-s", "-x", "-o", "background_hash.obj", ROOT / "src/platform/snes/video/background_hash.asm"], folder)
