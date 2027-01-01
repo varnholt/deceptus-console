@@ -3,6 +3,7 @@
 #include "deceptus/adventure.h"
 #include "deceptus/game.h"
 #include "deceptus/pacing.h"
+#include "deceptus/speedreport.h"
 #include "songs.h"
 #include "video/opening_video.h"
 
@@ -181,7 +182,7 @@ static void debugWrite(DeceptusU16 buttons, DeceptusU8 blank)
 int main(bool hard_reset)
 {
    DeceptusU32 previous_vblank;
-   DeceptusU16 buttons, flags;
+   DeceptusU16 buttons, flags, elapsed;
    DeceptusU8 blank, ticks, room_loaded;
    (void)hard_reset;
    VDP_setEnable(FALSE);
@@ -204,14 +205,16 @@ int main(bool hard_reset)
    while (1)
    {
       /* a room load is not made up for. */
-      ticks = deceptusPacingTicks(&pacing, room_loaded ? 1 : (DeceptusU16)(vtimer - previous_vblank));
+      elapsed = room_loaded ? 1 : (DeceptusU16)(vtimer - previous_vblank);
+      ticks = deceptusPacingTicks(&pacing, elapsed);
+      speedReportPicture(adventure.campaign.room_index, elapsed, &pacing);
       previous_vblank = vtimer;
       room_loaded = 0;
       buttons = inputRead();
       while (ticks)
       {
          --ticks;
-         if (deceptusAdventureTick(&adventure, buttons))
+         if (deceptusAdventureTick(&adventure, speedReportTick(&adventure, buttons)))
          {
             videoLoad();
             deceptusPacingReset(&pacing);

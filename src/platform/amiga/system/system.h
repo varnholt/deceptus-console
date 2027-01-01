@@ -24,6 +24,10 @@ DeceptusU32 amigaSystemLargest(DeceptusU8 chip);
 /* prints "<what>: need N bytes, largest free block M" to the launching shell; startup only. */
 void amigaSystemReportMemory(const char* what, DeceptusU32 needed, DeceptusU8 chip);
 /* DOS access is available only while the display is released. */
+#ifdef SPEED_REPORT
+/* the measurement's report file (include/deceptus/speedreport.h). */
+void amigaSystemWriteFile(const char* path, const void* data, DeceptusU32 bytes);
+#endif
 DeceptusU32 amigaSystemReadFile(const char* path, DeceptusU8* destination, DeceptusU32 capacity);
 DeceptusU32 amigaSystemReadFilePair(
    const char* path,

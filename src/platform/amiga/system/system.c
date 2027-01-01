@@ -377,6 +377,27 @@ void amigaSystemReportMemory(const char* what, DeceptusU32 needed, DeceptusU8 ch
    Write(Output(), line, cursor - line);
 }
 
+#ifdef SPEED_REPORT
+void amigaSystemWriteFile(const char* path, const void* data, DeceptusU32 bytes)
+{
+   BPTR file;
+   if (!DOSBase)
+   {
+      DOSBase = (struct DosLibrary*)OpenLibrary((CONST_STRPTR) "dos.library", 0);
+   }
+   if (!DOSBase)
+   {
+      return;
+   }
+   file = Open((CONST_STRPTR)path, MODE_NEWFILE);
+   if (file)
+   {
+      Write(file, (APTR)data, (LONG)bytes);
+      Close(file);
+   }
+}
+#endif
+
 void amigaSystemClose(void)
 {
    amigaSystemReleaseDisplay();

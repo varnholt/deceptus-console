@@ -4,6 +4,7 @@
 #include "deceptus/game.h"
 #include "deceptus/mechanismparts.h"
 #include "deceptus/pacing.h"
+#include "deceptus/speedreport.h"
 #include "deceptus/playeranimation.h"
 #include "gba_assets.h"
 #if GBA_TUTORIAL
@@ -1101,13 +1102,16 @@ int __attribute__((section(".iwram"))) main(void)
    {
       phase_start = REG16(0x04000108);
       ticks = deceptusPacingTicks(&pacing, elapsed_frames);
+#if GBA_TUTORIAL
+      speedReportPicture(campaign.room_index, elapsed_frames, &pacing);
+#endif
       buttons = inputRead();
       while (ticks)
       {
          --ticks;
 #if GBA_CAMPAIGN
 #if GBA_TUTORIAL
-         if (deceptusAdventureTick(&adventure, buttons))
+         if (deceptusAdventureTick(&adventure, speedReportTick(&adventure, buttons)))
          {
 #else
          if (deceptusCampaignTick(&campaign, buttons))

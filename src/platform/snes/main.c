@@ -174,6 +174,7 @@ int main(void)
 #include "deceptus/adventure.h"
 #include "deceptus/game.h"
 #include "deceptus/pacing.h"
+#include "deceptus/speedreport.h"
 #include "snes_assets.h"
 
 /* the simulation runs at 60 ticks per second; a presentation that takes longer than a display frame
@@ -537,7 +538,7 @@ static DeceptusU8 gamePresentFinish(void)
    while (present_ticks)
    {
       --present_ticks;
-      if (deceptusAdventureTick(&adventure, present_buttons))
+      if (deceptusAdventureTick(&adventure, speedReportTick(&adventure, present_buttons)))
       {
          deceptusRender(&adventure.campaign.engine, &frame);
          return 1;
@@ -587,6 +588,7 @@ static DeceptusU8 ticksUntilNextVblank(DeceptusU8 room_loaded)
    DeceptusU8 ticks;
    next_vblank = snes_vblank_count + 1;
    ticks = deceptusPacingTicks(&pacing, room_loaded ? 1 : next_vblank - previous_vblank);
+   speedReportPicture(SNES_GAME->campaign.room_index, room_loaded ? 1 : next_vblank - previous_vblank, &pacing);
    previous_vblank = next_vblank;
    return ticks;
 }

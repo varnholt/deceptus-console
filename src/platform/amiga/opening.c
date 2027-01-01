@@ -3,6 +3,7 @@
 #include "deceptus/game.h"
 #include "deceptus/pacing.h"
 #include "deceptus/renderblend.h"
+#include "deceptus/speedreport.h"
 #include "songs.h"
 #include "system/input.h"
 #include "system/keyboard.h"
@@ -118,7 +119,7 @@ __attribute__((optimize("Os"))) int main(void)
    previous_show = amigaOpeningVideoShownFrame();
    room_loaded = 0;
    renderBlendCapture(&blend, &adventure.campaign.engine);
-   while (!amigaInputQuit())
+   while (!amigaInputQuit() && !speedReportFinished())
    {
       /* the previous picture was drawn for previous_show; if its drawing ran past that frame it shows
          later, and the rhythm continues from there. */
@@ -126,13 +127,15 @@ __attribute__((optimize("Os"))) int main(void)
       elapsed = (DeceptusI32)(show - previous_show);
       /* a room load reads from disk and is not made up for. */
       ticks = deceptusPacingTicks(&pacing, room_loaded ? 1 : (DeceptusU16)(elapsed < 0 ? 0 : (elapsed > 255 ? 255 : elapsed)));
+      speedReportPicture(adventure.campaign.room_index, room_loaded ? 1 : (DeceptusU16)(elapsed < 0 ? 0 : (elapsed > 255 ? 255 : elapsed)),
+                         &pacing);
       previous_show = show;
       room_loaded = 0;
       amiga_debug[11] = pacing.dropped_ticks;
       while (ticks)
       {
          --ticks;
-         buttons = amigaInputRead() | amigaKeyboardRead();
+         buttons = speedReportTick(&adventure, amigaInputRead() | amigaKeyboardRead());
          amiga_debug[22] = buttons;
          if (blending)
          {
@@ -173,5 +176,8 @@ __attribute__((optimize("Os"))) int main(void)
    amigaOpeningVideoClose();
    amigaRoomsRelease();
    amigaOpeningVideoRelease();
+#ifdef SPEED_REPORT
+   amigaSystemWriteFile("Build:speed-report.bin", &speed_report, sizeof(speed_report));
+#endif
    return amiga_debug[21] ? 20 : 0;
 }

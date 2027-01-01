@@ -9,6 +9,7 @@ import subprocess
 
 from assets import ROOT
 from smd_assets import convert
+import speed_route
 
 
 def run(command, folder):
@@ -104,6 +105,9 @@ def build(sdk, data, output, scene="tutorial", assets_dir=None, reuse_assets=Fal
     if os.environ.get('DECEPTUS_PACING_LOCKED') == '1':
         # one tick per presentation, for the tick-exact route verifiers (include/deceptus/pacing.h).
         flags.append('-DDECEPTUS_PACING_LOCKED')
+    if speed_route.enabled():
+        # game speed measurement on the opening route (tools/speed_report.py).
+        flags.append('-DSPEED_REPORT')
     header = (sdk / 'src/boot/rom_head.c').read_text().replace('SAMPLE PROGRAM'.ljust(48), ('DECEPTUS OPENING' if opening else 'DECEPTUS MEGA DRIVE POC').ljust(48))
     (output / 'rom_head.c').write_text(header)
     run([compiler, *[flag for flag in flags if flag != '-flto'], '-c', output / 'rom_head.c', '-o', folder / 'rom_head.o'], output)
@@ -122,6 +126,7 @@ def build(sdk, data, output, scene="tutorial", assets_dir=None, reuse_assets=Fal
                     'src/platform/smd/video/background.c', 'src/platform/smd/video/graphics_io.c')]
         sources += [generated / name for name in metadata['c_sources']]
         sources += compile_audio(sdk, data, generated, folder)
+        sources += speed_route.extra_sources()
     else:
         sources += [generated / 'room.c', generated / 'smd_assets.c']
     objects = []

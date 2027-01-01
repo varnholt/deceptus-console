@@ -196,10 +196,12 @@ def check_startup_memory(program):
     print(f'A500 startup memory left after the room banks: Chip {chip}, other {other}')
 
 
-def build_opening(sdk, data, output, reuse_assets=False, machine='a500'):
+def build_opening(sdk, data, output, reuse_assets=False, machine='a500', tick_hz=None):
+    """tick_hz replaces the machine's game tick rate (the renderer keeps the machine's frames per
+    picture): the speed measurement plays the route, which replays exactly only at 60 ticks a second."""
     data, output = Path(data).resolve(), Path(output).resolve()
     generated = output / 'assets'
-    tick_hz = MACHINE_TICK_HZ[machine]
+    tick_hz = tick_hz or MACHINE_TICK_HZ[machine]
     if reuse_assets:
         report = validate_assets(data, generated)
         if report.get('rope_link_length') != ROPE_LINK_LENGTH or report.get('tick_hz', 25) != tick_hz:
@@ -238,7 +240,7 @@ def build_opening(sdk, data, output, reuse_assets=False, machine='a500'):
                         graphics=report, native_budget=budget, message_boxes=message_boxes)
     build_report['machine'] = machine
     # one tick per picture: PAL shows 50 frames a second.
-    defines = [f'DECEPTUS_TICK_HZ={tick_hz}', f'AMIGA_FRAMES_PER_PICTURE={50 // tick_hz}']
+    defines = [f'DECEPTUS_TICK_HZ={tick_hz}', f'AMIGA_FRAMES_PER_PICTURE={50 // MACHINE_TICK_HZ[machine]}']
     if machine == 'a500':
         # the A500 shows less of some content (never a smaller screen) to keep its pace.
         defines.append('AMIGA_A500')
