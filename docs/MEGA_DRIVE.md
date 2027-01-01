@@ -541,7 +541,7 @@ The two loops that load a new column and a new row now run in 68000 assembler
 (`video/scroll_cells.S`). They look each cell's pattern up in the tile cache exactly as before, and
 the rare cases (a row reader that has to walk its row, a pattern that is not in video memory, an
 animated cell) call the same C code, so the cache picks the same slots and the pictures are the
-same (0 differences over the 18,241 pictures of the tick-locked route). A column now takes about a
+same (0 differences over the 18,241 pictures of the tick-locked route).
 
 Real game speed (`python tools/speed_report.py --system smd`), before and after:
 
