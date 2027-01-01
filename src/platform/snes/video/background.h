@@ -13,6 +13,8 @@ extern DeceptusU16 snes_background_hash_probes, snes_background_hash_rebuilds;
  * other. */
 void snesBackgroundLoad(DeceptusU8 room);
 void snesBackgroundSetFlags(DeceptusU16 flags);
+/* vblank lines the commit after the background's needs: its last batch leaves them free. */
+void snesBackgroundReserve(DeceptusU16 lines);
 void snesBackgroundPrepare(DeceptusI16 camera_x, DeceptusI16 camera_y);
 void snesBackgroundStage(DeceptusU8 packet);
 

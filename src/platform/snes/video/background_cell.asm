@@ -34,6 +34,7 @@
 .define SNES_BG_DMA_COMMANDS 192
 .define SNES_BG_DMA_BATCH_COUNT 32536
 .define SNES_BG_DMA_BATCH_ENDS 32538
+.define SNES_BG_DMA_LAST_BUDGET 32546
 .define DMA_BATCHES 4
 .define DMA_BUDGET 36000
 .define DMA_COMMAND_COST 768
@@ -45,6 +46,9 @@
 .define SNES_BG_DIRTY_ROWS 30440
 .define SNES_BG_DMA_BYTES 30448
 .define SNES_BG_FREE_COUNT 30450
+.define SNES_BG_COOLING_COUNT 32548
+; released slots are kept at the top end of free_slots downward (cooling_count in background_work.h).
+.define SNES_BG_SLOTS 1144
 .define SNES_BG_UPLOAD_COUNT 30452
 .define SNES_BG_ROOM_CELLS 30456
 .define SNES_BG_HASH_TOMBSTONES 30458
@@ -710,14 +714,18 @@ release_free:
     tax
     lda #$ffff
     sta.l snes_background_storage+SNES_BG_RESIDENT,x
-    lda.l snes_background_storage+SNES_BG_FREE_COUNT
+    ; free_slots[SNES_BG_SLOTS - 1 - cooling_count++] = slot.
+    lda.l snes_background_storage+SNES_BG_COOLING_COUNT
+    inc a
+    sta.l snes_background_storage+SNES_BG_COOLING_COUNT
+    dec a
     asl a
+    eor #$ffff
+    sec
+    adc #(SNES_BG_SLOTS-1)*2
     tax
     lda.b tcc__r5
     sta.l snes_background_storage+SNES_BG_FREE_SLOTS,x
-    lda.l snes_background_storage+SNES_BG_FREE_COUNT
-    inc a
-    sta.l snes_background_storage+SNES_BG_FREE_COUNT
 release_clear:
     ldx.b tcc__r2
     lda 11,s
@@ -1107,9 +1115,11 @@ stage_uploads_done:
     pld
     plp
     rtl
-; DeceptusU8 snesBackgroundBatchDma(void): batchDma in background.c. ends a batch
-; before the command that would take it past the budget; 0 in tcc__r0 when the
-; list needs more than DMA_BATCHES vblanks.
+; DeceptusU8 snesBackgroundBatchDma(void): batchDma in background.c. the last batch
+; takes the commands from the end that fit dma_last_budget (at least one), the ones
+; before it end a batch before the command that would take it past the budget; when
+; that needs more than DMA_BATCHES batches, the whole list is batched by the budget.
+; 0 in tcc__r0 when even that needs more.
 snesBackgroundBatchDma:
     php
     rep #$30
@@ -1118,48 +1128,61 @@ snesBackgroundBatchDma:
     phy
     lda #0
     tcd
-    sep #$20
-    sta.l snes_background_storage+SNES_BG_DMA_BATCH_COUNT
-    rep #$20
-    ; tcc__r1 = cost of the open batch, tcc__r2 = index, x = index * 8.
-    stz.b tcc__r1
-    stz.b tcc__r2
-    ldx #0
-batch_next:
-    lda.b tcc__r2
-    cmp.l snes_background_storage+SNES_BG_DMA_COUNT
-    bcs batch_last
-    lda.l snes_background_storage+SNES_BG_DMA+6,x
+    ; tcc__r0h = first command of the last batch, tcc__r1h = its cost, x = index * 8.
+    lda.l snes_background_storage+SNES_BG_DMA_COUNT
+    sta.b tcc__r0h
+    stz.b tcc__r1h
     asl a
     asl a
     asl a
-    clc
-    adc #DMA_COMMAND_COST
-    sta.b tcc__r3
-    lda.b tcc__r1
-    beq batch_add
-    clc
-    adc.b tcc__r3
-    cmp #DMA_BUDGET+1
-    bcc batch_add
-    lda.l snes_background_storage+SNES_BG_DMA_BATCH_COUNT
-    and #$00ff
-    cmp #DMA_BATCHES-1
-    beq batch_fail
-    jsr batch_end
-    stz.b tcc__r1
-batch_add:
-    lda.b tcc__r1
-    clc
-    adc.b tcc__r3
-    sta.b tcc__r1
-    inc.b tcc__r2
-    txa
-    clc
-    adc #8
     tax
-    bra batch_next
-batch_last:
+batch_last_next:
+    lda.b tcc__r0h
+    beq batch_last_found
+    txa
+    sec
+    sbc #8
+    tax
+    jsr batch_cost
+    lda.b tcc__r0h
+    cmp.l snes_background_storage+SNES_BG_DMA_COUNT
+    beq batch_last_take
+    lda.b tcc__r1h
+    clc
+    adc.b tcc__r3
+    bcs batch_last_found
+    cmp.l snes_background_storage+SNES_BG_DMA_LAST_BUDGET
+    beq batch_last_take
+    bcs batch_last_found
+batch_last_take:
+    lda.b tcc__r1h
+    clc
+    adc.b tcc__r3
+    sta.b tcc__r1h
+    dec.b tcc__r0h
+    bra batch_last_next
+batch_last_found:
+    lda.b tcc__r0h
+    sta.b tcc__r4
+    lda #DMA_BATCHES-2
+    sta.b tcc__r5
+    jsr batch_greedy
+    bcs batch_whole
+    lda.b tcc__r0h
+    beq batch_final
+    sta.b tcc__r2
+    jsr batch_end
+    bra batch_final
+batch_whole:
+    lda.l snes_background_storage+SNES_BG_DMA_COUNT
+    sta.b tcc__r4
+    lda #DMA_BATCHES-1
+    sta.b tcc__r5
+    jsr batch_greedy
+    bcs batch_fail
+batch_final:
+    lda.l snes_background_storage+SNES_BG_DMA_COUNT
+    sta.b tcc__r2
     jsr batch_end
     lda #1
     bra batch_return
@@ -1172,6 +1195,63 @@ batch_return:
     pld
     plp
     rtl
+
+; tcc__r3 = the cost of the command at x.
+batch_cost:
+    lda.l snes_background_storage+SNES_BG_DMA+6,x
+    asl a
+    asl a
+    asl a
+    clc
+    adc #DMA_COMMAND_COST
+    sta.b tcc__r3
+    rts
+
+; batches the commands before tcc__r4 by the budget: carry clear, or set when a batch
+; end would go beyond tcc__r5 ends.
+batch_greedy:
+    sep #$20
+    lda #0
+    sta.l snes_background_storage+SNES_BG_DMA_BATCH_COUNT
+    rep #$20
+    ; tcc__r1 = cost of the open batch, tcc__r2 = index, x = index * 8.
+    stz.b tcc__r1
+    stz.b tcc__r2
+    ldx #0
+batch_greedy_next:
+    lda.b tcc__r2
+    cmp.b tcc__r4
+    bcs batch_greedy_done
+    jsr batch_cost
+    lda.b tcc__r1
+    beq batch_greedy_add
+    clc
+    adc.b tcc__r3
+    cmp #DMA_BUDGET+1
+    bcc batch_greedy_add
+    lda.l snes_background_storage+SNES_BG_DMA_BATCH_COUNT
+    and #$00ff
+    cmp.b tcc__r5
+    beq batch_greedy_fail
+    jsr batch_end
+    stz.b tcc__r1
+batch_greedy_add:
+    lda.b tcc__r1
+    clc
+    adc.b tcc__r3
+    sta.b tcc__r1
+    inc.b tcc__r2
+    txa
+    clc
+    adc #8
+    tax
+    bra batch_greedy_next
+batch_greedy_done:
+    clc
+    rts
+batch_greedy_fail:
+    sec
+    rts
 
 ; ends[count++] = tcc__r2; keeps x.
 batch_end:
