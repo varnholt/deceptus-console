@@ -14,8 +14,8 @@
       d3       pinned node (255 when none), d4 current node, d5 node count. */
 
 /* floor(sqrt(dx * dx + dy * dy)) into d1 as an unsigned long, for dx in d6, dy in a3 and the guess in
-   d1. branches to \slow when either factor leaves the 16-bit products or the guess is more than eight
-   steps off. clobbers d0, d2 and d7. */
+   d1. branches to \slow when either factor leaves the 16-bit products or the guess, after a newton
+   step where it is far off, is still more than eight steps away. clobbers d0, d2 and d7. */
 .macro ROOT slow
    cmp.l   #46340, d1
    bhi     \slow
@@ -34,10 +34,37 @@
    mulu.w  d7, d7
    add.l   d7, d0
    /* d0 = value - guess * guess; a root r fits when 0 <= value - r * r < 2 * r + 1. */
-   moveq   #7, d2
    move.w  d1, d7
    mulu.w  d7, d7
    sub.l   d7, d0
+   /* more than about eight steps away: one newton step first, guess + d0 / (2 * guess). its
+      remainder less the step's square is what is left of the value over the new guess's square. */
+   move.l  d1, d7
+   lsl.l   #4, d7
+   cmp.l   d7, d0
+   bgt.s   6f
+   neg.l   d7
+   cmp.l   d7, d0
+   bge.s   7f
+6: tst.w   d1
+   beq     \slow
+   cmp.w   #16383, d1
+   bhi     \slow
+   move.l  d1, d7
+   add.l   d7, d7
+   divs.w  d7, d0
+   bvs     \slow
+   move.w  d0, d2
+   add.w   d2, d1
+   cmp.l   #46340, d1
+   bhi     \slow
+   swap    d0
+   ext.l   d0
+   move.w  d2, d7
+   muls.w  d7, d7
+   sub.l   d7, d0
+7: moveq   #7, d2
+   tst.l   d0
    bmi.s   4f
 3: move.l  d1, d7
    add.l   d7, d7
