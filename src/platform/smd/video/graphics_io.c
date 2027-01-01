@@ -297,10 +297,41 @@ static DeceptusU8 unpackByteRunsToPort(const DeceptusU8* source, const DeceptusU
    return (DeceptusU8)!result;
 }
 
+/* one tile packed as row codes (the converter's Writer.tile_rows) to the data port: a word of 2-bit
+   codes, row 0 first, then the long words of the new rows. 00 repeats the row above, 01 is a zero row,
+   10 reads a new row. about 50 cycles a row, where the byte runs took about 60 a word. returns 0 when
+   the rows read do not end exactly at end. */
+static DeceptusU8 unpackTileRowsToPort(const DeceptusU16* source, const DeceptusU8* end, volatile DeceptusU32* port)
+{
+   DeceptusU32 codes, row, count;
+   __asm__ volatile(
+      "    move.w  (%[source])+,%[codes]\n"
+      "    moveq   #0,%[row]\n"
+      "    moveq   #7,%[count]\n"
+      "1:  add.w   %[codes],%[codes]\n"
+      "    bcc.s   2f\n"
+      "    add.w   %[codes],%[codes]\n"
+      "    move.l  (%[source])+,%[row]\n"
+      "    move.l  %[row],(%[port])\n"
+      "    dbra    %[count],1b\n"
+      "    bra.s   4f\n"
+      "2:  add.w   %[codes],%[codes]\n"
+      "    bcc.s   3f\n"
+      "    moveq   #0,%[row]\n"
+      "3:  move.l  %[row],(%[port])\n"
+      "    dbra    %[count],1b\n"
+      "4:\n"
+      : [source] "+a"(source), [codes] "=&d"(codes), [row] "=&d"(row), [count] "=&d"(count)
+      : [port] "a"(port)
+      : "cc", "memory"
+   );
+   return (const DeceptusU8*)source == end;
+}
+
 DeceptusU8 smdUnpackTiles(const SmdRomBlob* blob, DeceptusU16 block, DeceptusU16 tile)
 {
    DeceptusU32 address;
-   if ((block >= blob->blocks) || (blob->unit_bytes != 1) || (blob->block_bytes & 1))
+   if ((block >= blob->blocks) || ((blob->unit_bytes != 1) && (blob->unit_bytes != SMD_TILE_ROW_CODES)) || (blob->block_bytes & 1))
    {
       smd_graphics_error = 1;
       return 0;
@@ -308,6 +339,17 @@ DeceptusU8 smdUnpackTiles(const SmdRomBlob* blob, DeceptusU16 block, DeceptusU16
    address = (DeceptusU32)tile * 32;
    VDP_setAutoInc(2);
    *(volatile DeceptusU32*)VDP_CTRL_PORT = 0x40000000UL | ((address & 0x3fff) << 16) | (address >> 14);
+   if (blob->unit_bytes == SMD_TILE_ROW_CODES)
+   {
+      if (!unpackTileRowsToPort(
+             (const DeceptusU16*)smdBlockStart(blob, block), smdBlockStart(blob, block + 1), (volatile DeceptusU32*)VDP_DATA_PORT
+          ))
+      {
+         smd_graphics_error = 1;
+         return 0;
+      }
+      return 1;
+   }
    if (!unpackByteRunsToPort(
           smdBlockStart(blob, block), smdBlockStart(blob, block + 1), blob->block_bytes, (volatile DeceptusU16*)VDP_DATA_PORT
        ))
