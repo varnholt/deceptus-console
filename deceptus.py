@@ -222,7 +222,7 @@ def verify(args, config):
     elif args.target == 'smd':
         rom = folder / 'deceptus-tutorial.bin'
         steps = [python('tools/build_smd.py', '--scene', 'tutorial', '--data', data, '--sdk', sgdk(config),
-                        '--output-dir', folder),
+                        '--output-dir', folder, '--clang', clang),
                  python('tools/verify_smd_opening.py', '--rom', rom, '--clang', clang,
                         '--assets-dir', ROOT / 'assets/generated/smd-opening')]
     elif args.target == 'dos':
