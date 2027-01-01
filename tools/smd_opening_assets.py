@@ -100,6 +100,34 @@ def fixed_clip_tiles(cells,frames):
     return unique,[order[number] for number in numbers.ravel().tolist()]
 
 
+# an animated clip's frames are compared on the cartridge row by row, reading both frames' cells,
+# about 3,500 cycles per row. the converter lists the cells that differ from the frame before
+# instead, three words each, for every clip whose list fits this cap. the Altar's clips, which
+# change a few cells per step, gained from it; the wide water clips of the Main Hall and the Sewers,
+# which change a fifth of theirs, gained nothing measurable for 14 KB of the nearly full ROM. a fast
+# clip always has its list.
+CLIP_CHANGE_BYTES=2048
+
+
+def clip_changes(cells,frames,fixed):
+    """per frame, the cells that differ from the frame before (the last frame before the first), in
+    cell order: the cell's index, plus 0x8000 when its pattern changed, its pattern and its
+    attributes; with each frame's first entry and the entry count. None for a still clip, or a list
+    over CLIP_CHANGE_BYTES of a clip that is not fast."""
+    if frames<2:
+        return None
+    cells=cells.reshape(frames,-1,2).astype(int);changes=[];starts=[]
+    for frame in range(frames):
+        starts.append(len(changes)//3)
+        for index,(now,before) in enumerate(zip(cells[frame],cells[frame-1])):
+            if now[0]!=before[0] or now[1]!=before[1]:
+                changes+=[index|(0x8000 if now[0]!=before[0] else 0),now[0],now[1]]
+    starts.append(len(changes)//3)
+    if len(changes)*2>CLIP_CHANGE_BYTES and not fixed:
+        return None
+    return changes,starts
+
+
 def compile_background(image,foreground,clips,storm_mask=None,banks=2):
     height=image.height*2+sum(clip['bounds'][3]*clip['frame_count'] for clip in clips)
     atlas=Image.new('RGB',(image.width,height));atlas.paste(image,(0,0));atlas.paste(foreground.convert('RGB'),(0,image.height))
@@ -255,13 +283,17 @@ def compile_opening(data,output,metadata_source,rooms=26):
             duration='0'
             if clip.get('frame_durations'):
                 duration=name+'_durations';lines.append(array(duration,clip['frame_durations'],'u16',32))
-            tiles=raw='0'
+            tiles=raw=changes=change_offsets='0'
             fixed=fixed_clip_tiles(cells,clip['frame_count'])
             if fixed:
                 tiles=name+'_tiles';lines.append(array(tiles,fixed[1],'u16',32))
                 raw=name+'_raw';writer.raw(raw,b''.join(result['patterns'][number*32:number*32+32] for number in fixed[0]))
+            listed=clip_changes(cells,clip['frame_count'],bool(fixed))
+            if listed:
+                changes=name+'_changes';lines.append(array(changes,listed[0],'u16',30))
+                change_offsets=name+'_change_offsets';lines.append(array(change_offsets,listed[1],'u16',32))
             x,y,width,height=clip['bounds']
-            animations.append('{'+','.join(map(str,[x//8,y//8,width//8,height//8,clip['frame_count'],clip['frame_ticks'],clip.get('required_flags',0),clip.get('forbidden_flags',0)]))+','+duration+','+blob+','+str(clip.get('plane',0))+','+tiles+','+raw+'}')
+            animations.append('{'+','.join(map(str,[x//8,y//8,width//8,height//8,clip['frame_count'],clip['frame_ticks'],clip.get('required_flags',0),clip.get('forbidden_flags',0)]))+','+duration+','+blob+','+str(clip.get('plane',0))+','+tiles+','+raw+','+changes+','+change_offsets+'}')
         pointer='0'
         if animations:
             pointer=prefix+'_animations';lines+=['static const SmdBackgroundAnimation '+pointer+'[] = {',*['    '+value+',' for value in animations],'};']
@@ -278,7 +310,7 @@ def compile_opening(data,output,metadata_source,rooms=26):
             '#define SMD_ACTOR_FIRST 0',f'#define SMD_SPRITE_RAW_RESOURCES {ACTOR_RESOURCES}','#define SMD_SPRITE_QUADS 1','#define SMD_SPRITE_OPAQUE_MASK 1',f'#define SMD_FONT_TILES {font_tiles}',
             '#define SMD_FONT_ROWS 2','#define SMD_FONT_SOURCE_TOP 3','#define SMD_ROM_BLOB_RLE 1',
             'typedef struct SmdRomBlob { const DeceptusU8 *data; const DeceptusU32 *bases; const DeceptusU16 *offsets; DeceptusU16 block_bytes,blocks; DeceptusU8 unit_bytes,group_shift; } SmdRomBlob;',
-            'typedef struct SmdBackgroundAnimation { DeceptusU16 left,top,columns,rows,frames,frame_ticks,required_flags,forbidden_flags; const DeceptusU16 *durations; SmdRomBlob cells; DeceptusU8 plane; const DeceptusU16 *tiles; const DeceptusU32 *raw; } SmdBackgroundAnimation;',
+            'typedef struct SmdBackgroundAnimation { DeceptusU16 left,top,columns,rows,frames,frame_ticks,required_flags,forbidden_flags; const DeceptusU16 *durations; SmdRomBlob cells; DeceptusU8 plane; const DeceptusU16 *tiles; const DeceptusU32 *raw; const DeceptusU16 *changes,*change_offsets; } SmdBackgroundAnimation;',
             'typedef struct SmdStage { SmdRomBlob patterns,background,foreground; const DeceptusU16 *palette; DeceptusU16 columns,rows,pattern_count; const SmdBackgroundAnimation *animations; DeceptusU8 animation_count; const char *title; const DeceptusU8 *storm_entries; DeceptusU8 storm_count; } SmdStage;',
             'typedef struct SmdSpriteResource { SmdRomBlob graphics; DeceptusU16 bytes; DeceptusU8 columns,rows,trim_x,trim_y,palette_bank; } SmdSpriteResource;',
             'typedef struct SmdFontGlyph { DeceptusU16 tile; DeceptusU8 columns; } SmdFontGlyph;',
