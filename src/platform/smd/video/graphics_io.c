@@ -297,15 +297,15 @@ static DeceptusU8 unpackByteRunsToPort(const DeceptusU8* source, const DeceptusU
    return (DeceptusU8)!result;
 }
 
-/* one tile packed as row codes (the converter's Writer.tile_rows) to the data port: a word of 2-bit
-   codes, row 0 first, then the long words of the new rows. 00 repeats the row above, 01 is a zero row,
-   10 reads a new row. about 50 cycles a row, where the byte runs took about 60 a word. returns 0 when
-   the rows read do not end exactly at end. */
+/* tiles packed as row codes (the converter's Writer.tile_rows) to the data port, one after the
+   other until end: per tile a word of 2-bit codes, row 0 first, then the long words of the new rows.
+   00 repeats the row above, 01 is a zero row, 10 reads a new row. about 50 cycles a row, where the
+   byte runs took about 60 a word. returns 0 when the rows read do not end exactly at end. */
 static DeceptusU8 unpackTileRowsToPort(const DeceptusU16* source, const DeceptusU8* end, volatile DeceptusU32* port)
 {
    DeceptusU32 codes, row, count;
    __asm__ volatile(
-      "    move.w  (%[source])+,%[codes]\n"
+      "0:  move.w  (%[source])+,%[codes]\n"
       "    moveq   #0,%[row]\n"
       "    moveq   #7,%[count]\n"
       "1:  add.w   %[codes],%[codes]\n"
@@ -320,9 +320,10 @@ static DeceptusU8 unpackTileRowsToPort(const DeceptusU16* source, const Deceptus
       "    moveq   #0,%[row]\n"
       "3:  move.l  %[row],(%[port])\n"
       "    dbra    %[count],1b\n"
-      "4:\n"
+      "4:  cmpa.l  %[end],%[source]\n"
+      "    bcs.s   0b\n"
       : [source] "+a"(source), [codes] "=&d"(codes), [row] "=&d"(row), [count] "=&d"(count)
-      : [port] "a"(port)
+      : [port] "a"(port), [end] "a"(end)
       : "cc", "memory"
    );
    return (const DeceptusU8*)source == end;

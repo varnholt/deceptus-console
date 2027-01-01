@@ -70,16 +70,18 @@ class Writer:
         self.zlib_bytes+=len(zlib.compress(payload,9))
         return '{'+name+'_rle,'+name+'_bases,'+name+'_offsets,'+','.join(map(str,[block_bytes,len(offsets)-1,unit_bytes,shift]))+'}'
 
-    def tile_rows(self,name,payload):
-        # room tiles for the tile cache, which unpacks dozens of them in a scroll step's blank: each
-        # tile a big-endian word of 2-bit codes, row 0 in the top bits, then the long words of its new
-        # rows. 00 repeats the row above (a zero row above row 0), 01 is a zero row, 10 a new row.
-        # unpacking costs a test and a long move per row, where byte runs cost a step per byte.
-        if len(payload)%32 or len(payload)//32>65535:
+    def tile_rows(self,name,payload,block_bytes=32):
+        # tiles the cartridge unpacks by the dozen in a blank (room tiles, sprite pieces of block_bytes
+        # each): each tile a big-endian word of 2-bit codes, row 0 in the top bits, then the long words
+        # of its new rows. 00 repeats the row above (a zero row above row 0), 01 is a zero row, 10 a
+        # new row. unpacking costs a test and a long move per row, where byte runs cost a step per byte.
+        if block_bytes%32 or len(payload)%block_bytes or len(payload)//block_bytes>65535:
             raise ValueError('invalid bounded Mega Drive tile layout')
         (self.output/(name+'.bin')).write_bytes(payload)
         packed=bytearray();offsets=[0]
         for start in range(0,len(payload),32):
+            if start and not start%block_bytes:
+                offsets.append(len(packed))
             code=0;rows=bytearray();above=bytes(4)
             for row in range(8):
                 value=payload[start+row*4:start+row*4+4];code<<=2
@@ -89,8 +91,9 @@ class Writer:
                     else:
                         code|=2;rows+=value
                 above=value
-            packed+=struct.pack('>H',code)+rows;offsets.append(len(packed))
-        return self.tables(name,payload,packed,offsets,32,TILE_ROW_CODES)
+            packed+=struct.pack('>H',code)+rows
+        offsets.append(len(packed))
+        return self.tables(name,payload,packed,offsets,block_bytes,TILE_ROW_CODES)
 
     def raw(self,name,payload):
         # stored as is, for data the 68000 reads in place.
@@ -244,7 +247,7 @@ def compile_sprites(data,output,writer):
         bank=2 if record['source'] in PLAYER_SOURCES else 3
         packed,columns,rows,occupied=sprite_chunks(image,palettes[bank]);digest=hashlib.sha256(packed).hexdigest()
         if digest not in dedup:
-            dedup[digest]=writer.blob('smd_sprite_gfx'+str(len(dedup)),packed,128)
+            dedup[digest]=writer.tile_rows('smd_sprite_gfx'+str(len(dedup)),packed,128)
         if index<ACTOR_RESOURCES:
             if record['source']!='player.png':
                 raise ValueError('the unpacked actor frames must be the player\'s')
