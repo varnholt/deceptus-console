@@ -70,6 +70,20 @@ static void copyColumn(const DeceptusU16* source, DeceptusU16 address)
    REG_VMAIN = 0x80;
 }
 
+/* both planes' scroll registers, written directly: through the library this took about three
+ * vblank lines. each register takes its low byte, then its high byte. */
+static void setScroll(DeceptusU16 x, DeceptusU16 y)
+{
+   REG_BG1HOFS = (DeceptusU8)x;
+   REG_BG1HOFS = (DeceptusU8)(x >> 8);
+   REG_BG1VOFS = (DeceptusU8)y;
+   REG_BG1VOFS = (DeceptusU8)(y >> 8);
+   REG_BG2HOFS = (DeceptusU8)x;
+   REG_BG2HOFS = (DeceptusU8)(x >> 8);
+   REG_BG2VOFS = (DeceptusU8)y;
+   REG_BG2VOFS = (DeceptusU8)(y >> 8);
+}
+
 void snesBackgroundCommit(DeceptusU8 packet_index)
 {
    DeceptusU16 index, slot, pattern, plane, row, column, base, mask, first, batch, entry;
@@ -100,8 +114,7 @@ void snesBackgroundCommit(DeceptusU8 packet_index)
             first = packet->dma_batch_ends[batch];
          }
       }
-      bgSetScroll(0, packet->scroll_x, packet->scroll_y);
-      bgSetScroll(1, packet->scroll_x, packet->scroll_y);
+      setScroll(packet->scroll_x, packet->scroll_y);
       return;
    }
    /* the staged list overflowed: a serial packet, so the work area holds this frame still. */
@@ -149,6 +162,5 @@ void snesBackgroundCommit(DeceptusU8 packet_index)
       }
       work->dirty_columns[plane][0] = 0;
    }
-   bgSetScroll(0, packet->scroll_x, packet->scroll_y);
-   bgSetScroll(1, packet->scroll_x, packet->scroll_y);
+   setScroll(packet->scroll_x, packet->scroll_y);
 }
