@@ -627,6 +627,16 @@ solve along the route and 3,000 random ropes gave the same positions and lengths
 Pictures unchanged (0 differences over 18,241 pictures). The Mausoleum went from 71.1% to 81.0% real
 game speed, the route from 89.2% to 90.0%.
 
+### Rope pieces in one pass
+
+While the rope swings, its pieces are found again for every picture. The shared drawing finds each
+point along the rope with a walk, a product and a division per coordinate, about 2,000 cycles per
+point. The Amiga already found the same pieces in one pass along the rope. That pass now lives in
+`src/platform/m68k/ropepieces.c` and both 68000 systems use it; the Mega Drive keeps the pieces in
+world pixels, so they no longer need the camera they were found for. Pictures unchanged (0
+differences over 18,241 pictures), the Amiga still completes the route. The Mausoleum went from
+81.0% to 82.0%, the route from 90.0% to 90.1%.
+
 ## Retained small prototype
 
 ```powershell

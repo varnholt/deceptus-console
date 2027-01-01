@@ -10,7 +10,7 @@ Updated 1 January 2027.
 | Amiga 500 | All 26 rooms | about 24.8 of 25 pictures per second over the route | Music and sound effects |
 | Amiga 1200 | All 26 rooms | about 49.7 of 50 over the route | Music and sound effects |
 | SNES (SA-1 cartridge) | All 26 rooms, route passes | 26.1 pictures per second; 96.7% game speed over the route; slowest rooms Sewers 87.3%, Crypt 89.8%, Flooded Chamber 91.0%, Mausoleum 91.4%, Altar 93.7% | Music and sound effects |
-| Mega Drive | All 26 rooms, route passes | about 43 pictures and 60 ticks per second in the first room (full game speed); 90.0% game speed over the whole route | Music and sound effects |
+| Mega Drive | All 26 rooms, route passes | about 43 pictures and 60 ticks per second in the first room (full game speed); 90.1% game speed over the whole route | Music and sound effects |
 | MS-DOS (486DX/33, VGA) | All 26 rooms, route passes | 35 of 35 pictures per second in every room on the route, no late picture (DOSBox-X as a 486DX/33) | Sound Blaster music and sound cues; silent without a card |
 | Native host | Shared simulation, small preview, engine and converter tests | | |
 
