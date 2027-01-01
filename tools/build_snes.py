@@ -485,7 +485,8 @@ def build(sdk, data, full_game=False, scene="tutorial", rooms=26, reuse_assets=F
     shutil.copyfile(folder / "deceptus.sfc", folder / ("deceptus-" + scene + ".sfc"))
     (folder / "build.json").write_text(json.dumps(dict(scene=scene, graphics_rooms=rooms if opening else 1,
         rom_mib=rom_mib if opening else 0.25, mapping=("SA-1" if sa1 else "ExHiROM" if rom_mib == 8 else "HiROM") if opening else "LoROM",
-        full_game=False, sha256=hashlib.sha256((folder / "deceptus.sfc").read_bytes()).hexdigest()), indent=2) + "\n")
+        full_game=False, pacing_locked=os.environ.get("DECEPTUS_PACING_LOCKED") == "1",
+        sha256=hashlib.sha256((folder / "deceptus.sfc").read_bytes()).hexdigest()), indent=2) + "\n")
     print(f"ROM: {folder / 'deceptus.sfc'}")
 
 
