@@ -32,14 +32,16 @@ static void advance(volatile SnesSa1Mailbox* mailbox)
    deceptusRender(&snes_sa1_adventure.campaign.engine, &snes_sa1_frame);
 }
 
-static void prepare(DeceptusU8 buffer)
+/* the sprites first: the S-CPU can upload their tiles while the background is still prepared. */
+static void prepare(volatile SnesSa1Mailbox* mailbox, DeceptusU8 buffer)
 {
-   snesBackgroundSetFlags(deceptusAdventurePresentationFlags(&snes_sa1_adventure));
-   snesBackgroundPrepare(snes_sa1_frame.camera_x, snes_sa1_frame.camera_y);
-   snesBackgroundStage(buffer);
    snesSpritesPrepare(&snes_sa1_adventure, &snes_sa1_frame);
    snesSpritesStage(buffer);
    snesStormStage(&snes_sa1_adventure, buffer);
+   mailbox->sprites_staged = 1;
+   snesBackgroundSetFlags(deceptusAdventurePresentationFlags(&snes_sa1_adventure));
+   snesBackgroundPrepare(snes_sa1_frame.camera_x, snes_sa1_frame.camera_y);
+   snesBackgroundStage(buffer);
 }
 
 /* the deepest overwritten stack byte found so far; zero until the first request. */
@@ -94,7 +96,7 @@ void snesSa1Main(void)
          advance(mailbox);
          if (mailbox->room_changed == 0)
          {
-            prepare((DeceptusU8)mailbox->buffer);
+            prepare(mailbox, (DeceptusU8)mailbox->buffer);
          }
       }
       else if (mailbox->command == SNES_SA1_LOAD_ROOM)
@@ -105,7 +107,7 @@ void snesSa1Main(void)
       }
       else if (mailbox->command == SNES_SA1_PREPARE)
       {
-         prepare((DeceptusU8)mailbox->buffer);
+         prepare(mailbox, (DeceptusU8)mailbox->buffer);
       }
       mailbox->done = request;
       /* after the answer, while the S-CPU presents; it reads the value with the next answer. */

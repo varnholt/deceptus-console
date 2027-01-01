@@ -75,6 +75,7 @@ void snesSpritesStage(DeceptusU8 staging);
  * the commit, which writes oam itself. */
 void snesSpritesInitVideo(void);
 void snesSpritesUploadTiles(DeceptusU8 staging);
+void snesSpritesUploadTilesEarly(DeceptusU8 staging);
 DeceptusU16 snesSpritesCommitLines(DeceptusU8 staging);
 void snesSpritesCommitTransfers(DeceptusU8 staging);
 /* the commit's palette and oam transfers (sprites_tables.asm). */

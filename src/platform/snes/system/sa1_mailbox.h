@@ -30,6 +30,9 @@ typedef struct SnesSa1Mailbox
    /* present and prepare: the presentation buffer (background packet and sprite staging) the
     * preparation fills; the S-CPU commits the other one meanwhile. */
    DeceptusU16 buffer;
+   /* present and prepare: nonzero once the sprites are staged, before the background: the S-CPU
+    * uploads their tiles while the SA-1 still prepares the background. */
+   DeceptusU16 sprites_staged;
 #ifdef SPEED_REPORT
    /* present: the picture's display frames and the pacing's dropped ticks (deceptus/speedreport.h). */
    DeceptusU16 speed_elapsed, speed_dropped;
