@@ -313,36 +313,6 @@ static DeceptusU16 acquire(DeceptusU16 pattern)
    return slot;
 }
 
-/* acquire for a cell a scroll brings in. most of its patterns are resident, so their probe, as
-   hashFind makes it, runs here without acquire's call and checks; a pattern that needs a slot, and
-   a pattern out of range, go through acquire. scroll_cells.S makes the same steps. */
-static DeceptusU16 acquireCell(DeceptusU16 pattern)
-{
-   const DeceptusU16 *slots, *resident;
-   DeceptusU16 key, slot;
-   if (!pattern || (pattern >= stage->pattern_count))
-   {
-      return acquire(pattern);
-   }
-   slots = work.hash_slots;
-   resident = work.resident;
-   key = hashHome(pattern);
-   while (1)
-   {
-      slot = slots[key];
-      if (slot == EMPTY)
-      {
-         return acquireMissing(pattern);
-      }
-      if (resident[slot] == pattern)
-      {
-         ++work.references[slot];
-         return slot;
-      }
-      key = (key + 1) & (WORLD_HASH - 1);
-   }
-}
-
 static DeceptusU8 clipEnabled(const SmdBackgroundAnimation* clip, DeceptusU16 flags)
 {
    return (flags & clip->required_flags) == clip->required_flags && !(flags & clip->forbidden_flags);
@@ -550,19 +520,38 @@ static DeceptusU8 columnHasClip(DeceptusU8 plane, DeceptusI16 x)
    return 0;
 }
 
+/* smdScrollColumn for count cells of the column from row top down. */
+static void scrollColumnCells(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 top, DeceptusU16 count, DeceptusU8 edge)
+{
+   smdScrollColumn(
+      work.maps[plane] + (x & 63),
+      &work.edges[plane][0][edge],
+      plane ? &stage->foreground : &stage->background,
+      work.hash_slots,
+      work.resident,
+      work.references,
+      (DeceptusU16)x,
+      (DeceptusU16)top,
+      count,
+      stage->rows,
+      stage->pattern_count
+   );
+}
+
 /* the window's new edge column, as loadEdgeCell loads it cell by cell: the checks that hold for
-   the whole column are made once, and smdScrollColumn (scroll_cells.S) loads the cells. a column a
-   clip touches, one outside the room or one that cannot go up as the plane's column keeps the
-   per-cell path. */
+   the whole column are made once, and smdScrollColumn (scroll_cells.S) loads the cells. in a column
+   a clip touches, the clip's cells keep the per-cell path and the cells between them still go
+   through smdScrollColumn, top to bottom, so the cache takes the same slots. a column outside the
+   room or one that cannot go up as the plane's column keeps the per-cell path. */
 static void loadEdgeColumn(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 top, DeceptusU8 edge)
 {
    const SmdRomBlob* blob;
-   DeceptusI16 y;
+   DeceptusI16 y, start;
    DeceptusU16 column;
    blob = plane ? &stage->foreground : &stage->background;
    column = x & 63;
    if ((x < 0) || (x >= stage->columns) || (x >= blob->block_bytes / 4) || (blob->unit_bytes != 4) || (stage->rows > blob->blocks) ||
-       ((work.dirty_column[plane] < 64) && (work.dirty_column[plane] != column)) || columnHasClip(plane, x))
+       ((work.dirty_column[plane] < 64) && (work.dirty_column[plane] != column)))
    {
       for (y = top; y < top + WORLD_HEIGHT; ++y)
       {
@@ -571,19 +560,27 @@ static void loadEdgeColumn(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 top, Dec
       return;
    }
    work.dirty_column[plane] = (DeceptusU8)column;
-   smdScrollColumn(
-      work.maps[plane] + column,
-      &work.edges[plane][0][edge],
-      blob,
-      work.hash_slots,
-      work.resident,
-      work.references,
-      (DeceptusU16)x,
-      (DeceptusU16)top,
-      WORLD_HEIGHT,
-      stage->rows,
-      stage->pattern_count
-   );
+   if (!columnHasClip(plane, x))
+   {
+      scrollColumnCells(plane, x, top, WORLD_HEIGHT, edge);
+      return;
+   }
+   y = top;
+   while (y < top + WORLD_HEIGHT)
+   {
+      if (cellInClip(plane, x, y))
+      {
+         loadEdgeCell(plane, x, y, edge);
+         ++y;
+         continue;
+      }
+      start = y;
+      while ((y < top + WORLD_HEIGHT) && !cellInClip(plane, x, y))
+      {
+         ++y;
+      }
+      scrollColumnCells(plane, x, start, (DeceptusU16)(y - start), edge);
+   }
 }
 
 /* releaseCell for every cell of a window column, top to bottom. */
@@ -918,9 +915,8 @@ static void refreshChangedCells(
 static void loadRow(DeceptusU8 plane, DeceptusI16 y, DeceptusI16 left, DeceptusI16 skip)
 {
    SmdCellRun run;
-   const DeceptusU8* cell;
    DeceptusU16* map;
-   DeceptusI16 x, inside_left, inside_right;
+   DeceptusI16 x, start, inside_left, inside_right;
    DeceptusU16 index, column, lowest, highest;
    DeceptusU8 clips;
    if ((y < 0) || (y >= stage->rows) || !cellRunStart(&run, plane ? &stage->foreground : &stage->background, y))
@@ -998,24 +994,47 @@ static void loadRow(DeceptusU8 plane, DeceptusI16 y, DeceptusI16 left, DeceptusI
          }
          continue;
       }
-      cell = cellRunNext(&run);
-      if (!cell)
+      if (!cellInClip(plane, x, y))
+      {
+         /* the cells up to the next clip cell go through smdScrollRow, in the same order. */
+         for (start = x; (x + 1 < inside_right) && !cellInClip(plane, x + 1, y); ++x)
+         {
+         }
+         if (!smdScrollRow(
+                map,
+                &run,
+                (DeceptusU16)start,
+                (DeceptusU16)(x + 1 - start),
+                (DeceptusU16)skip,
+                work.hash_slots,
+                work.resident,
+                work.references,
+                stage->pattern_count
+             ))
+         {
+            smd_graphics_error = smd_background_error = 1;
+            return;
+         }
+         for (; start <= x; ++start)
+         {
+            column = start & 63;
+            if (start != skip)
+            {
+               lowest = (column < lowest) ? column : lowest;
+               highest = (column > highest) ? column : highest;
+            }
+         }
+         continue;
+      }
+      if (!cellRunNext(&run))
       {
          smd_graphics_error = smd_background_error = 1;
          return;
       }
-      if (x == skip)
-      {
-         continue;
-      }
-      if (clips && cellInClip(plane, x, y))
+      if (x != skip)
       {
          loadCell(plane, x, y, 2);
-         continue;
       }
-      map[column] = acquireCell(((DeceptusU16)cell[0] << 8) | cell[1]) | (((DeceptusU16)cell[2] << 8) | cell[3]);
-      lowest = (column < lowest) ? column : lowest;
-      highest = (column > highest) ? column : highest;
    }
    if (lowest > highest)
    {

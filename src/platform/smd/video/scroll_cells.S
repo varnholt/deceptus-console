@@ -1,9 +1,10 @@
 /* the two loops of src/platform/smd/video/background.c that a scroll step runs for every cell it brings
  * into the window: a new edge column (loadEdgeColumn) and a new row (loadRow). each cell's pattern is
- * looked up in the tile cache as acquireCell does it. the compiled C spent about 1,000 cycles a cell,
- * most of it moving its values between registers and the stack; these keep them in registers. the rare
- * cases (a row cursor that has to walk its row, a pattern that is not resident, a pattern beyond the
- * room's own) call background.c, so the cache takes the same slots in the same order as the C did.
+ * looked up in the tile cache as background.c's acquire does it. the compiled C spent about 1,000
+ * cycles a cell, most of it moving its values between registers and the stack; these keep them in
+ * registers. the rare cases (a row cursor that has to walk its row, a pattern that is not resident,
+ * a pattern beyond the room's own) call background.c, so the cache takes the same slots in the same
+ * order as the C did.
  *
  * registers in both loops:
  *    a2 the map, a4 the cache's hash, a5 its resident patterns, a0 its reference counts,
@@ -18,7 +19,7 @@
 #define HASH_MASK_BYTES 8190
 
 /* the slot of the pattern in d0 (1 .. pattern count - 1) into d2, with one more reference: the hash
-   probe of acquireCell, or background.c's acquireMissing for a pattern that is not resident. */
+   probe of hashFind, or background.c's acquireMissing for a pattern that is not resident. */
 .macro ACQUIRE references
    move.w   d0,d1
    mulu.w   #40503,d1
@@ -47,7 +48,7 @@
 .Ldone\@:
 .endm
 
-/* the slot of the pattern in d0 into d2 as acquireCell takes it: slot 0 for pattern 0, background.c's
+/* the slot of the pattern in d0 into d2 as acquire takes it: slot 0 for pattern 0, background.c's
    acquire for a pattern at or past the room's pattern count, the probe otherwise. */
 .macro ACQUIRE_CELL references
    tst.w    d0

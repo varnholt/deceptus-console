@@ -678,6 +678,22 @@ Loading the tiles of the next column or row ahead of the camera while a picture 
 was tried first and dropped: that waiting time already runs the next picture's first ticks, so the
 prefetch only took over about a tenth of the misses and the route got slower (89.7%).
 
+### Clip columns and rows in segments
+
+A new column or row that an animated clip touches was loaded cell by cell in C, about ten times
+slower than the assembler loops for the other cells. In the Sewers, two columns in five cross a
+water clip. Now only the clip's own cells take the per-cell path; the cells above, below or beside
+the clip still go through the assembler loops (`loadEdgeColumn` and `loadRow` in
+`video/background.c`). The cells are still loaded in the same order, so the cache hands out the same
+slots. Pictures unchanged (0 differences over 18,241 pictures).
+
+| Room | Before | After |
+| --- | ---: | ---: |
+| 6 Main Hall | 89.8% | 90.7% |
+| 7 Altar | 84.3% | 86.0% |
+| 10 Sewers | 80.0% | 83.4% |
+| Whole route | 92.1% | 92.5% |
+
 ## Retained small prototype
 
 ```powershell
