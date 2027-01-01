@@ -9,7 +9,7 @@ Updated 1 January 2027.
 | GBA | All 26 rooms, route passes | 59.2 pictures per second; 99.9% game speed over the route, every room at 99.9% or more except Cannon Fodder (99.2%) | Music and sound effects |
 | Amiga 500 | All 26 rooms | about 24.8 of 25 pictures per second over the route | Music and sound effects |
 | Amiga 1200 | All 26 rooms | about 49.7 of 50 over the route | Music and sound effects |
-| SNES (SA-1 cartridge) | All 26 rooms, route passes | 27.0 pictures per second; 97.9% game speed over the route; slowest rooms Sewers 92.1%, Flooded Chamber 92.3%, Mausoleum 92.6%, Altar 96.1%, Guards' Office 97.1% | Music and sound effects |
+| SNES (SA-1 cartridge) | All 26 rooms, route passes | 26.9 pictures per second; 98.0% game speed over the route; slowest rooms Sewers 92.0%, Mausoleum 92.9%, Flooded Chamber 93.1%, Guards' Office 95.4%, Altar 96.5% | Music and sound effects |
 | Mega Drive | All 26 rooms, route passes | about 43 pictures and 60 ticks per second in the first room (full game speed); 96.9% game speed over the whole route | Music and sound effects |
 | MS-DOS (486DX/33, VGA) | All 26 rooms, route passes | 35 of 35 pictures per second in every room on the route, no late picture (DOSBox-X as a 486DX/33) | Sound Blaster music and sound cues; silent without a card |
 | Native host | Shared simulation, small preview, engine and converter tests | | |
@@ -43,12 +43,13 @@ or better, measured as the share of late pictures per room; the worst room decid
   the rope room (22), room 19 and scroll paint
   ([details](AMIGA.md#where-the-a500-is-still-late)).
 - Amiga 1200: done.
-- SNES: 97.9% game speed over the route on the SA-1 cartridge; the busiest rooms still drop ticks (#13).
+- SNES: 98.0% game speed over the route on the SA-1 cartridge; the busiest rooms still drop ticks (#13).
   In Sewers, Flooded Chamber and Mausoleum the SA-1 takes too long to stream background cells on
   fast camera moves; in Flooded Chamber and Mausoleum building the sprite list (mechanisms, ropes)
-  adds to it. The sprite update never runs past the end of vblank. In about 870 pictures over the
-  route the sprites still follow the background one display frame late, because both do not fit in
-  one vblank. The route check needs a cartridge built with `DECEPTUS_PACING_LOCKED=1`.
+  adds to it. The sprite update never runs past the end of vblank, and background and sprites
+  change in the same picture (one exception over the route). In about 600 pictures a cell at the
+  screen edge shows a wrong pattern, 1 to 3 pixels wide, for one picture: an accepted trade for
+  keeping sprites and background together. The route check needs a cartridge built with `DECEPTUS_PACING_LOCKED=1`.
 - Mega Drive: below target; busy rooms still take more than three display frames per picture (#12).
 - MS-DOS: done in DOSBox-X as a 486DX/33 (35 pictures a second, no late picture); not tried on a real PC.
 
