@@ -1207,19 +1207,19 @@ static void scrollStep(DeceptusI16 left, DeceptusI16 top)
 {
    DeceptusI16 x, y, added_column;
    DeceptusU16 plane;
-   if (left != work->left)
+   if ((left != work->left) && (stage->pool_first != stage->pool_end))
    {
       x = (left > work->left) ? work->left : work->left + SNES_BG_WIDTH - 1;
       work->released_columns[++work->released_columns[0]] = (DeceptusU8)(x & 63);
    }
-   if (top != work->top)
+   if ((top != work->top) && (stage->pool_first != stage->pool_end))
    {
       y = (top > work->top) ? work->top : work->top + SNES_BG_HEIGHT - 1;
       work->released_rows[++work->released_rows[0]] = (DeceptusU8)(y & 31);
    }
    for (plane = 0; plane < 2; ++plane)
    {
-      if (left != work->left)
+      if ((left != work->left) && (stage->pool_first != stage->pool_end))
       {
          x = (left > work->left) ? work->left : work->left + SNES_BG_WIDTH - 1;
          for (y = work->top; y < work->top + SNES_BG_HEIGHT; ++y)
@@ -1227,7 +1227,7 @@ static void scrollStep(DeceptusI16 left, DeceptusI16 top)
             releaseCell((DeceptusU8)plane, x, y);
          }
       }
-      if (top != work->top)
+      if ((top != work->top) && (stage->pool_first != stage->pool_end))
       {
          y = (top > work->top) ? work->top : work->top + SNES_BG_HEIGHT - 1;
          for (x = work->left; x < work->left + SNES_BG_WIDTH; ++x)
