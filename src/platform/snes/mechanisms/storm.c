@@ -47,3 +47,8 @@ void snesStormStage(const DeceptusAdventure* game, DeceptusU8 buffer)
    }
    staging->pending = 1;
 }
+
+DeceptusU16 snesStormStagedLines(DeceptusU8 buffer)
+{
+   return snes_storm_stagings[buffer].pending ? SNES_STORM_COMMIT_LINES : 0;
+}

@@ -845,6 +845,18 @@ static void snesObjStageNew(SnesSpriteStaging* staging)
    snes_obj_new_count = 0;
 }
 
+DeceptusU16 snesSpritesStagedLines(DeceptusU8 staging_index)
+{
+   const SnesSpriteStaging* staging;
+   staging = &snes_sprite_stagings[staging_index];
+   /* tiles that are not deferred go up in vblanks of their own before the commit. */
+   if (!staging->deferred)
+   {
+      return SNES_COMMIT_FIXED_LINES;
+   }
+   return SNES_COMMIT_FIXED_LINES + staging->tile_lines;
+}
+
 void snesSpritesStage(DeceptusU8 staging_index)
 {
    DeceptusU16 index, pieces, eighths;

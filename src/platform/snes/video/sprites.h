@@ -69,6 +69,8 @@ extern DeceptusU8 snes_sprite_overflow;
 void snesSpritesReset(void);
 void snesSpritesPrepare(const DeceptusAdventure* game, const DeceptusFrame* frame);
 void snesSpritesStage(DeceptusU8 staging);
+/* vblank lines the commit of a staging needs (snesSpritesCommitLines), known at staging. */
+DeceptusU16 snesSpritesStagedLines(DeceptusU8 staging);
 
 /* S-CPU, on a staging the preparation is done with: OBJ video setup at room load; the tiles that
  * do not wait for the commit vblank (forced blank at tile pressure, then vblanks of their own);

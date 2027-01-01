@@ -39,6 +39,8 @@ static void prepare(volatile SnesSa1Mailbox* mailbox, DeceptusU8 buffer)
    snesSpritesStage(buffer);
    snesStormStage(&snes_sa1_adventure, buffer);
    mailbox->sprites_staged = 1;
+   /* the background's last vblank leaves room for the sprites' commit. */
+   snesBackgroundReserve(snesSpritesStagedLines(buffer) + snesStormStagedLines(buffer));
    snesBackgroundSetFlags(deceptusAdventurePresentationFlags(&snes_sa1_adventure));
    snesBackgroundPrepare(snes_sa1_frame.camera_x, snes_sa1_frame.camera_y);
    snesBackgroundStage(buffer);

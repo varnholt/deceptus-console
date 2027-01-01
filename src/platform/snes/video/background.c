@@ -88,6 +88,7 @@ typedef char SnesBackgroundDmaListOffset
        : -1];
 typedef char SnesBackgroundBatchOffset
    [(DECEPTUS_BG_OFFSET(dma_batch_count) == 32536 && DECEPTUS_BG_OFFSET(dma_batch_ends) == 32538 && SNES_BG_DMA_BATCHES == 4 &&
+     DECEPTUS_BG_OFFSET(dma_last_budget) == 32546 && DECEPTUS_BG_OFFSET(cooling_count) == 32548 && SNES_BG_SLOTS == 1144 &&
      SNES_BG_DMA_BUDGET == 36000U && SNES_BG_DMA_COMMAND_COST == 768U)
        ? 1
        : -1];
@@ -255,6 +256,8 @@ static void resetCache(void)
    /* the cache allocates from the room's pool only; every other slot is fixed to the patterns
     * the converter placed there. */
    work->free_count = 0;
+   work->cooling_count = 0;
+   work->cooling_taken = 0;
    for (slot = stage->pool_first; slot < stage->pool_end; ++slot)
    {
       work->free_slots[work->free_count++] = slot;
@@ -309,7 +312,7 @@ void snesBackgroundReleaseCell(DeceptusU16 plane_index, DeceptusI16 x, DeceptusI
       }
       work->domains[slot] = 0;
       work->resident[slot] = SNES_BG_EMPTY;
-      work->free_slots[work->free_count++] = slot;
+      work->free_slots[SNES_BG_SLOTS - 1 - work->cooling_count++] = slot;
    }
 }
 
@@ -341,6 +344,39 @@ static DeceptusU16 placeStaticPattern(DeceptusU8 plane, DeceptusU16 pattern, Dec
       queueUpload(slot);
    }
    return slot;
+}
+
+/* a slot released during this preparation, for when no free one is left: the commit then writes
+ * the released edges before any upload. */
+static DeceptusU16 takeCoolingSlot(DeceptusU8 plane)
+{
+   DeceptusU16 index, slot, last;
+   for (index = 0; index < work->cooling_count; ++index)
+   {
+      slot = work->free_slots[SNES_BG_SLOTS - 1 - index];
+      if (slotAddressable(plane, slot))
+      {
+         last = SNES_BG_SLOTS - work->cooling_count;
+         work->free_slots[SNES_BG_SLOTS - 1 - index] = work->free_slots[last];
+         --work->cooling_count;
+         work->cooling_taken = 1;
+         return slot;
+      }
+   }
+   return SNES_BG_EMPTY;
+}
+
+/* the slots released by the previous preparation join the free ones: its commit is done before
+ * this preparation's commit uploads anything. */
+static void releaseCooling(void)
+{
+   DeceptusU16 index;
+   for (index = 0; index < work->cooling_count; ++index)
+   {
+      work->free_slots[work->free_count++] = work->free_slots[SNES_BG_SLOTS - 1 - index];
+   }
+   work->cooling_count = 0;
+   work->cooling_taken = 0;
 }
 
 static DeceptusU16 acquirePattern(DeceptusU8 plane, DeceptusU16 pattern)
@@ -390,6 +426,10 @@ static DeceptusU16 acquirePattern(DeceptusU8 plane, DeceptusU16 pattern)
                work->free_slots[index] = work->free_slots[--work->free_count];
                break;
             }
+         }
+         if (slot == SNES_BG_EMPTY)
+         {
+            slot = takeCoolingSlot(plane);
          }
          if (slot == SNES_BG_EMPTY)
          {
@@ -1029,22 +1069,26 @@ static void moveReleasedEdgesFirst(void)
 }
 
 #ifndef SNES_BACKGROUND_ASM
-/* ends the staged commands' vblank batches where a batch would exceed the budget; zero when the
- * commit would need more vblanks than SNES_BG_DMA_BATCHES. */
-static DeceptusU8 batchDma(void)
+/* the vblank cost of a staged command. */
+static DeceptusU16 commandCost(const SnesVramDmaCommand* command)
+{
+   return SNES_BG_DMA_COMMAND_COST + command->bytes * 8;
+}
+
+/* ends batches of the commands up to end where a batch would exceed the budget; zero when that
+ * takes a batch beyond limit ends. */
+static DeceptusU8 batchGreedy(DeceptusU16 end, DeceptusU8 limit)
 {
    /* 16 bits hold a batch: the budget plus one command stays below 65536. */
    DeceptusU16 cost, command, index;
-   const SnesVramDmaCommand* staged;
    work->dma_batch_count = 0;
    cost = 0;
-   staged = work->dma;
-   for (index = 0; index < work->dma_count; ++index)
+   for (index = 0; index < end; ++index)
    {
-      command = SNES_BG_DMA_COMMAND_COST + (staged++)->bytes * 8;
+      command = commandCost(&work->dma[index]);
       if ((cost + command > SNES_BG_DMA_BUDGET) && (cost != 0))
       {
-         if (work->dma_batch_count == SNES_BG_DMA_BATCHES - 1)
+         if (work->dma_batch_count == limit)
          {
             return 0;
          }
@@ -1052,6 +1096,41 @@ static DeceptusU8 batchDma(void)
          cost = 0;
       }
       cost += command;
+   }
+   return 1;
+}
+
+/* ends the staged commands' vblank batches: the last one within dma_last_budget, so the sprites
+ * commit in its vblank too, the ones before it where a batch would exceed the budget. a list that
+ * takes more than SNES_BG_DMA_BATCHES that way is batched by the budget alone; zero when even
+ * that needs more. */
+static DeceptusU8 batchDma(void)
+{
+   DeceptusU16 start, cost, command;
+   start = work->dma_count;
+   cost = 0;
+   while (start > 0)
+   {
+      command = commandCost(&work->dma[start - 1]);
+      if ((start != work->dma_count) && (cost + command > work->dma_last_budget))
+      {
+         break;
+      }
+      cost += command;
+      --start;
+   }
+   if (batchGreedy(start, SNES_BG_DMA_BATCHES - 2))
+   {
+      if (start != 0)
+      {
+         work->dma_batch_ends[work->dma_batch_count++] = start;
+      }
+      work->dma_batch_ends[work->dma_batch_count++] = work->dma_count;
+      return 1;
+   }
+   if (!batchGreedy(work->dma_count, SNES_BG_DMA_BATCHES - 1))
+   {
+      return 0;
    }
    work->dma_batch_ends[work->dma_batch_count++] = work->dma_count;
    return 1;
@@ -1079,7 +1158,7 @@ static void prepareDma(void)
       {
          work->status.full = 1;
       }
-      else if (work->dma_batch_count > 1)
+      else if ((work->dma_batch_count > 1) && work->cooling_taken)
       {
          moveReleasedEdgesFirst();
          if ((work->dma_count == SNES_BG_EMPTY) || (batchDma() == 0))
@@ -1181,6 +1260,15 @@ static void scrollStep(DeceptusI16 left, DeceptusI16 top)
    work->top = top;
 }
 
+void snesBackgroundReserve(DeceptusU16 lines)
+{
+   work->dma_last_budget = SNES_BG_LINE_CYCLES;
+   if (lines < SNES_BG_LAST_VBLANK_LINES - 1)
+   {
+      work->dma_last_budget = (SNES_BG_LAST_VBLANK_LINES - lines) * SNES_BG_LINE_CYCLES;
+   }
+}
+
 void snesBackgroundPrepare(DeceptusI16 camera_x, DeceptusI16 camera_y)
 {
    DeceptusI16 left, top, x, y, refresh_left, refresh_top, refresh_right, refresh_bottom;
@@ -1202,6 +1290,7 @@ void snesBackgroundPrepare(DeceptusI16 camera_x, DeceptusI16 camera_y)
    work->scroll_x = camera_x;
    work->scroll_y = camera_y;
    work->dma_bytes = 0;
+   releaseCooling();
    snes_background_hash_probes = 0;
    if (work->loaded)
    {
