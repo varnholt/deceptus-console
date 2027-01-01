@@ -199,6 +199,125 @@ const DeceptusU8* smdCell(const SmdRomBlob* blob, DeceptusU16 row, DeceptusU16 c
    return 0;
 }
 
+/* unpackByteRuns for bytes bytes (an even count), written as words to the video data port instead of
+   into memory: a literal run two bytes at a time, a repeat run as the repeated byte doubled into a
+   word; a byte left over at the end of a run waits in the word's high half for the next run. returns
+   0 when a run would pass either end, or the runs do not end together with the output. */
+static DeceptusU8 unpackByteRunsToPort(const DeceptusU8* source, const DeceptusU8* end, DeceptusU16 bytes, volatile DeceptusU16* port)
+{
+   DeceptusU32 code, word, room, half;
+   DeceptusU8 result;
+   __asm__ volatile(
+      "    moveq   #0,%[half]\n"
+      "1:  cmpa.l  %[end],%[source]\n"
+      "    bcc.s   4f\n"
+      "    tst.w   %[bytes]\n"
+      "    beq.s   4f\n"
+      "    moveq   #0,%[code]\n"
+      "    move.b  (%[source])+,%[code]\n"
+      "    bmi.s   3f\n"
+      /* literal: code + 1 bytes, which must fit the output and the source. */
+      "    addq.w  #1,%[code]\n"
+      "    cmp.w   %[bytes],%[code]\n"
+      "    bhi.s   5f\n"
+      "    move.l  %[end],%[room]\n"
+      "    sub.l   %[source],%[room]\n"
+      "    cmp.l   %[code],%[room]\n"
+      "    bcs.s   5f\n"
+      "    sub.w   %[code],%[bytes]\n"
+      "    tst.b   %[half]\n"
+      "    beq.s   2f\n"
+      "    move.b  (%[source])+,%[word]\n"
+      "    move.w  %[word],(%[port])\n"
+      "    moveq   #0,%[half]\n"
+      "    subq.w  #1,%[code]\n"
+      "2:  lsr.w   #1,%[code]\n"
+      "    bcc.s   6f\n"
+      /* an odd count: the last byte waits for the next run. */
+      "    st      %[half]\n"
+      "6:  subq.w  #1,%[code]\n"
+      "    bmi.s   7f\n"
+      "8:  move.b  (%[source])+,%[word]\n"
+      "    lsl.w   #8,%[word]\n"
+      "    move.b  (%[source])+,%[word]\n"
+      "    move.w  %[word],(%[port])\n"
+      "    dbra    %[code],8b\n"
+      "7:  tst.b   %[half]\n"
+      "    beq.s   1b\n"
+      "    move.b  (%[source])+,%[word]\n"
+      "    lsl.w   #8,%[word]\n"
+      "    bra.s   1b\n"
+      /* repeat: code - 127 copies of the next byte. */
+      "3:  sub.w   #127,%[code]\n"
+      "    cmp.w   %[bytes],%[code]\n"
+      "    bhi.s   5f\n"
+      "    cmpa.l  %[end],%[source]\n"
+      "    bcc.s   5f\n"
+      "    sub.w   %[code],%[bytes]\n"
+      "    tst.b   %[half]\n"
+      "    beq.s   9f\n"
+      "    move.b  (%[source]),%[word]\n"
+      "    move.w  %[word],(%[port])\n"
+      "    moveq   #0,%[half]\n"
+      "    subq.w  #1,%[code]\n"
+      "9:  move.b  (%[source])+,%[word]\n"
+      "    move.b  %[word],%[room]\n"
+      "    lsl.w   #8,%[word]\n"
+      "    move.b  %[room],%[word]\n"
+      "    lsr.w   #1,%[code]\n"
+      "    bcc.s   10f\n"
+      "    st      %[half]\n"
+      "10: subq.w  #1,%[code]\n"
+      "    bmi.s   1b\n"
+      "11: move.w  %[word],(%[port])\n"
+      "    dbra    %[code],11b\n"
+      "    bra.s   1b\n"
+      "4:  tst.w   %[bytes]\n"
+      "    sne     %[result]\n"
+      "    bne.s   12f\n"
+      "    tst.b   %[half]\n"
+      "    sne     %[result]\n"
+      "    bne.s   12f\n"
+      "    cmpa.l  %[end],%[source]\n"
+      "    sne     %[result]\n"
+      "    bra.s   12f\n"
+      "5:  st      %[result]\n"
+      "12:\n"
+      : [source] "+a"(source),
+        [bytes] "+d"(bytes),
+        [code] "=&d"(code),
+        [word] "=&d"(word),
+        [room] "=&d"(room),
+        [half] "=&d"(half),
+        [result] "=&d"(result)
+      : [end] "a"(end), [port] "a"(port)
+      : "cc", "memory"
+   );
+   /* result holds 0 for success and 0xff for failure. */
+   return (DeceptusU8)!result;
+}
+
+DeceptusU8 smdUnpackTiles(const SmdRomBlob* blob, DeceptusU16 block, DeceptusU16 tile)
+{
+   DeceptusU32 address;
+   if ((block >= blob->blocks) || (blob->unit_bytes != 1) || (blob->block_bytes & 1))
+   {
+      smd_graphics_error = 1;
+      return 0;
+   }
+   address = (DeceptusU32)tile * 32;
+   VDP_setAutoInc(2);
+   *(volatile DeceptusU32*)VDP_CTRL_PORT = 0x40000000UL | ((address & 0x3fff) << 16) | (address >> 14);
+   if (!unpackByteRunsToPort(
+          smdBlockStart(blob, block), smdBlockStart(blob, block + 1), blob->block_bytes, (volatile DeceptusU16*)VDP_DATA_PORT
+       ))
+   {
+      smd_graphics_error = 1;
+      return 0;
+   }
+   return 1;
+}
+
 /* a DMA of one tile cost about 800 cycles in register set-up and checks, more than the 68000 takes
    to write the tile's eight long words to the data port itself. */
 void smdWriteTiles(const DeceptusU32* data, DeceptusU16 tile, DeceptusU16 count)
