@@ -842,70 +842,51 @@ static DeceptusU8 cellRunSkip(SmdCellRun* run, DeceptusU16 count)
    return 1;
 }
 
-/* refreshClipRow for a fast clip. a cell keeps its own pattern number and slot, so a changed tile
-   is only rewritten in place, and the map entry only changes with the cell's attributes. a cell a
-   later clip covers shows that clip and is resolved in full. */
-static void refreshFixedClipRow(
+/* a fast clip that stepped to its next frame. the converter lists the cells that differ from the
+   frame before (fixed_clip_changes in tools/smd_opening_assets.py), so only those are visited, where
+   reading both frames' rows cost about 3,500 cycles per row. a cell keeps its own pattern number and
+   slot, so a changed tile is only rewritten in place, and the map entry only changes with the cell's
+   attributes. a cell a later clip covers shows that clip and is resolved in full. */
+static void refreshFixedClip(
    DeceptusU16 index,
-   DeceptusU16 frame,
-   DeceptusU16 previous,
-   DeceptusI16 y,
    DeceptusI16 clip_left,
+   DeceptusI16 clip_top,
    DeceptusI16 clip_right,
+   DeceptusI16 clip_bottom,
    DeceptusU8 covered
 )
 {
    const SmdBackgroundAnimation* clip;
-   SmdCellRun now, before;
-   const DeceptusU8 *a, *b;
-   DeceptusU16 *entry, pattern, attributes;
-   DeceptusI16 x;
+   const DeceptusU8 *change, *end;
+   DeceptusU16 *entry, attributes, cell, row_start;
+   DeceptusI16 x, y;
    clip = &stage->animations[index];
-   /* the clip lies left or right of the window. */
-   if (clip_left >= clip_right)
+   change = clip->changes + clip->change_offsets[work.frame[index]];
+   end = clip->changes + clip->change_offsets[work.frame[index] + 1];
+   /* the cells come in order, row by row. */
+   row_start = 0;
+   y = clip->top;
+   for (; change < end; change += 3)
    {
-      return;
-   }
-   if (!cellRunStart(&now, &clip->cells, frame * clip->rows + y - clip->top) ||
-       !cellRunStart(&before, &clip->cells, previous * clip->rows + y - clip->top))
-   {
-      for (x = clip_left; x < clip_right; ++x)
+      cell = change[0] & 127;
+      while (cell >= row_start + clip->columns)
       {
-         refreshCell(clip->plane, x, y);
+         row_start += clip->columns;
+         ++y;
       }
-      return;
-   }
-   if (sameEncodedRow(&now, &before))
-   {
-      return;
-   }
-   if (!cellRunSkip(&now, clip_left - clip->left) || !cellRunSkip(&before, clip_left - clip->left))
-   {
-      smd_background_error = 1;
-      return;
-   }
-   pattern = clip_base[index] + (y - clip->top) * clip->columns + (clip_left - clip->left);
-   for (x = clip_left; x < clip_right; ++x, ++pattern)
-   {
-      a = cellRunNext(&now);
-      b = cellRunNext(&before);
-      if (!a || !b)
-      {
-         smd_background_error = 1;
-         return;
-      }
-      if (a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3])
+      x = (DeceptusI16)(clip->left + (cell - row_start));
+      if ((y < clip_top) || (y >= clip_bottom) || (x < clip_left) || (x >= clip_right))
       {
          continue;
       }
       entry = &work.maps[clip->plane][mapAddress(x, y)];
-      attributes = ((DeceptusU16)a[2] << 8) | a[3];
-      if ((covered && cellInLaterClip(index, x, y)) || (attributes & 0x7ff) || (work.resident[*entry & 0x7ff] != pattern))
+      attributes = ((DeceptusU16)change[1] << 8) | change[2];
+      if ((covered && cellInLaterClip(index, x, y)) || (attributes & 0x7ff) || (work.resident[*entry & 0x7ff] != clip_base[index] + cell))
       {
          refreshCell(clip->plane, x, y);
          continue;
       }
-      if (a[0] != b[0] || a[1] != b[1])
+      if (change[0] & 128)
       {
          queueUpload(*entry & 0x7ff);
       }
@@ -1225,15 +1206,13 @@ void smdBackgroundPrepare(DeceptusI16 camera_x, DeceptusI16 camera_y)
          clip_top = top > clip->top ? top : clip->top;
          clip_right = left + WORLD_WIDTH < clip->left + clip->columns ? left + WORLD_WIDTH : clip->left + clip->columns;
          clip_bottom = top + WORLD_HEIGHT < clip->top + clip->rows ? top + WORLD_HEIGHT : clip->top + clip->rows;
+         if ((stepped & (1U << index)) && (clip_base[index] != EMPTY))
+         {
+            refreshFixedClip(index, clip_left, clip_top, clip_right, clip_bottom, covered);
+            continue;
+         }
          for (y = clip_top; y < clip_bottom; ++y)
          {
-            if ((stepped & (1U << index)) && (clip_base[index] != EMPTY))
-            {
-               refreshFixedClipRow(
-                  index, work.frame[index], work.frame[index] ? work.frame[index] - 1 : clip->frames - 1, y, clip_left, clip_right, covered
-               );
-               continue;
-            }
             if (stepped & (1U << index))
             {
                refreshClipRow(
