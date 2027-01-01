@@ -182,7 +182,10 @@ static void debugWrite(DeceptusU16 buttons, DeceptusU8 blank)
 int main(bool hard_reset)
 {
    DeceptusU32 previous_vblank;
-   DeceptusU16 buttons, flags, elapsed;
+   DeceptusU16 buttons, flags;
+#ifdef SPEED_REPORT
+   DeceptusU16 elapsed;
+#endif
    DeceptusU8 blank, ticks, room_loaded;
    (void)hard_reset;
    VDP_setEnable(FALSE);
@@ -205,9 +208,14 @@ int main(bool hard_reset)
    while (1)
    {
       /* a room load is not made up for. */
+#ifdef SPEED_REPORT
+      /* vtimer once, so the measurement sees the frames the pacing saw. */
       elapsed = room_loaded ? 1 : (DeceptusU16)(vtimer - previous_vblank);
       ticks = deceptusPacingTicks(&pacing, elapsed);
       speedReportPicture(adventure.campaign.room_index, elapsed, &pacing);
+#else
+      ticks = deceptusPacingTicks(&pacing, room_loaded ? 1 : (DeceptusU16)(vtimer - previous_vblank));
+#endif
       previous_vblank = vtimer;
       room_loaded = 0;
       buttons = inputRead();

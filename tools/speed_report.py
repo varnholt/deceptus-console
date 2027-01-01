@@ -133,8 +133,28 @@ def find_report(payload):
 def run_libretro(system, program):
     from emulator import Emulator
 
+    class Descriptor(ctypes.Structure):
+        _fields_ = [('flags', ctypes.c_uint64), ('ptr', ctypes.c_void_p), ('offset', ctypes.c_size_t),
+                    ('start', ctypes.c_size_t), ('select', ctypes.c_size_t), ('disconnect', ctypes.c_size_t),
+                    ('len', ctypes.c_size_t), ('addrspace', ctypes.c_char_p)]
+
+    class MemoryMap(ctypes.Structure):
+        _fields_ = [('descriptors', ctypes.POINTER(Descriptor)), ('num_descriptors', ctypes.c_uint)]
+
     class Headless(Emulator):
-        """no picture conversion: only the game's own counters matter."""
+        """no picture conversion: only the game's own counters matter. keeps the core's memory map, as
+        some cores (mGBA) give only part of the work RAM as system RAM."""
+        regions = []
+
+        def environment(self, command, data):
+            if command & 0xFFFF == 36:  # set memory maps
+                memory_map = ctypes.cast(data, ctypes.POINTER(MemoryMap))[0]
+                self.regions = [(memory_map.descriptors[index].ptr, memory_map.descriptors[index].len)
+                                for index in range(memory_map.num_descriptors)
+                                if memory_map.descriptors[index].ptr and memory_map.descriptors[index].len]
+                return True
+            return super().environment(command, data)
+
         def video(self, data, width, height, pitch):
             self.video_frames += 1
 
@@ -149,10 +169,10 @@ def run_libretro(system, program):
         while frames < LIBRETRO_FRAME_LIMIT:
             emulator.run(600)
             frames += 600
-            for memory in (2, 0):
-                size = emulator.core.retro_get_memory_size(memory)
-                pointer = emulator.core.retro_get_memory_data(memory)
-                if not size or not pointer:
+            regions = [(emulator.core.retro_get_memory_data(memory), emulator.core.retro_get_memory_size(memory))
+                       for memory in (2, 0)] + emulator.regions
+            for pointer, size in regions:
+                if not size or not pointer or size > 1 << 24:
                     continue
                 report = find_report(ctypes.string_at(pointer, size))
                 if report and report['finished']:
@@ -222,16 +242,19 @@ def wait_for_file(path, timeout, what):
 
 
 def amiga_config(system, folder, settings):
-    """A cycle-exact PAL machine at warp speed, muted, never capturing the mouse."""
+    """A cycle-exact PAL machine at warp speed, never capturing the mouse. Paula runs its interrupts
+    (the game times its music with them) but plays nothing."""
     drive = folder / 'drive'
     (drive / 's').mkdir(parents=True, exist_ok=True)
     (drive / 's/startup-sequence').write_bytes(b'Build:deceptus-amiga.exe\n')
     values = dict(use_gui='no', kickstart_rom_file=str(KICKSTARTS[system]), ntsc='false', boot_rom_uae='automatic',
                   cpu_cycle_exact='true', cpu_memory_cycle_exact='true', blitter_cycle_exact='true',
-                  sound_output='none', joyport0='mouse', joyport1='kbd2', fastmem_size=0,
+                  sound_output='interrupts', joyport0='mouse', joyport1='kbd2', fastmem_size=0,
                   filesystem=f'rw,dh0:{drive}', filesystem2=f'rw,DH1:Build:{folder},-128')
     if system == 'a500':
-        values.update(quickstart='a500,1', cpu_model='68000', chipmem_size=1, bogomem_size=2)
+        # 1 MiB of slow RAM instead of 512 KiB: the 60 Hz content and the route do not fit a stock A500.
+        # slow RAM sits on the chip bus, so the speed is the same.
+        values.update(quickstart='a500,1', cpu_model='68000', chipmem_size=1, bogomem_size=4)
     else:
         values.update(quickstart='a1200,1', cpu_model='68020', cpu_multiplier=4, chipset='aga', chipmem_size=4,
                       bogomem_size=0, cpu_24bit_addressing='false')

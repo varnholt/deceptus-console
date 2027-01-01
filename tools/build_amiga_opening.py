@@ -16,6 +16,7 @@ from build_amiga import MACHINE_CPUS, SOURCES, build_program
 from room_content import compile_rooms
 from snes_tutorial_assets import ensure_original_imports
 from amiga_message_box import compile_message_boxes
+import speed_route
 
 
 # both machines' rope is a straight line (src/platform/amiga/mechanisms/rigidrope.c): the A500 runs
@@ -246,6 +247,7 @@ def build_opening(sdk, data, output, reuse_assets=False, machine='a500', tick_hz
         defines.append('AMIGA_A500')
     defines.append(f'ROPE_LINK_LENGTH={ROPE_LINK_LENGTH}')
     build_program(sdk, output, sources, build_report, generated, tuple(defines), MACHINE_CPUS[machine])
-    if machine == 'a500':
-        # the A1200 has 2 MiB of Chip RAM: only the A500's memory is tight.
+    if machine == 'a500' and not speed_route.enabled():
+        # the A1200 has 2 MiB of Chip RAM: only the A500's memory is tight. the speed measurement's 60 Hz
+        # content and route do not fit a stock A500; tools/speed_report.py gives it 1 MiB of slow RAM.
         check_startup_memory(json.loads((output / 'build.json').read_text()))

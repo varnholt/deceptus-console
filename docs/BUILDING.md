@@ -284,6 +284,38 @@ python deceptus.py verify dos                     # route replay in a hidden DOS
 
 See [DOS.md](DOS.md) for the package, the route check and the measured speed.
 
+## Game speed on every system
+
+```powershell
+python tools/speed_report.py --system all          # or e.g. --system smd,a500
+```
+
+One command measures the real game speed per room on the GBA, SNES (SA-1), Mega Drive, A500,
+A1200 and MS-DOS. It builds each system with `SPEED_REPORT` (into `build/speed-report/<system>`),
+runs the emulators at the same time, hidden and muted, and prints one table: per room the game
+speed (ticks run / ticks due) and the slowest picture in display frames, then per system the
+whole route, the pictures per second and the worst room. Each system's numbers are also in
+`build/speed-report/<system>/report.json`.
+
+- The game plays the opening route itself: every simulation tick takes the route's input for that
+  tick. The pacing stays as shipped, so a slow picture runs catch-up ticks and drops what is over
+  its limit, and the player still walks the same path. The route verifiers cannot do this: they
+  feed input from outside, once per display frame, and need pacing-locked builds.
+- The route's 56 checkpoints are compared in the game. A run that misses one is reported as
+  route lost, not measured.
+- The first picture after a room load is left out, as the game does not make up for the load.
+- The libretro cores (mGBA, Snes9x, Genesis Plus GX) run as fast as they can; the whole route takes
+  seconds. WinUAE runs cycle-exact at warp speed on a hidden desktop (10 to 15 minutes), with the
+  Kickstart ROMs from `D:/games/emulation/amiga`. DOSBox-X runs a 486DX 33 MHz in real time
+  (about 6 minutes).
+- The Amiga builds run 60 game ticks a second here instead of 25 (A500) or 50 (A1200): the route
+  replays exactly only at 60. Their renderers and frames per picture stay as shipped, and the catch-up
+  limit is the same in real time, but the game does more ticks per second than the shipping build. The
+  A500 gets 1 MiB of slow RAM for the larger content.
+- `--locked` builds one tick per picture: every room must then show 100%. `--skip-build` measures
+  the previous builds again.
+- Without `SPEED_REPORT` none of this is compiled in; normal builds are unchanged.
+
 ## Packaging
 
 `tools/package_preview.py` verifies and packages the curated four-area preview.
