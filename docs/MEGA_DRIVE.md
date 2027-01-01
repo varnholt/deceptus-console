@@ -619,12 +619,13 @@ While the Mausoleum's rope swings, its solve ran about 1,300 cycles per link, tw
 measuring the rope took a square root per link more. Most of that was the square root. The solve and
 the measure now run in 68000 assembler (`src/platform/m68k/grabrope_solve.S`, switched on with
 `PLATFORM_GRAB_ROPE_SOLVE` in `tools/build_smd.py`; the other systems keep the C). The root starts
-from the link's length at the last measure and steps to the exact result, since a link barely
-changes from one tick to the next. Far-off guesses and values outside 16-bit products go to the
-same C helpers as before, so the results stay exact: on the cartridge, every solve along the route
-and 3,000 random ropes gave the same positions and lengths as the C version. Pictures unchanged (0
-differences over 18,241 pictures). The Mausoleum went from 71.1% to 73.7% real game speed, the route
-from 89.2% to 89.4%.
+from the link's length at the last measure, since a link changes little from one tick to the next.
+A guess more than a few steps off first takes one Newton step, then the root steps to the exact
+result by adding odd numbers to the square. Guesses still too far off and values outside 16-bit
+products go to the same C helpers as before, so the results stay exact: on the cartridge, every
+solve along the route and 3,000 random ropes gave the same positions and lengths as the C version.
+Pictures unchanged (0 differences over 18,241 pictures). The Mausoleum went from 71.1% to 81.0% real
+game speed, the route from 89.2% to 90.0%.
 
 ## Retained small prototype
 
