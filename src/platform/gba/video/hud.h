@@ -98,13 +98,51 @@ static void hudImage(DeceptusU16 resource, DeceptusI16 x, DeceptusI16 y)
       }
    }
 }
+/* the cue's label, the 24 pixel rows below its 48-row icon, moved right and down by shift_x and
+ * shift_y pixels into hud_cue_pixels, columns tiles wide. a tile row of 4-bit pixels is one 32-bit
+ * word, so a horizontal shift splits each word between two neighbouring tiles. */
+static void hudCueLabel(const GbaUiResource* image, const DeceptusU16* cells, DeceptusU16 shift_x, DeceptusU16 shift_y, DeceptusU16 columns)
+{
+   DeceptusU32* destination;
+   const DeceptusU8* source;
+   DeceptusU32 word;
+   DeceptusU16 index, row, column, source_tile, py;
+   destination = (DeceptusU32*)hud_cue_pixels;
+   for (index = 0; index < sizeof(hud_cue_pixels) / 4; ++index)
+   {
+      destination[index] = 0;
+   }
+   for (row = 0; row < 24; ++row)
+   {
+      py = row + shift_y;
+      index = (py >> 3) * columns * 8 + (py & 7);
+      for (column = 0; column < image->columns; ++column, index += 8)
+      {
+         source_tile = cells[((48 + row) >> 3) * image->columns + column];
+         if (source_tile >= 192)
+         {
+            source_tile -= 64;
+         }
+         source = gba_ui_blob + image->graphics + source_tile * 32 + ((48 + row) & 7) * 4;
+         word = (DeceptusU32)source[0] | ((DeceptusU32)source[1] << 8) | ((DeceptusU32)source[2] << 16) | ((DeceptusU32)source[3] << 24);
+         if (shift_x == 0)
+         {
+            destination[index] |= word;
+         }
+         else
+         {
+            destination[index] |= word << (shift_x * 4);
+            destination[index + 8] |= word >> (32 - shift_x * 4);
+         }
+      }
+   }
+}
 static void hudCue(DeceptusU16 resource, DeceptusI16 x, DeceptusI16 y)
 {
    const GbaUiResource* image;
    const DeceptusU16* cells;
-   DeceptusU16 row, column, px, py, shift_x, shift_y, columns, rows, source_tile, destination;
+   DeceptusU16 row, column, shift_x, shift_y, columns, rows;
    DeceptusI16 label_x, label_y;
-   DeceptusU8 packed, value;
    hud_map_nonempty = 1;
    hud_map_dirty = 1;
    image = &gba_ui_resources[resource];
@@ -144,27 +182,7 @@ static void hudCue(DeceptusU16 resource, DeceptusI16 x, DeceptusI16 y)
    hud_cue_bytes = columns * rows * 32;
    if (resource != hud_cue_resource || shift_x != hud_cue_x || shift_y != hud_cue_y)
    {
-      for (destination = 0; destination < sizeof(hud_cue_pixels); ++destination)
-      {
-         hud_cue_pixels[destination] = 0;
-      }
-      for (row = 0; row < 24; ++row)
-      {
-         for (column = 0; column < image->columns * 8; ++column)
-         {
-            source_tile = cells[((48 + row) >> 3) * image->columns + (column >> 3)];
-            if (source_tile >= 192)
-            {
-               source_tile -= 64;
-            }
-            packed = gba_ui_blob[image->graphics + source_tile * 32 + ((48 + row) & 7) * 4 + ((column & 7) >> 1)];
-            value = (packed >> ((column & 1) * 4)) & 15;
-            px = column + shift_x;
-            py = row + shift_y;
-            destination = ((py >> 3) * columns + (px >> 3)) * 32 + (py & 7) * 4 + ((px & 7) >> 1);
-            hud_cue_pixels[destination] |= value << ((px & 1) * 4);
-         }
-      }
+      hudCueLabel(image, cells, shift_x, shift_y, columns);
       hud_cue_resource = resource;
       hud_cue_x = shift_x;
       hud_cue_y = shift_y;
