@@ -81,6 +81,23 @@ typedef char SnesBackgroundDmaBytesOffset[(DECEPTUS_BG_OFFSET(dma_bytes) == 3044
 typedef char SnesBackgroundRoomCellsOffset[(DECEPTUS_BG_OFFSET(room_cells) == 30456) ? 1 : -1];
 typedef char SnesBackgroundRowOffsetsOffset[(DECEPTUS_BG_OFFSET(row_offsets) == 30466) ? 1 : -1];
 typedef char SnesBackgroundStatusErrorOffset[(DECEPTUS_BG_OFFSET(status.error) == 32524) ? 1 : -1];
+typedef char SnesBackgroundDmaListOffset
+   [(DECEPTUS_BG_OFFSET(dma_count) == 25600 && DECEPTUS_BG_OFFSET(dma) == 25602 && SNES_BG_DMA_COMMANDS == 192 &&
+     SNES_BG_SLOT_ADDRESS(1024) == 0x1880 && SNES_BG_SLOT_ADDRESS(0) == 0x2000)
+       ? 1
+       : -1];
+typedef char SnesBackgroundBatchOffset
+   [(DECEPTUS_BG_OFFSET(dma_batch_count) == 32536 && DECEPTUS_BG_OFFSET(dma_batch_ends) == 32538 && SNES_BG_DMA_BATCHES == 4 &&
+     SNES_BG_DMA_BUDGET == 36000U && SNES_BG_DMA_COMMAND_COST == 768U)
+       ? 1
+       : -1];
+/* the room's pattern chunks, for the upload staging in background_cell.asm. */
+const DeceptusU8* const* snes_background_pattern_chunks;
+void snesBackgroundStageUploads(void);
+DeceptusU8 snesBackgroundBatchDma(void);
+void snesBackgroundClearUploads(void);
+#define stageUploads snesBackgroundStageUploads
+#define batchDma snesBackgroundBatchDma
 typedef struct SnesBackgroundCellView
 {
    DeceptusU16 columns, rows, pattern_count;
@@ -427,6 +444,7 @@ static void updateClipPlanes(void)
    view->pattern_count = stage->pattern_count;
    view->pool_first = stage->pool_first;
    view->pool_end = stage->pool_end;
+   snes_background_pattern_chunks = stage->patterns.chunks;
    view->chunks[0] = stage->background.chunks;
    view->chunks[1] = stage->foreground.chunks;
    view->clip_right[0] = 0;
@@ -856,21 +874,24 @@ static void loadWindow(DeceptusI16 left, DeceptusI16 top)
 static void stageDma(const void* source, DeceptusU16 target, DeceptusU16 bytes, DeceptusU8 increment)
 {
    dmaMemory memory;
-   DeceptusU16 index;
+   SnesVramDmaCommand* command;
    if (work->dma_count >= SNES_BG_DMA_COMMANDS)
    {
       work->dma_count = SNES_BG_EMPTY;
       return;
    }
    memory.mem.p = (void*)source;
-   index = work->dma_count++;
-   work->dma[index].source = memory.mem.c.addr;
-   work->dma[index].bank = memory.mem.c.bank;
-   work->dma[index].increment = increment;
-   work->dma[index].target = target;
-   work->dma[index].bytes = bytes;
+   /* one pointer to the command: the compiler multiplies every indexed access through a library
+    * routine. */
+   command = &work->dma[work->dma_count++];
+   command->source = memory.mem.c.addr;
+   command->bank = memory.mem.c.bank;
+   command->increment = increment;
+   command->target = target;
+   command->bytes = bytes;
 }
 
+#ifndef SNES_BACKGROUND_ASM
 static void stageUploads(void)
 {
    DeceptusU16 index, slot, pattern;
@@ -886,6 +907,7 @@ static void stageUploads(void)
       }
    }
 }
+#endif
 
 static DeceptusU16 columnAddress(DeceptusU16 column, DeceptusU16 row)
 {
@@ -1008,17 +1030,20 @@ static void moveReleasedEdgesFirst(void)
    memcpy(work->dma, released, count * sizeof(SnesVramDmaCommand));
 }
 
+#ifndef SNES_BACKGROUND_ASM
 /* ends the staged commands' vblank batches where a batch would exceed the budget; zero when the
  * commit would need more vblanks than SNES_BG_DMA_BATCHES. */
 static DeceptusU8 batchDma(void)
 {
    /* 16 bits hold a batch: the budget plus one command stays below 65536. */
    DeceptusU16 cost, command, index;
+   const SnesVramDmaCommand* staged;
    work->dma_batch_count = 0;
    cost = 0;
+   staged = work->dma;
    for (index = 0; index < work->dma_count; ++index)
    {
-      command = SNES_BG_DMA_COMMAND_COST + work->dma[index].bytes * 8;
+      command = SNES_BG_DMA_COMMAND_COST + (staged++)->bytes * 8;
       if ((cost + command > SNES_BG_DMA_BUDGET) && (cost != 0))
       {
          if (work->dma_batch_count == SNES_BG_DMA_BATCHES - 1)
@@ -1033,6 +1058,7 @@ static DeceptusU8 batchDma(void)
    work->dma_batch_ends[work->dma_batch_count++] = work->dma_count;
    return 1;
 }
+#endif
 
 static void prepareDma(void)
 {
@@ -1066,12 +1092,16 @@ static void prepareDma(void)
    }
    if (work->dma_count != SNES_BG_EMPTY)
    {
+#ifdef SNES_BACKGROUND_ASM
+      snesBackgroundClearUploads();
+#else
       for (index = 0; index < work->upload_count; ++index)
       {
          slot = work->uploads[index];
          work->pending[slot] = 0;
       }
       work->upload_count = 0;
+#endif
       for (plane = 0; plane < 2; ++plane)
       {
          work->dirty_rows[plane][0] = 0;

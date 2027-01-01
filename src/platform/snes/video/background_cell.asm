@@ -17,6 +17,9 @@
 ; - place: a load whose pattern and attributes the caller already read.
 ; - direct clip refresh: both passes of the animated refresh in
 ;   snesBackgroundPrepare for a clip that is the topmost source of its cells.
+; - upload staging: one transfer command per queued pattern (stageUploads), the
+;   vblank batches of the staged list (batchDma), and the queue reset after
+;   staging.
 ; the offsets are those of SnesBackgroundWork and SnesBackgroundCellView;
 ; background.c fails to compile if the layouts move them.
 .define SNES_BG_RESIDENT 0
@@ -26,6 +29,14 @@
 .define SNES_BG_HASH_SLOTS 10960
 .define SNES_BG_MAPS 15056
 .define SNES_BG_UPLOADS 23248
+.define SNES_BG_DMA_COUNT 25600
+.define SNES_BG_DMA 25602
+.define SNES_BG_DMA_COMMANDS 192
+.define SNES_BG_DMA_BATCH_COUNT 32536
+.define SNES_BG_DMA_BATCH_ENDS 32538
+.define DMA_BATCHES 4
+.define DMA_BUDGET 36000
+.define DMA_COMMAND_COST 768
 .define SNES_BG_PENDING 27186
 .define SNES_BG_DOMAINS 28330
 .define SNES_BG_DIRTY_COLUMNS 29474
@@ -50,6 +61,7 @@
 .define VIEW_POOL_FIRST 32
 .define VIEW_POOL_END 34
 .define OVERFLOW_TILE 136
+.define OVERFLOW_ADDRESS $1880
 .define REFRESH_CHUNKS 0
 .define REFRESH_PLANE 4
 .define REFRESH_LEFT 6
@@ -981,6 +993,232 @@ refresh_done:
     ply
     plx
     pld
+    plp
+    rtl
+; void snesBackgroundStageUploads(void): stageUploads in background.c. one 32-byte
+; command per queued slot that still holds a pattern, from the room's pattern chunks
+; (snes_background_pattern_chunks) to the slot's video address; a full list becomes
+; SNES_BG_EMPTY, as stageDma makes it.
+snesBackgroundStageUploads:
+    php
+    rep #$30
+    phd
+    phx
+    phy
+    lda #0
+    tcd
+    lda.l snes_background_pattern_chunks
+    sta.b tcc__r0
+    lda.l snes_background_pattern_chunks+2
+    sta.b tcc__r0h
+    stz.b tcc__r3
+stage_uploads_next:
+    ; tcc__r3 = index * 2 into the upload list.
+    lda.b tcc__r3
+    lsr a
+    cmp.l snes_background_storage+SNES_BG_UPLOAD_COUNT
+    bcc stage_uploads_slot
+    jmp stage_uploads_done
+stage_uploads_slot:
+    ldx.b tcc__r3
+    inx
+    inx
+    stx.b tcc__r3
+    dex
+    dex
+    lda.l snes_background_storage+SNES_BG_UPLOADS,x
+    sta.b tcc__r4
+    asl a
+    tax
+    lda.l snes_background_storage+SNES_BG_RESIDENT,x
+    cmp #$ffff
+    beq stage_uploads_next
+    sta.b tcc__r5
+    lda.l snes_background_storage+SNES_BG_DMA_COUNT
+    cmp #SNES_BG_DMA_COMMANDS
+    bcc stage_uploads_room
+    lda #$ffff
+    sta.l snes_background_storage+SNES_BG_DMA_COUNT
+    jmp stage_uploads_done
+stage_uploads_room:
+    tax
+    inc a
+    sta.l snes_background_storage+SNES_BG_DMA_COUNT
+    txa
+    asl a
+    asl a
+    asl a
+    tax
+    ; the chunk of 1024 patterns: (pattern >> 10) * 4 bytes into the chunk table.
+    lda.b tcc__r5
+    and #$fc00
+    xba
+    tay
+    lda [tcc__r0],y
+    sta.b tcc__r1
+    iny
+    iny
+    lda [tcc__r0],y
+    sta.b tcc__r1h
+    lda.b tcc__r5
+    and #$03ff
+    asl a
+    asl a
+    asl a
+    asl a
+    asl a
+    clc
+    adc.b tcc__r1
+    sta.l snes_background_storage+SNES_BG_DMA,x
+    sep #$20
+    lda.b tcc__r1h
+    adc #0
+    sta.l snes_background_storage+SNES_BG_DMA+2,x
+    lda #$80
+    sta.l snes_background_storage+SNES_BG_DMA+3,x
+    rep #$20
+    ; SNES_BG_SLOT_ADDRESS: the shared cache, then the foreground overflow.
+    lda.b tcc__r4
+    cmp #1024
+    bcs stage_uploads_overflow
+    asl a
+    asl a
+    asl a
+    asl a
+    clc
+    adc #$2000
+    bra stage_uploads_target
+stage_uploads_overflow:
+    sbc #1024
+    asl a
+    asl a
+    asl a
+    asl a
+    clc
+    adc #OVERFLOW_ADDRESS
+stage_uploads_target:
+    sta.l snes_background_storage+SNES_BG_DMA+4,x
+    lda #32
+    sta.l snes_background_storage+SNES_BG_DMA+6,x
+    jmp stage_uploads_next
+stage_uploads_done:
+    ply
+    plx
+    pld
+    plp
+    rtl
+; DeceptusU8 snesBackgroundBatchDma(void): batchDma in background.c. ends a batch
+; before the command that would take it past the budget; 0 in tcc__r0 when the
+; list needs more than DMA_BATCHES vblanks.
+snesBackgroundBatchDma:
+    php
+    rep #$30
+    phd
+    phx
+    phy
+    lda #0
+    tcd
+    sep #$20
+    sta.l snes_background_storage+SNES_BG_DMA_BATCH_COUNT
+    rep #$20
+    ; tcc__r1 = cost of the open batch, tcc__r2 = index, x = index * 8.
+    stz.b tcc__r1
+    stz.b tcc__r2
+    ldx #0
+batch_next:
+    lda.b tcc__r2
+    cmp.l snes_background_storage+SNES_BG_DMA_COUNT
+    bcs batch_last
+    lda.l snes_background_storage+SNES_BG_DMA+6,x
+    asl a
+    asl a
+    asl a
+    clc
+    adc #DMA_COMMAND_COST
+    sta.b tcc__r3
+    lda.b tcc__r1
+    beq batch_add
+    clc
+    adc.b tcc__r3
+    cmp #DMA_BUDGET+1
+    bcc batch_add
+    lda.l snes_background_storage+SNES_BG_DMA_BATCH_COUNT
+    and #$00ff
+    cmp #DMA_BATCHES-1
+    beq batch_fail
+    jsr batch_end
+    stz.b tcc__r1
+batch_add:
+    lda.b tcc__r1
+    clc
+    adc.b tcc__r3
+    sta.b tcc__r1
+    inc.b tcc__r2
+    txa
+    clc
+    adc #8
+    tax
+    bra batch_next
+batch_last:
+    jsr batch_end
+    lda #1
+    bra batch_return
+batch_fail:
+    lda #0
+batch_return:
+    sta.b tcc__r0
+    ply
+    plx
+    pld
+    plp
+    rtl
+
+; ends[count++] = tcc__r2; keeps x.
+batch_end:
+    phx
+    lda.l snes_background_storage+SNES_BG_DMA_BATCH_COUNT
+    and #$00ff
+    tay
+    inc a
+    sep #$20
+    sta.l snes_background_storage+SNES_BG_DMA_BATCH_COUNT
+    rep #$20
+    tya
+    asl a
+    tax
+    lda.b tcc__r2
+    sta.l snes_background_storage+SNES_BG_DMA_BATCH_ENDS,x
+    plx
+    rts
+
+; void snesBackgroundClearUploads(void): the queued slots are no longer pending,
+; and the queue is empty.
+snesBackgroundClearUploads:
+    php
+    rep #$30
+    phx
+    phy
+    lda.l snes_background_storage+SNES_BG_UPLOAD_COUNT
+    asl a
+    tay
+    beq clear_uploads_done
+clear_uploads_next:
+    dey
+    dey
+    tyx
+    lda.l snes_background_storage+SNES_BG_UPLOADS,x
+    tax
+    sep #$20
+    lda #0
+    sta.l snes_background_storage+SNES_BG_PENDING,x
+    rep #$20
+    cpy #0
+    bne clear_uploads_next
+    lda #0
+    sta.l snes_background_storage+SNES_BG_UPLOAD_COUNT
+clear_uploads_done:
+    ply
+    plx
     plp
     rtl
 .ends
