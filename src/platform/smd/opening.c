@@ -18,6 +18,16 @@ static DeceptusU16 sequence;
 #define SMD_PACING_MAX_TICKS 3
 #endif
 static DeceptusPacing pacing;
+/* ticks of the next picture already run while this one waited for the vertical blank (runAheadTicks),
+   the longest a recent tick took in scan lines, a room change one of them started, which waits
+   until this picture has been sent, and the new room's first picture after such a change, which
+   runs no ticks. */
+static DeceptusU8 ticks_ahead, load_pending, loaded_ahead;
+static DeceptusU16 tick_lines;
+/* a tick starts ahead only with this many scan lines to spare after the longest recent tick: one
+   that runs into the vertical blank makes the picture wait a whole display frame longer. */
+#define TICK_LINES_SPARE 24
+#define TICK_LINES_FIRST 160
 volatile DeceptusU16 smd_opening_packets[2][56];
 static volatile DeceptusU16* smd_opening_debug = smd_opening_packets[0];
 static DeceptusU8 packet_slot;
@@ -179,6 +189,57 @@ static void debugWrite(DeceptusU16 buttons, DeceptusU8 blank)
    smd_opening_debug[2] = sequence;
 }
 
+#ifndef DECEPTUS_PACING_LOCKED
+/* scan lines left before the vertical blank the picture waits for: the next one, or after a whole
+   display frame when the blank has already begun. */
+static DeceptusU16 linesBeforeBlank(void)
+{
+   DeceptusU16 line;
+   line = GET_VCOUNTER;
+   if (GET_VDP_STATUS(VDP_VBLANK_FLAG) || (line >= 224))
+   {
+      return 224;
+   }
+   return 224 - line;
+}
+
+/* the 68000 would sit idle until the vertical blank, so the next picture's first ticks run now, as
+   many as the pacing gives that picture for certain (one more display frame than this picture has
+   taken so far) and as fit before the blank. the ticks do not touch video memory, and the next
+   picture shows the same state as if they ran after this one was sent. a room change waits. */
+static void runAheadTicks(DeceptusU32 previous_vblank)
+{
+   DeceptusU32 start;
+   DeceptusU16 owed, before, after;
+   start = vtimer;
+   owed = (DeceptusU16)(start - previous_vblank) + 1;
+   if (owed > SMD_PACING_MAX_TICKS)
+   {
+      owed = SMD_PACING_MAX_TICKS;
+   }
+   while ((ticks_ahead < owed) && !load_pending)
+   {
+      before = linesBeforeBlank();
+      if ((vtimer != start) || (before < tick_lines + TICK_LINES_SPARE))
+      {
+         return;
+      }
+      load_pending = deceptusAdventureTick(&adventure, speedReportTick(&adventure, inputRead()));
+      ++ticks_ahead;
+      after = linesBeforeBlank();
+      if ((vtimer == start) && (after < before))
+      {
+         /* the longest recent tick, forgotten slowly. */
+         tick_lines -= tick_lines >> 3;
+         if (before - after > tick_lines)
+         {
+            tick_lines = before - after;
+         }
+      }
+   }
+}
+#endif
+
 int main(bool hard_reset)
 {
    DeceptusU32 previous_vblank;
@@ -205,6 +266,7 @@ int main(bool hard_reset)
    audioStart(0);
    previous_vblank = vtimer - 1;
    room_loaded = 0;
+   tick_lines = TICK_LINES_FIRST;
    while (1)
    {
       /* a room load is not made up for. */
@@ -219,6 +281,22 @@ int main(bool hard_reset)
       previous_vblank = vtimer;
       room_loaded = 0;
       buttons = inputRead();
+      if (loaded_ahead)
+      {
+         loaded_ahead = 0;
+         ticks = 0;
+         room_loaded = 1;
+      }
+      if (ticks_ahead >= ticks)
+      {
+         ticks_ahead -= ticks;
+         ticks = 0;
+      }
+      else
+      {
+         ticks -= ticks_ahead;
+         ticks_ahead = 0;
+      }
       while (ticks)
       {
          --ticks;
@@ -226,6 +304,7 @@ int main(bool hard_reset)
          {
             videoLoad();
             deceptusPacingReset(&pacing);
+            tick_lines = TICK_LINES_FIRST;
             room_loaded = 1;
             break;
          }
@@ -243,6 +322,14 @@ int main(bool hard_reset)
       blank =
          smd_background_full || smd_sprite_blank || smd_background_dma_bytes + smd_sprite_upload_bytes + (smd_ui_dirty ? 4096 : 0) > 5500;
       debugWrite(buttons, blank);
+#ifndef DECEPTUS_PACING_LOCKED
+      /* tick-locked builds keep one tick per picture: their route replay changes the buttons
+         between the ticks. */
+      if (!room_loaded && !blank)
+      {
+         runAheadTicks(previous_vblank);
+      }
+#endif
       audioTransfersBegin();
       SYS_doVBlankProcess();
       if (blank)
@@ -260,6 +347,18 @@ int main(bool hard_reset)
       }
       audioTransfersEnd();
       VDP_setEnable(TRUE);
+      if (load_pending)
+      {
+         /* the room change a tick ahead started: the new room's first picture comes next, with no
+            further ticks, as when a tick in the loop above changes the room. */
+         load_pending = 0;
+         videoLoad();
+         deceptusPacingReset(&pacing);
+         tick_lines = TICK_LINES_FIRST;
+         ticks_ahead = 0;
+         loaded_ahead = 1;
+         room_loaded = 1;
+      }
    }
    return 0;
 }

@@ -563,6 +563,47 @@ Real game speed (`python tools/speed_report.py --system smd`), before and after:
 | 25 Crypt | 81.9% | 83.9% |
 | Whole route | 84.2% | 86.5% |
 
+### Ticks while waiting for the vertical blank
+
+A picture can only be sent to video memory in the vertical blank, so once it is prepared the 68000
+waited for the blank: 110 to 160 scan lines a picture on average in the slow rooms, and a whole
+display frame when the preparation ended just after a blank had begun. The game ticks of the next
+picture do not touch video memory, so they now run in that wait (`runAheadTicks` in `opening.c`):
+as many as the pacing gives the next picture for certain (one more display frame than this
+picture has taken so far, at most three), and only while the longest recent tick fits before the
+blank with 24 lines to spare. The next picture then runs only the ticks still owed. The game keeps
+real time: no tick runs before the pacing owes it to the next picture. A room change that a tick
+ahead starts waits until the current picture has been sent, and the new room's first picture
+follows as before.
+
+Tick-locked builds keep one tick per picture (their route replay changes the buttons between
+ticks), so the locked pictures are unchanged (0 differences over 18,241 pictures). The speed
+report replays the route's buttons tick by tick with the ticks ahead running and reaches all 56
+checkpoints with the expected rooms, health, inventory and flags.
+
+Real game speed (`python tools/speed_report.py --system smd`), after the assembler scroll loads
+and after this change:
+
+| Room | Before | After |
+| --- | ---: | ---: |
+| 2 Crossroads | 87.2% | 89.6% |
+| 6 Main Hall | 82.8% | 85.4% |
+| 7 Altar | 77.2% | 78.9% |
+| 8 Clockwork Antechamber | 81.9% | 85.6% |
+| 9 Loop | 82.5% | 86.0% |
+| 10 Sewers | 72.9% | 76.4% |
+| 11 Fool's Ledge | 87.2% | 88.7% |
+| 13 Sealed Cells | 86.5% | 89.2% |
+| 14 Flooded Chamber | 89.2% | 91.0% |
+| 19 Skull Room | 92.0% | 93.4% |
+| 20 Cannon Fodder | 83.7% | 87.0% |
+| 22 Mausoleum | 70.8% | 71.1% |
+| 24 Owl Shrine | 89.8% | 92.0% |
+| 25 Crypt | 83.9% | 87.3% |
+| Whole route | 86.5% | 88.6% |
+
+The Mausoleum gains least: its rope makes a tick cost about 130 lines, which rarely fits.
+
 ## Retained small prototype
 
 ```powershell
