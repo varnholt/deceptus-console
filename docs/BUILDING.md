@@ -24,6 +24,19 @@ For the verified Windows tool locations:
 python tools/build_gba.py --scene tutorial --clang C:/build_utils/llvm/bin/clang.exe --linker C:/build_utils/llvm/bin/ld.lld.exe --objcopy C:/build_utils/llvm/bin/llvm-objcopy.exe
 ```
 
+The Mega Drive build requires SGDK, installed by the project bootstrap or
+selected with `--sdk`, and Clang on the build machine: the build runs the song
+player there and stores the opening's music as the outputs it plays
+(`tools/song_streams.py`, see [MEGA_DRIVE.md](MEGA_DRIVE.md)). Clang is taken
+from the path; pass `--clang` to select another one, as for the GBA:
+
+```powershell
+python tools/build_smd.py --scene tutorial --clang C:/build_utils/llvm/bin/clang.exe
+```
+
+`tools/build_consoles.py`, `tools/speed_report.py` and `deceptus.py` pass their
+Clang (`--clang`, or `llvm_bin` in `deceptus.local.json`) on to the Mega Drive build.
+
 Pass `--data D:/other/deceptus_engine/data` to select another source checkout.
 The tutorial build generates twenty-six rooms, UI resources, water clips and
 native definitions before compiling the freestanding C engine and GBA backend.

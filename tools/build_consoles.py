@@ -40,7 +40,7 @@ def build_target(target, data, sdk, clang, linker, objcopy, smd_sdk=None):
         coverage = 'opening adventure; not a complete-game claim'
     elif target == 'smd':
         command = [sys.executable, ROOT/'tools/build_smd.py','--scene','tutorial','--data',data,
-                   '--sdk',smd_sdk or ROOT/'.tools/sgdk','--assets-dir',ROOT/'assets/generated/smd-opening','--reuse-assets']
+                   '--sdk',smd_sdk or ROOT/'.tools/sgdk','--assets-dir',ROOT/'assets/generated/smd-opening','--reuse-assets','--clang',clang]
         rom = ROOT/'build/smd/deceptus-tutorial.bin'
         coverage = 'experimental opening adventure; performance below target; not a complete-game claim'
     else:

@@ -89,7 +89,7 @@ def build(system, locked, settings, log, reuse_assets=False):
         program = folder / 'deceptus-tutorial.sfc'
     elif system == 'smd':
         command = [*python, ROOT / 'tools/build_smd.py', '--scene', 'tutorial', '--data', data, '--sdk', settings['sgdk'],
-                   '--output-dir', folder]
+                   '--output-dir', folder, '--clang', settings['llvm'][0]]
         program = folder / 'deceptus-tutorial.bin'
     elif system in ('a500', 'a1200'):
         command = [*python, ROOT / 'tools/build_amiga.py', '--sdk', settings['amiga_sdk'], '--data', data,
