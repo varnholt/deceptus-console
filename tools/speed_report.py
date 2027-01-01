@@ -226,6 +226,35 @@ class HiddenDesktop:
             raise OSError(ctypes.get_last_error(), 'CreateProcessW failed')
         return info
 
+    def screenshot(self, path):
+        """saves what the started program's window shows, to see why it did not finish."""
+        from PIL import Image
+        gdi32 = ctypes.WinDLL('gdi32')
+        windows = []
+        callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(
+            lambda window, _: windows.append(window) or True)
+        self.user32.EnumDesktopWindows.argtypes = [wintypes.HANDLE, type(callback), wintypes.LPARAM]
+        self.user32.EnumDesktopWindows(self.desktop, callback, 0)
+        for window in windows:
+            rectangle = wintypes.RECT()
+            self.user32.GetClientRect(window, ctypes.byref(rectangle))
+            width, height = rectangle.right, rectangle.bottom
+            if not self.user32.IsWindowVisible(window) or width < 64 or height < 64:
+                continue
+            screen = self.user32.GetDC(window)
+            memory = gdi32.CreateCompatibleDC(screen)
+            bitmap = gdi32.CreateCompatibleBitmap(screen, width, height)
+            gdi32.SelectObject(memory, bitmap)
+            self.user32.PrintWindow(window, memory, 3)
+            header = struct.pack('<IiiHHIIiiII', 40, width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
+            pixels = ctypes.create_string_buffer(width * height * 4)
+            gdi32.GetDIBits(memory, bitmap, 0, height, pixels, ctypes.create_string_buffer(header, 44), 0)
+            Image.frombuffer('RGBA', (width, height), pixels, 'raw', 'BGRA', 0, 1).convert('RGB').save(path)
+            gdi32.DeleteObject(bitmap)
+            gdi32.DeleteDC(memory)
+            self.user32.ReleaseDC(window, screen)
+            return
+
     def stop(self, info):
         """ends only the process this started."""
         self.kernel32.TerminateProcess(info.hProcess, 1)
@@ -252,8 +281,12 @@ def amiga_config(system, folder, settings):
     (the game times its music with them) but plays nothing."""
     drive = folder / 'drive'
     (drive / 's').mkdir(parents=True, exist_ok=True)
-    # the second line tells a program that ended without a report from one that still runs.
-    (drive / 's/startup-sequence').write_bytes(b'FailAt 1000\nBuild:deceptus-amiga.exe\nEcho >Build:ended.txt "ended"\n')
+    script = b'Build:deceptus-amiga.exe\n'
+    if system == 'a1200':
+        # Kickstart 3.1's shell has FailAt and Echo built in (1.3's has not): the file tells a program that
+        # ended without a report from one that still runs.
+        script = b'FailAt 1000\n' + script + b'Echo >Build:ended.txt "ended"\n'
+    (drive / 's/startup-sequence').write_bytes(script)
     # the machine first: a quickstart line resets every setting before it.
     if system == 'a500':
         # 1 MiB of slow RAM instead of 512 KiB: the 60 Hz content and the route do not fit a stock A500.
@@ -288,6 +321,9 @@ def run_amiga(system, program, settings):
     process = desktop.start([emulator, '-f', amiga_config(system, folder, settings)], folder)
     try:
         payload = wait_for_file(report_file, AMIGA_TIMEOUT, system, folder / 'ended.txt')
+    except RuntimeError:
+        desktop.screenshot(folder / 'failure.png')
+        raise
     finally:
         desktop.stop(process)
     report = find_report(payload)
@@ -315,6 +351,9 @@ def run_dos(program):
     process = desktop.start([dosbox, '-silent', '-fastlaunch', '-nopromptfolder', '-conf', config_path], dosbox.parent)
     try:
         payload = wait_for_file(report_file, DOS_TIMEOUT, 'dos')
+    except RuntimeError:
+        desktop.screenshot(folder / 'failure.png')
+        raise
     finally:
         desktop.stop(process)
     report = find_report(payload)
