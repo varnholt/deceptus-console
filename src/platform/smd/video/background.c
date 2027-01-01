@@ -77,7 +77,6 @@ const DeceptusU8* smdTileCursorCell(void* cursor, const SmdRomBlob* blob, Decept
 static const SmdStage* stage;
 static DeceptusU16 source_flags;
 static DeceptusI16 scroll_x, scroll_y;
-static DeceptusU32 tile_buffer[8];
 /* a fast clip (one the converter gave a table of its cells' unpacked tiles) gives each of its cells
    a pattern number of its own above the room's patterns, so the cell keeps one video memory slot
    whose tile is rewritten from ROM when the frame changes; clip_base is the first such number per
@@ -1331,11 +1330,10 @@ void smdBackgroundCommit(void)
          }
          else
          {
-            if (!smdDecodeBlock(&stage->patterns, work.resident[slot], (DeceptusU8*)tile_buffer))
+            if (!smdUnpackTiles(&stage->patterns, work.resident[slot], slot))
             {
                return;
             }
-            smdWriteTiles(tile_buffer, slot, 1);
          }
       }
       work.pending[slot] &= (DeceptusU8)~SLOT_PENDING;

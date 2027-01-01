@@ -56,7 +56,6 @@ static DeceptusU16 smd_obj_request_count, smd_obj_count;
 static DeceptusU8 smd_sprite_overflow, smd_sprite_room_load, smd_sprite_blank;
 static DeceptusU8 smd_sprite_initialized;
 static DeceptusU16 smd_sprite_upload_bytes;
-static DeceptusU32 smd_sprite_buffer[32];
 
 /* the inventory's item picture is drawn above the menu's high-priority tiles; the other sprites
  * stay below high-priority tiles. */
@@ -805,11 +804,10 @@ static void smdSpritesPreload(void)
       }
       else
       {
-         if (!smdDecodeBlock(&smd_sprite_resources[slot->resource].graphics, slot->piece, (DeceptusU8*)smd_sprite_buffer))
+         if (!smdUnpackTiles(&smd_sprite_resources[slot->resource].graphics, slot->piece, smdObjTile(index)))
          {
             return;
          }
-         smdWriteTiles(smd_sprite_buffer, smdObjTile(index), 4);
       }
       slot->pending = 0;
       --smd_obj_pending_count;

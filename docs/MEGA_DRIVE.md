@@ -604,6 +604,15 @@ and after this change:
 
 The Mausoleum gains least: its rope makes a tick cost about 130 lines, which rarely fits.
 
+### Unpacking straight into video memory
+
+Background tiles and sprite pieces are stored as byte runs. Each one was unpacked into a buffer in
+RAM and then copied to video memory, about 8.7 scan lines per background tile. They are now
+unpacked straight to the video data port, a word at a time (`smdUnpackTiles` in
+`video/graphics_io.c`), with the same checks on the runs; the two RAM buffers are gone. Pictures
+unchanged (0 differences over 18,241 pictures); the route went from 88.6% to 89.2% real game speed
+(`python tools/speed_report.py --system smd`), with every slow room up by 0.5 to 1.2 points.
+
 ## Retained small prototype
 
 ```powershell
