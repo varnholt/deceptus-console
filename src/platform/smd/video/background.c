@@ -1254,6 +1254,8 @@ void smdBackgroundCommit(void)
    for (plane = 0; plane < 2; ++plane)
    {
       base = plane ? 0xc000 : 0xe000;
+      /* the column of the plane before went up with an auto-increment of a row. */
+      VDP_setAutoInc(2);
       /* walk the set bits of each dirty word instead of testing all 32 rows: testing a row by its
          bit cost about 150 cycles, so a still screen spent close to 10,000 cycles finding nothing. */
       for (half = 0; half < 2; ++half)
@@ -1263,12 +1265,10 @@ void smdBackgroundCommit(void)
          {
             if (rows & 1)
             {
-               DMA_doDma(
-                  DMA_VRAM,
+               smdWriteWords(
                   &work.maps[plane][row * 64 + work.row_left[plane][row]],
                   base + row * 128 + work.row_left[plane][row] * 2,
-                  work.row_right[plane][row] - work.row_left[plane][row] + 1,
-                  2
+                  work.row_right[plane][row] - work.row_left[plane][row] + 1
                );
             }
          }

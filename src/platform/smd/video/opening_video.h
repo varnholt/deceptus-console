@@ -26,6 +26,8 @@ DeceptusU8 smdDecodeBlock(const SmdRomBlob* blob, DeceptusU16 block, DeceptusU8*
 DeceptusU8 smdUnpackTiles(const SmdRomBlob* blob, DeceptusU16 block, DeceptusU16 tile);
 /* count tiles from data into video memory from tile on, written through the data port. */
 void smdWriteTiles(const DeceptusU32* data, DeceptusU16 tile, DeceptusU16 count);
+/* count words from data to video memory from address on, by the 68000; the auto-increment must be 2. */
+void smdWriteWords(const DeceptusU16* data, DeceptusU16 address, DeceptusU16 count);
 const DeceptusU8* smdCell(const SmdRomBlob* blob, DeceptusU16 row, DeceptusU16 column);
 void smdBackgroundLoad(DeceptusU8 room);
 void smdBackgroundSetFlags(DeceptusU16 flags);

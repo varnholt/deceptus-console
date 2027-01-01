@@ -799,6 +799,16 @@ four outputs. Pictures unchanged (0 differences over 18,241 pictures).
 | 20 Cannon Fodder | 93.4% | 94.8% |
 | Whole route | 95.4% | 96.1% |
 
+### Map rows written by the 68000
+
+Each changed row of a background map went to video memory with its own DMA. Setting one up, with
+the sound CPU's bus hand-over around it, costs about as much as the 68000 writing a whole window
+row itself, and a stepping clip changes many short rows. The rows are now written straight to the
+data port (`smdWriteWords` in `video/graphics_io.c`, from `smdBackgroundCommit`), two cells to a
+write; the one column per plane keeps its DMA. Pictures unchanged (0 differences over 18,241
+pictures). A small gain: the Altar went from 91.1% to 91.9%, the Main Hall from 95.8% to 95.6%
+within noise, and the route from 96.1% to 96.2%.
+
 ## Retained small prototype
 
 ```powershell

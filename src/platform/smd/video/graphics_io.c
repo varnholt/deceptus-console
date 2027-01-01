@@ -361,6 +361,28 @@ DeceptusU8 smdUnpackTiles(const SmdRomBlob* blob, DeceptusU16 block, DeceptusU16
    return 1;
 }
 
+/* a map row's cells, written by the 68000: a DMA's register set-up and the sound CPU's bus hand-over
+   around it cost about as much as writing a whole window row. the caller has set the auto-increment
+   to 2. */
+void smdWriteWords(const DeceptusU16* data, DeceptusU16 address, DeceptusU16 count)
+{
+   volatile DeceptusU32* port;
+   const DeceptusU32* pairs;
+   DeceptusU16 left;
+   port = (volatile DeceptusU32*)VDP_DATA_PORT;
+   *(volatile DeceptusU32*)VDP_CTRL_PORT = 0x40000000UL | ((DeceptusU32)(address & 0x3fff) << 16) | (address >> 14);
+   /* two cells to a long write; the 68000 reads a long from any even address. */
+   pairs = (const DeceptusU32*)data;
+   for (left = count >> 1; left; --left)
+   {
+      *port = *pairs++;
+   }
+   if (count & 1)
+   {
+      *(volatile DeceptusU16*)port = *(const DeceptusU16*)pairs;
+   }
+}
+
 /* a DMA of one tile cost about 800 cycles in register set-up and checks, more than the 68000 takes
    to write the tile's eight long words to the data port itself. */
 void smdWriteTiles(const DeceptusU32* data, DeceptusU16 tile, DeceptusU16 count)
