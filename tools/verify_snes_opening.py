@@ -87,7 +87,24 @@ def retro_buttons(buttons):
     return [button for flag, button in mapping.items() if buttons & flag]
 
 
+def require_locked_cartridge(rom):
+    """The replay compares the cartridge tick by tick, so it needs one tick per picture. A cartridge
+    built without DECEPTUS_PACING_LOCKED=1 runs in real time and drifts from the first input on."""
+    metadata = Path(rom).parent / 'build.json'
+    if not metadata.is_file():
+        return
+    information = json.loads(metadata.read_text())
+    if information.get('sha256') != hashlib.sha256(Path(rom).read_bytes()).hexdigest():
+        return
+    if information.get('pacing_locked') is False:
+        raise SystemExit(f'{rom} runs in real time; the route check needs a cartridge built with '
+                         'DECEPTUS_PACING_LOCKED=1 (python deceptus.py verify snes builds one into '
+                         'build/snes-verify)')
+
+
 def verify(core=None, rom=None, route_path=ROUTE, clang='clang', milestone='full'):
+    if core:
+        require_locked_cartridge(rom)
     route = json.loads(Path(route_path).read_text())
     checkpoints = {point['step']: point for point in route['checkpoints']}
     last_step = (next(point['step'] for point in route['checkpoints'] if point['expected']['room'] == 1)
