@@ -227,12 +227,16 @@ extern char SOUNDBANK__;
 static const u16 track_modules[SNES_MUSIC_TRACK_COUNT] = SNES_MUSIC_MODULES;
 /* the track snesmod plays; it follows the game's. */
 static DeceptusU8 music_track;
+/* the module in the sound processor's memory. uploading one keeps this cpu busy for most of a
+ * second, so a track that plays the module already there only restarts it. */
+static u16 loaded_module;
 
 /* loads a module and, after it, the effects: they are its first module's samples, kept above the song. */
 static void loadModule(u16 module)
 {
    DeceptusU16 effect;
    spcLoad(module);
+   loaded_module = module;
    for (effect = 0; effect < SNES_EFFECT_COUNT; ++effect)
    {
       spcLoadEffect(effect);
@@ -263,7 +267,10 @@ static void followMusic(void)
    spcStop();
    if (track != 0)
    {
-      loadModule(track_modules[track]);
+      if (track_modules[track] != loaded_module)
+      {
+         loadModule(track_modules[track]);
+      }
       spcPlay(0);
    }
 }
