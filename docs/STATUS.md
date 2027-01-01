@@ -1,15 +1,15 @@
 # Current status
 
-Updated 30 December 2026.
+Updated 1 January 2027.
 
 ## Targets
 
 | Target | Opening | Speed | Audio |
 | --- | --- | --- | --- |
-| GBA | All 26 rooms, route passes | 60 fps | Music and sound effects |
+| GBA | All 26 rooms, route passes | 59.2 pictures per second; 99.9% game speed over the route, every room at 99.9% or more except Cannon Fodder (99.2%) | Music and sound effects |
 | Amiga 500 | All 26 rooms | about 24.8 of 25 pictures per second over the route | Music and sound effects |
 | Amiga 1200 | All 26 rooms | about 49.7 of 50 over the route | Music and sound effects |
-| SNES (SA-1 cartridge) | All 26 rooms, route passes | a steady 30 fps in the first room, full game speed | Music and sound effects |
+| SNES (SA-1 cartridge) | All 26 rooms, route passes | 26.1 pictures per second; 96.7% game speed over the route; slowest rooms Sewers 87.3%, Crypt 89.8%, Flooded Chamber 91.0%, Mausoleum 91.4%, Altar 93.7% | Music and sound effects |
 | Mega Drive | All 26 rooms, route passes | about 43 pictures and 60 ticks per second in the first room (full game speed); 88.6% game speed over the whole route | Music and sound effects |
 | MS-DOS (486DX/33, VGA) | All 26 rooms, route passes | 35 of 35 pictures per second in every room on the route, no late picture (DOSBox-X as a 486DX/33) | Sound Blaster music and sound cues; silent without a card |
 | Native host | Shared simulation, small preview, engine and converter tests | | |
@@ -17,7 +17,8 @@ Updated 30 December 2026.
 "Route passes" means the 56-checkpoint normal-input route from New Game to the sword
 attack replays tick for tick against the native C simulation (`python deceptus.py verify
 gba`, `snes`, `smd`, `dos`; the DOS check runs in DOSBox-X on Windows only). The Amiga route is replayed with local WinUAE harnesses only; there
-is no Amiga verifier in the repository yet. The SNES and Mega Drive figures are measured in the README clips
+is no Amiga verifier in the repository yet. The GBA and SNES speed figures come from `python tools/speed_report.py` (1 January 2027). The
+Mega Drive figures are measured in the README clips
 (`tools/capture_showcase.py`, December 26; the Mega Drive clip December 30). The Mega Drive's whole-route
 figure is the real game speed that `python tools/speed_report.py --system smd` measures over the route
 at the cartridge's own pacing, leaving out the black picture of each room load ([Mega Drive](MEGA_DRIVE.md)).
@@ -42,7 +43,9 @@ or better, measured as the share of late pictures per room; the worst room decid
   the rope room (22), room 19 and scroll paint
   ([details](AMIGA.md#where-the-a500-is-still-late)).
 - Amiga 1200: done.
-- SNES: full speed in the first room on the SA-1 cartridge; other rooms still need work (#13).
+- SNES: 96.7% game speed over the route on the SA-1 cartridge; the busiest rooms still drop ticks (#13).
+  In most of them the SA-1 takes too long to stream background cells and prepare sprites; in the
+  Crypt, sprite tiles need a vblank of their own.
 - Mega Drive: below target; busy rooms still take more than three display frames per picture (#12).
 - MS-DOS: done in DOSBox-X as a 486DX/33 (35 pictures a second, no late picture); not tried on a real PC.
 
