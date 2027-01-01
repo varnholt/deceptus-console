@@ -33,6 +33,7 @@ static SnesObjRequest snes_obj_requests[SNES_OBJ_REQUESTS];
 static DeceptusU16 snes_obj_active_resources[SNES_OBJ_REQUESTS];
 SnesObjSlot snes_obj_slots[SNES_OBJ_PIECES];
 typedef char SnesObjSlotSize[(sizeof(SnesObjSlot) == 8) ? 1 : -1];
+typedef char SnesObjPiecesPowerOfTwo[((SNES_OBJ_PIECES & (SNES_OBJ_PIECES - 1)) == 0) ? 1 : -1];
 /* the resource lists are walked by snesObjDrawResource in sprites_draw.asm. */
 DeceptusU8 snes_obj_heads[SNES_SPRITE_RESOURCE_COUNT];
 static DeceptusU8 snes_obj_epochs[SNES_SPRITE_RESOURCE_COUNT];
@@ -108,7 +109,7 @@ static DeceptusU16 snesObjTile(DeceptusU16 slot)
  * lookup repeats here unchanged. */
 DeceptusU16 snesObjSlotFor(DeceptusU16 resource, DeceptusU16 piece)
 {
-   DeceptusU16 index;
+   DeceptusU16 index, searched;
    DeceptusU8 link, previous;
    SnesObjSlot* slot;
    for (link = snes_obj_heads[resource]; link; link = slot->next)
@@ -126,15 +127,25 @@ DeceptusU16 snesObjSlotFor(DeceptusU16 resource, DeceptusU16 piece)
    }
    else
    {
-      for (index = snes_obj_free_cursor; index < SNES_OBJ_PIECES; ++index)
+      /* round the slots from where the last piece went: the pieces loaded longest ago go first, and
+       * pieces loaded together take neighbouring slots, whose tiles go up in one transfer. */
+      for (searched = 0; searched < SNES_OBJ_PIECES; ++searched)
       {
+         index = (snes_obj_free_cursor + searched) & (SNES_OBJ_PIECES - 1);
          slot = &snes_obj_slots[index];
          if (!slot->used && !slot->held)
          {
             break;
          }
       }
-      snes_obj_free_cursor = index < SNES_OBJ_PIECES ? index + 1 : SNES_OBJ_PIECES;
+      if (searched < SNES_OBJ_PIECES)
+      {
+         snes_obj_free_cursor = (index + 1) & (SNES_OBJ_PIECES - 1);
+      }
+      else
+      {
+         index = SNES_OBJ_PIECES;
+      }
    }
    if (index >= SNES_OBJ_PIECES)
    {
@@ -658,7 +669,6 @@ void snesSpritesPrepare(const DeceptusAdventure* game, const DeceptusFrame* fram
    SNES_OBJ_PROFILE(1);
    snes_obj_request_count = snes_obj_count = snes_obj_palette_count = 0;
    snes_sprite_overflow = snes_sprite_blank = 0;
-   snes_obj_free_cursor = 0;
    snes_obj_oam_entries = snes_obj_shown;
    snesObjBegin();
    SNES_OBJ_PROFILE(2);
