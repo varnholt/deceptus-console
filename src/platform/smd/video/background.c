@@ -45,6 +45,35 @@ typedef struct SmdBackgroundWork
 } SmdBackgroundWork;
 
 static SmdBackgroundWork work;
+
+/* the scroll loops in scroll_cells.S, and the functions of this file they call for their rare cases. */
+void smdScrollColumn(
+   DeceptusU16* map,
+   void* cursors,
+   const SmdRomBlob* blob,
+   const DeceptusU16* hash,
+   const DeceptusU16* resident,
+   DeceptusU16* references,
+   DeceptusU16 x,
+   DeceptusU16 top,
+   DeceptusU16 count,
+   DeceptusU16 rows,
+   DeceptusU16 pattern_count
+);
+DeceptusU8 smdScrollRow(
+   DeceptusU16* map,
+   void* run,
+   DeceptusU16 x,
+   DeceptusU16 count,
+   DeceptusU16 skip,
+   const DeceptusU16* hash,
+   const DeceptusU16* resident,
+   DeceptusU16* references,
+   DeceptusU16 pattern_count
+);
+DeceptusU16 smdTileAcquire(DeceptusU16 pattern);
+DeceptusU16 smdTileAcquireMissing(DeceptusU16 pattern);
+const DeceptusU8* smdTileCursorCell(void* cursor, const SmdRomBlob* blob, DeceptusU16 row, DeceptusU16 column);
 static const SmdStage* stage;
 static DeceptusU16 source_flags;
 static DeceptusI16 scroll_x, scroll_y;
@@ -287,7 +316,7 @@ static DeceptusU16 acquire(DeceptusU16 pattern)
 
 /* acquire for a cell a scroll brings in. most of its patterns are resident, so their probe, as
    hashFind makes it, runs here without acquire's call and checks; a pattern that needs a slot, and
-   a pattern out of range, go through acquire. */
+   a pattern out of range, go through acquire. scroll_cells.S makes the same steps. */
 static DeceptusU16 acquireCell(DeceptusU16 pattern)
 {
    const DeceptusU16 *slots, *resident;
@@ -473,6 +502,21 @@ static const DeceptusU8* cursorCell(SmdRowCursor* cursor, const SmdRomBlob* blob
    return 0;
 }
 
+DeceptusU16 smdTileAcquire(DeceptusU16 pattern)
+{
+   return acquire(pattern);
+}
+
+DeceptusU16 smdTileAcquireMissing(DeceptusU16 pattern)
+{
+   return acquireMissing(pattern);
+}
+
+const DeceptusU8* smdTileCursorCell(void* cursor, const SmdRomBlob* blob, DeceptusU16 row, DeceptusU16 column)
+{
+   return cursorCell((SmdRowCursor*)cursor, blob, row, column);
+}
+
 /* loadCell for a cell of the window's edge column, through that edge's cursor in the cell's row. */
 static void loadEdgeCell(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y, DeceptusU8 edge)
 {
@@ -508,18 +552,14 @@ static DeceptusU8 columnHasClip(DeceptusU8 plane, DeceptusI16 x)
 }
 
 /* the window's new edge column, as loadEdgeCell loads it cell by cell: the checks that hold for
-   the whole column are made once, a cell in the cursor's run is read in place, and a resident
-   pattern is found without acquire's call. a column a clip touches, one outside the room or one
-   that cannot go up as the plane's column keeps the per-cell path. */
+   the whole column are made once, and smdScrollColumn (scroll_cells.S) loads the cells. a column a
+   clip touches, one outside the room or one that cannot go up as the plane's column keeps the
+   per-cell path. */
 static void loadEdgeColumn(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 top, DeceptusU8 edge)
 {
    const SmdRomBlob* blob;
-   SmdRowCursor* cursor;
-   DeceptusU16* map;
-   const DeceptusU8 *run, *cell;
    DeceptusI16 y;
-   DeceptusU16 row, rows, column, offset, count;
-   DeceptusU8 code;
+   DeceptusU16 column;
    blob = plane ? &stage->foreground : &stage->background;
    column = x & 63;
    if ((x < 0) || (x >= stage->columns) || (x >= blob->block_bytes / 4) || (blob->unit_bytes != 4) || (stage->rows > blob->blocks) ||
@@ -532,41 +572,19 @@ static void loadEdgeColumn(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 top, Dec
       return;
    }
    work.dirty_column[plane] = (DeceptusU8)column;
-   map = work.maps[plane] + column;
-   rows = stage->rows;
-   for (y = top; y < top + WORLD_HEIGHT; ++y)
-   {
-      row = (DeceptusU16)y;
-      offset = (row & 31) << 6;
-      /* rows above and below the room are empty; acquire(0) is slot 0. */
-      if (row >= rows)
-      {
-         map[offset] = 0;
-         continue;
-      }
-      cursor = &work.edges[plane][row & 31][edge];
-      cell = 0;
-      if ((cursor->row_plus_one == row + 1) && ((DeceptusU16)x >= cursor->first))
-      {
-         run = cursor->run;
-         code = *run;
-         count = (code < 128) ? code + 1 : code - 127;
-         if ((DeceptusU16)x - cursor->first < count)
-         {
-            cell = run + 1 + ((code < 128) ? ((DeceptusU16)x - cursor->first) * 4 : 0);
-         }
-      }
-      if (!cell)
-      {
-         cell = cursorCell(cursor, blob, row, (DeceptusU16)x);
-         if (!cell)
-         {
-            smd_background_error = 1;
-            continue;
-         }
-      }
-      map[offset] = acquireCell(((DeceptusU16)cell[0] << 8) | cell[1]) | (((DeceptusU16)cell[2] << 8) | cell[3]);
-   }
+   smdScrollColumn(
+      work.maps[plane] + column,
+      &work.edges[plane][0][edge],
+      blob,
+      work.hash_slots,
+      work.resident,
+      work.references,
+      (DeceptusU16)x,
+      (DeceptusU16)top,
+      WORLD_HEIGHT,
+      stage->rows,
+      stage->pattern_count
+   );
 }
 
 /* releaseCell for every cell of a window column, top to bottom. */
@@ -938,7 +956,44 @@ static void loadRow(DeceptusU8 plane, DeceptusI16 y, DeceptusI16 left, DeceptusI
    map = work.maps[plane] + (index << 6);
    lowest = 63;
    highest = 0;
-   for (x = left; x < left + WORLD_WIDTH; ++x)
+   /* without a clip, the cells inside the room go through smdScrollRow; those outside it are empty. */
+   x = left;
+   if (!clips && (inside_left < inside_right))
+   {
+      if (!smdScrollRow(
+             map,
+             &run,
+             (DeceptusU16)inside_left,
+             (DeceptusU16)(inside_right - inside_left),
+             (DeceptusU16)skip,
+             work.hash_slots,
+             work.resident,
+             work.references,
+             stage->pattern_count
+          ))
+      {
+         smd_graphics_error = smd_background_error = 1;
+         return;
+      }
+   }
+   if (!clips)
+   {
+      for (x = left; x < left + WORLD_WIDTH; ++x)
+      {
+         if (x == skip)
+         {
+            continue;
+         }
+         column = x & 63;
+         if ((x < inside_left) || (x >= inside_right))
+         {
+            map[column] = 0;
+         }
+         lowest = (column < lowest) ? column : lowest;
+         highest = (column > highest) ? column : highest;
+      }
+   }
+   for (; x < left + WORLD_WIDTH; ++x)
    {
       column = x & 63;
       if ((x < inside_left) || (x >= inside_right))
