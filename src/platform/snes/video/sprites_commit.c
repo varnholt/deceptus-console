@@ -23,7 +23,7 @@ void snesSpritesInitVideo(void)
 void snesSpritesUploadTiles(DeceptusU8 index)
 {
    SnesSpriteStaging* staging;
-   DeceptusU16 first, count;
+   DeceptusU16 first, count, eighths;
    staging = stagingAt(index);
    if (staging->blank)
    {
@@ -35,10 +35,13 @@ void snesSpritesUploadTiles(DeceptusU8 index)
    }
    for (first = 0; first < staging->tile_dma_count; first += count)
    {
-      count = staging->tile_dma_count - first;
-      if (count > SNES_PRELOAD_PIECES * 2)
+      count = 1;
+      eighths = snesTransferEighths(staging->tile_dma[first].bytes);
+      while ((first + count < staging->tile_dma_count) &&
+             (eighths + snesTransferEighths(staging->tile_dma[first + count].bytes) <= SNES_PRELOAD_EIGHTHS))
       {
-         count = SNES_PRELOAD_PIECES * 2;
+         eighths += snesTransferEighths(staging->tile_dma[first + count].bytes);
+         ++count;
       }
       if (!staging->forced_blank)
       {
@@ -47,13 +50,14 @@ void snesSpritesUploadTiles(DeceptusU8 index)
       snesVramRunDma(&staging->tile_dma[first], count);
    }
    staging->tile_dma_count = 0;
+   staging->tile_lines = 0;
 }
 
 DeceptusU16 snesSpritesCommitLines(DeceptusU8 index)
 {
    const SnesSpriteStaging* staging;
    staging = stagingAt(index);
-   return SNES_COMMIT_FIXED_LINES + staging->tile_dma_count;
+   return SNES_COMMIT_FIXED_LINES + staging->tile_lines;
 }
 
 /* every video transfer of the sprite commit: palettes, oam and the staged tiles the oam refers to,
@@ -62,11 +66,7 @@ void snesSpritesCommitTransfers(DeceptusU8 index)
 {
    SnesSpriteStaging* staging;
    staging = stagingAt(index);
-   if (staging->palette_count)
-   {
-      dmaCopyCGram((u8*)staging->palette_buffer, 128, staging->palette_count * 32);
-   }
-   dmaCopyOAram((u8*)staging->oam, 0, SNES_OBJ_OAM_BYTES);
+   snesObjRunTables((const DeceptusU8*)staging->palette_buffer, staging->palette_bytes, staging->oam, staging->oam_bytes);
    snesVramRunDma(staging->tile_dma, staging->tile_dma_count);
    staging->tile_dma_count = 0;
 }
