@@ -15,9 +15,15 @@ static DeceptusU16 sequence;
  * catches up with up to three ticks, as on the SNES and the Amiga, so the game keeps its speed down
  * to 20 presentations per second. */
 #ifndef SMD_PACING_MAX_TICKS
-#define SMD_PACING_MAX_TICKS 3
+#define SMD_PACING_MAX_TICKS 4
 #endif
 static DeceptusPacing pacing;
+#ifdef SPEED_REPORT
+/* trial only: the latest picture's player position for a frame-by-frame reader (marker, picture,
+   room, ticks run so far, player x and y in 1/16 px, camera x and y). */
+volatile DeceptusU16 smd_trace[11];
+static DeceptusU16 trace_ticks;
+#endif
 volatile DeceptusU16 smd_opening_packets[2][56];
 static volatile DeceptusU16* smd_opening_debug = smd_opening_packets[0];
 static DeceptusU8 packet_slot;
@@ -222,6 +228,9 @@ int main(bool hard_reset)
       while (ticks)
       {
          --ticks;
+#ifdef SPEED_REPORT
+         ++trace_ticks;
+#endif
          if (deceptusAdventureTick(&adventure, speedReportTick(&adventure, buttons)))
          {
             videoLoad();
@@ -230,6 +239,17 @@ int main(bool hard_reset)
             break;
          }
       }
+#ifdef SPEED_REPORT
+      smd_trace[0] = 0x5452;
+      smd_trace[1] = 0x4143;
+      ++smd_trace[2];
+      smd_trace[3] = adventure.campaign.room_index;
+      smd_trace[4] = trace_ticks;
+      smd_trace[5] = (DeceptusU16)adventure.campaign.engine.entities[0].x;
+      smd_trace[6] = (DeceptusU16)adventure.campaign.engine.entities[0].y;
+      smd_trace[7] = (DeceptusU16)adventure.campaign.engine.camera_x;
+      smd_trace[8] = (DeceptusU16)adventure.campaign.engine.camera_y;
+#endif
       audioPlayCues(&adventure.sounds);
       followMusic(&adventure.music);
       deceptusRender(&adventure.campaign.engine, &frame);
@@ -243,6 +263,17 @@ int main(bool hard_reset)
       blank =
          smd_background_full || smd_sprite_blank || smd_background_dma_bytes + smd_sprite_upload_bytes + (smd_ui_dirty ? 4096 : 0) > 5500;
       debugWrite(buttons, blank);
+#ifdef SPEED_REPORT
+      /* trial only: blanked pictures, and how many of them were not a room load's full redraw. */
+      if (blank)
+      {
+         ++smd_trace[9];
+         if (!smd_background_full)
+         {
+            ++smd_trace[10];
+         }
+      }
+#endif
       audioTransfersBegin();
       SYS_doVBlankProcess();
       if (blank)
