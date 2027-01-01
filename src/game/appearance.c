@@ -3,6 +3,7 @@
 #include "deceptus/itemicon.h"
 #include "deceptus/mechanismparts.h"
 #include "deceptus/ropelink.h"
+#include "deceptus/spikeball.h"
 
 typedef struct DeceptusAppearanceOutput
 {
@@ -118,6 +119,23 @@ static DeceptusU8 playerSprites(
    return addSprite(output, family, image, x, y, flip);
 }
 
+/* a spike ball's chain is worked out link by link in one pass rather than once per part. */
+static DeceptusU8 spikeBallSprites(const DeceptusEngine* engine, DeceptusAppearanceOutput* output, DeceptusU16 index)
+{
+   DeceptusU8 images[SPIKE_BALL_PART_COUNT];
+   DeceptusI16 xs[SPIKE_BALL_PART_COUNT], ys[SPIKE_BALL_PART_COUNT];
+   DeceptusU8 part;
+   spikeBallParts(&engine->mechanisms, index, images, xs, ys);
+   for (part = 0; part < SPIKE_BALL_PART_COUNT; ++part)
+   {
+      if (!addSprite(output, SPRITE_SPIKE_BALL, images[part], xs[part] - engine->camera_x, ys[part] - engine->camera_y, 0))
+      {
+         return 0;
+      }
+   }
+   return 1;
+}
+
 static DeceptusU8 mechanismIndexSprites(const DeceptusEngine* engine, DeceptusAppearanceOutput* output, DeceptusU16 index)
 {
    MechanismPart piece;
@@ -128,6 +146,10 @@ static DeceptusU8 mechanismIndexSprites(const DeceptusEngine* engine, DeceptusAp
       return (parts == 0) || addSprite(output, piece.family, piece.image, piece.x - engine->camera_x, piece.y - engine->camera_y, 0);
    }
    parts = mechanismPartCount(engine, index);
+   if ((parts != 0) && (engine->mechanisms.definitions[index].kind == MECHANISM_SPIKE_BALL))
+   {
+      return spikeBallSprites(engine, output, index);
+   }
    for (part = 0; part < parts; ++part)
    {
       mechanismPart(engine, index, part, &piece);
