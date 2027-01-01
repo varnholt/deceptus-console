@@ -124,7 +124,7 @@ def build_program(sdk, output, sources, report, generated, defines=(), cpu=('-m6
         if source.name == 'moveablebox.c':
             # a box at rest costs next to nothing and moves at most a few pixels a tick: small, not fast.
             source_flags = [flag for flag in flags if flag != '-O3'] + ['-Os']
-        if source.name in ('ropelink.c', 'ropecache.c'):
+        if source.name in ('ropelink.c', 'ropecache.c', 'ropepieces.c'):
             # rope pieces are worked out only when a rope moved: -O3 unrolled them by about 1.3 KB of startup memory.
             source_flags = [flag for flag in flags if flag != '-O3'] + ['-O2']
         command = [compiler, *source_flags, *platform_flags, '-std=c90',
