@@ -14,4 +14,25 @@ DeceptusI16 grabRopeDamped(DeceptusI16 speed);
 DeceptusI32 grabRopeQuotient(DeceptusI32 numerator, DeceptusU16 denominator);
 /* each node's distance along the rope from the anchor, and the rope's length. */
 void grabRopeMeasure(DeceptusGrabRope* rope);
+
+#ifdef PLATFORM_GRAB_ROPE_SOLVE
+/* a platform whose cpu solves the rope faster defines PLATFORM_GRAB_ROPE_SOLVE on its compiler command
+   line and provides these two, giving exactly the positions and lengths the portable code in
+   grabropemotion.c gives for every rope. lengths holds each node's distance along the rope from the
+   last measure; a platform may use it as a first guess. */
+void platformGrabRopeSolve(
+   DeceptusFixed* x,
+   DeceptusFixed* y,
+   const DeceptusU16* lengths,
+   DeceptusU8 count,
+   DeceptusFixed anchor_x,
+   DeceptusFixed anchor_y,
+   DeceptusU16 rest,
+   DeceptusU8 pinned,
+   DeceptusFixed pin_x,
+   DeceptusFixed pin_y
+);
+/* fills lengths with each node's distance along the rope from the anchor; returns the rope's length. */
+DeceptusU16 platformGrabRopeMeasure(const DeceptusFixed* x, const DeceptusFixed* y, DeceptusU16* lengths, DeceptusU8 count);
+#endif
 #endif

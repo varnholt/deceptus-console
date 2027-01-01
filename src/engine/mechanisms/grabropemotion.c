@@ -1,14 +1,39 @@
 /* original counterparts: mechanisms/rope.cpp and mechanisms/grabrope.cpp. the per-tick motion of the
-   grab ropes: the hot part, which a platform may replace as a whole (src/platform/amiga/mechanisms).
-   as in the original, the chain touches nothing: the player holds on through his hand alone. */
+   grab ropes: the hot part, which a platform may replace as a whole (src/platform/amiga/mechanisms),
+   or only its solve and measure (PLATFORM_GRAB_ROPE_SOLVE, grabropemotion.h). as in the original, the chain
+   touches nothing: the player holds on through his hand alone. */
+#include "grabropemotion.h"
 #include "arith.h"
 #include "deceptus/physics.h"
 #include "deceptus/tickrate.h"
-#include "grabropemotion.h"
 
 /* a node moves less than one collision cell per tick (include/deceptus/physics.h). */
 #define ROPE_NODE_LIMIT (DECEPTUS_FIXED(DECEPTUS_CELL_SIZE) - 1)
 
+#ifdef PLATFORM_GRAB_ROPE_SOLVE
+void grabRopeMeasure(DeceptusGrabRope* rope)
+{
+   rope->total_length = platformGrabRopeMeasure(rope->x, rope->y, rope->cumulative_length, rope->node_count);
+}
+
+static void ropeSolve(const DeceptusEngine* engine, DeceptusGrabRope* rope, DeceptusU8 pinned, DeceptusFixed pin_x, DeceptusFixed pin_y)
+{
+   const DeceptusMechanismDef* definition;
+   definition = &engine->mechanisms.definitions[rope->mechanism_index];
+   platformGrabRopeSolve(
+      rope->x,
+      rope->y,
+      rope->cumulative_length,
+      rope->node_count,
+      DECEPTUS_FIXED(definition->bounds.x),
+      (DeceptusFixed)(DECEPTUS_FIXED(definition->bounds.y) + 8),
+      (DeceptusU16)(definition->bounds.height * 16 / rope->node_count),
+      pinned,
+      pin_x,
+      pin_y
+   );
+}
+#else
 /* value / 256 truncated toward zero, as c division, without a 32-bit divide call. */
 static DeceptusI32 dividedBy256(DeceptusI32 value)
 {
@@ -100,6 +125,7 @@ static void ropeSolve(const DeceptusEngine* engine, DeceptusGrabRope* rope, Dece
       rope->y[pinned] = pin_y;
    }
 }
+#endif
 
 void deceptusGrabRopesTick(DeceptusEngine* engine)
 {
@@ -190,4 +216,3 @@ void deceptusGrabRopePin(DeceptusEngine* engine, DeceptusU8 index, DeceptusU8 no
    rope->previous_y[node] = y - engine->entities[0].velocity_y;
    grabRopeMeasure(rope);
 }
-
