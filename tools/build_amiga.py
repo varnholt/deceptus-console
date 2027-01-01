@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 
 from assets import ROOT
+import speed_route
 
 
 SOURCES = (
@@ -81,6 +82,10 @@ def build_program(sdk, output, sources, report, generated, defines=(), cpu=('-m6
     if os.environ.get('DECEPTUS_PACING_LOCKED') == '1':
         # one tick per presentation, for the tick-exact route verifiers (include/deceptus/pacing.h).
         flags.append('-DDECEPTUS_PACING_LOCKED')
+    if speed_route.enabled():
+        # game speed measurement on the opening route (tools/speed_report.py).
+        flags.append('-DSPEED_REPORT')
+        sources = [*sources, *speed_route.extra_sources()]
     objects = []
     for source in sources:
         target = objects_dir / (source.stem + '.o')
@@ -172,7 +177,9 @@ if __name__ == '__main__':
     parser.add_argument('--reuse-assets', action='store_true')
     parser.add_argument('--machine', choices=sorted(MACHINE_CPUS), default='a500',
                         help='target machine')
+    parser.add_argument('--tick-hz', type=int, choices=(25, 50, 60),
+                        help="game tick rate instead of the machine's (the speed measurement uses 60)")
     args = parser.parse_args()
     from build_amiga_opening import build_opening
     build_opening(args.sdk, args.data, args.output_dir or ROOT / 'build/amiga-native-opening', args.reuse_assets,
-                  args.machine)
+                  args.machine, args.tick_hz)

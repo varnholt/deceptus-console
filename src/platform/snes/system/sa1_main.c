@@ -5,6 +5,7 @@
 #include "../video/sprites.h"
 #include "deceptus/adventure.h"
 #include "deceptus/game.h"
+#include "deceptus/speedreport.h"
 #include "sa1_mailbox.h"
 #include "snes_assets.h"
 
@@ -19,9 +20,10 @@ static void advance(volatile SnesSa1Mailbox* mailbox)
 {
    DeceptusU16 ticks;
    mailbox->room_changed = 0;
+   speedReportPicture(snes_sa1_adventure.campaign.room_index, mailbox->speed_elapsed, mailbox->speed_dropped);
    for (ticks = mailbox->ticks; ticks; --ticks)
    {
-      if (deceptusAdventureTick(&snes_sa1_adventure, mailbox->buttons))
+      if (deceptusAdventureTick(&snes_sa1_adventure, speedReportTick(&snes_sa1_adventure, mailbox->buttons)))
       {
          mailbox->room_changed = 1;
          break;

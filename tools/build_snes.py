@@ -11,6 +11,8 @@ import shutil
 import struct
 import re
 
+import speed_route
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -389,6 +391,10 @@ def build(sdk, data, full_game=False, scene="tutorial", rooms=26, reuse_assets=F
         sources += [ROOT / "assets/generated/room.c"]
     # one tick per presentation, for the tick-exact route verifiers (include/deceptus/pacing.h).
     pacing_flags = ["-DDECEPTUS_PACING_LOCKED"] if os.environ.get("DECEPTUS_PACING_LOCKED") == "1" else []
+    if opening and speed_route.enabled():
+        # game speed measurement on the opening route (tools/speed_report.py).
+        pacing_flags.append("-DSPEED_REPORT")
+        sources += speed_route.extra_sources()
     headers = [path for folder_name in ("include", "src/platform/snes") for path in (ROOT / folder_name).rglob("*.h")]
     reject_or_not_conditions([source for source in sources if source.parent != generated] + headers)
     if sa1:

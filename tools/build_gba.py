@@ -12,6 +12,7 @@ import sys
 
 import music_assets
 import sound_assets
+import speed_route
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -102,9 +103,12 @@ def build(data, clang='clang', linker='ld.lld', objcopy='llvm-objcopy', full_gam
     if os.environ.get('DECEPTUS_PACING_LOCKED') == '1':
         # one tick per presentation, for the tick-exact route verifiers (include/deceptus/pacing.h).
         flags.append('-DDECEPTUS_PACING_LOCKED')
+    if speed_route.enabled():
+        # game speed measurement on the opening route (tools/speed_report.py).
+        flags.append('-DSPEED_REPORT')
     sources = [ROOT / 'src/engine/player/playerwater.c', ROOT / 'src/engine/player/playerrope.c', ROOT / 'src/engine/mechanisms/grabrope.c', ROOT / 'src/engine/mechanisms/grabropemotion.c', ROOT / 'src/engine/mechanisms/moveablebox.c', ROOT / 'src/engine/mechanisms/crusher.c', ROOT / 'src/engine/mechanisms/floorspikes.c', ROOT / 'src/engine/mechanisms/spikeball.c', ROOT / 'src/engine/mechanisms/checkpointclock.c', ROOT / 'src/engine/mechanisms/extra.c', ROOT / 'src/game/adventure.c', ROOT / 'src/game/thunderstorm.c', ROOT / 'src/game/soundcue.c', ROOT / 'src/game/music.c', ROOT / 'src/game/mechanismparts.c', ROOT / 'src/engine/animation.c', ROOT / 'src/engine/world.c', ROOT / 'src/engine/entities.c', ROOT / 'src/engine/events.c', ROOT / 'src/engine/mechanisms.c',
                ROOT / 'src/engine/logic.c', ROOT / 'src/engine/pacing.c', ROOT / 'src/engine/arith.c', ROOT / 'src/game/enemies.c', ROOT / 'src/game/deceptus.c', ROOT / 'src/game/campaign.c', ROOT / 'src/game/weapons/playersword.c', ROOT / 'src/game/player/playeranimation.c', ROOT / 'src/game/items/itemheadtorch.c', platform / 'main.c',
-               platform / 'system/runtime.c', ROOT / 'assets/generated/gba/room.c']
+               platform / 'system/runtime.c', ROOT / 'assets/generated/gba/room.c', *speed_route.extra_sources()]
     if scene == 'tutorial':
         music_assets.compile_music()
         sounds = compile_sounds(data)

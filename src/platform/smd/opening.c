@@ -3,6 +3,7 @@
 #include "deceptus/adventure.h"
 #include "deceptus/game.h"
 #include "deceptus/pacing.h"
+#include "deceptus/speedreport.h"
 #include "songs.h"
 #include "video/opening_video.h"
 
@@ -182,6 +183,9 @@ int main(bool hard_reset)
 {
    DeceptusU32 previous_vblank;
    DeceptusU16 buttons, flags;
+#ifdef SPEED_REPORT
+   DeceptusU16 elapsed;
+#endif
    DeceptusU8 blank, ticks, room_loaded;
    (void)hard_reset;
    VDP_setEnable(FALSE);
@@ -204,14 +208,21 @@ int main(bool hard_reset)
    while (1)
    {
       /* a room load is not made up for. */
+#ifdef SPEED_REPORT
+      /* vtimer once, so the measurement sees the frames the pacing saw. */
+      elapsed = room_loaded ? 1 : (DeceptusU16)(vtimer - previous_vblank);
+      ticks = deceptusPacingTicks(&pacing, elapsed);
+      speedReportPicture(adventure.campaign.room_index, elapsed, pacing.dropped_ticks);
+#else
       ticks = deceptusPacingTicks(&pacing, room_loaded ? 1 : (DeceptusU16)(vtimer - previous_vblank));
+#endif
       previous_vblank = vtimer;
       room_loaded = 0;
       buttons = inputRead();
       while (ticks)
       {
          --ticks;
-         if (deceptusAdventureTick(&adventure, buttons))
+         if (deceptusAdventureTick(&adventure, speedReportTick(&adventure, buttons)))
          {
             videoLoad();
             deceptusPacingReset(&pacing);
