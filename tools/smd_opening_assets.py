@@ -31,6 +31,8 @@ def converter_identity():
 # 1 << MAX_GROUP_SHIFT blocks, so a pattern costs two offset bytes instead of four. the converter picks
 # the largest group whose offsets still fit 16 bits.
 MAX_GROUP_SHIFT=8
+# the unit_bytes of a blob of tiles packed as row codes (Writer.tile_rows) instead of byte runs.
+TILE_ROW_CODES=32
 
 
 def group_offsets(name,offsets):
@@ -54,6 +56,9 @@ class Writer:
         packed=bytearray();offsets=[0]
         for start in range(0,len(payload),block_bytes):
             packed.extend(packbits(payload[start:start+block_bytes],unit_bytes));offsets.append(len(packed))
+        return self.tables(name,payload,packed,offsets,block_bytes,unit_bytes)
+
+    def tables(self,name,payload,packed,offsets,block_bytes,unit_bytes):
         shift,bases,relative=group_offsets(name,offsets)
         tables=(('_rle',bytes(packed),'u8'),('_bases',struct.pack('>'+str(len(bases))+'I',*bases),'u32'),
                 ('_offsets',struct.pack('>'+str(len(relative))+'H',*relative),'u16'))
@@ -64,6 +69,28 @@ class Writer:
         self.raw_bytes+=len(payload);self.rle_bytes+=len(packed);self.offset_bytes+=len(tables[1][1])+len(tables[2][1])
         self.zlib_bytes+=len(zlib.compress(payload,9))
         return '{'+name+'_rle,'+name+'_bases,'+name+'_offsets,'+','.join(map(str,[block_bytes,len(offsets)-1,unit_bytes,shift]))+'}'
+
+    def tile_rows(self,name,payload):
+        # room tiles for the tile cache, which unpacks dozens of them in a scroll step's blank: each
+        # tile a big-endian word of 2-bit codes, row 0 in the top bits, then the long words of its new
+        # rows. 00 repeats the row above (a zero row above row 0), 01 is a zero row, 10 a new row.
+        # unpacking costs a test and a long move per row, where byte runs cost a step per byte.
+        if len(payload)%32 or len(payload)//32>65535:
+            raise ValueError('invalid bounded Mega Drive tile layout')
+        (self.output/(name+'.bin')).write_bytes(payload)
+        packed=bytearray();offsets=[0]
+        for start in range(0,len(payload),32):
+            code=0;rows=bytearray();above=bytes(4)
+            for row in range(8):
+                value=payload[start+row*4:start+row*4+4];code<<=2
+                if value!=above:
+                    if value==bytes(4):
+                        code|=1
+                    else:
+                        code|=2;rows+=value
+                above=value
+            packed+=struct.pack('>H',code)+rows;offsets.append(len(packed))
+        return self.tables(name,payload,packed,offsets,32,TILE_ROW_CODES)
 
     def raw(self,name,payload):
         # stored as is, for data the 68000 reads in place.
@@ -274,7 +301,7 @@ def compile_opening(data,output,metadata_source,rooms=26):
         image=Image.open(source/'catacombs.png').convert('RGB');front=Image.open(source/'foreground.png').convert('RGBA')
         clips=source_clips(data,recipe,image);result=compile_background(image,front,clips,Image.open(source/storm_sky.MASK))
         prefix='smd_area'+str(index);result['preview'].save(output/(prefix+'-preview.png'))
-        patterns=writer.blob(prefix+'_patterns',result['patterns'],32)
+        patterns=writer.tile_rows(prefix+'_patterns',result['patterns'])
         bg=writer.blob(prefix+'_background',result['background'].astype('>u2').tobytes(),image.width//8*4,4)
         fg=writer.blob(prefix+'_foreground',result['foreground'].astype('>u2').tobytes(),image.width//8*4,4)
         lines.append(array(prefix+'_palette',result['palette'],'u16',16));animations=[]
@@ -308,7 +335,7 @@ def compile_opening(data,output,metadata_source,rooms=26):
     header=['#ifndef SMD_ASSETS_H','#define SMD_ASSETS_H','#include "deceptus/adventure.h"',
             '#define SMD_OPENING 1',f'#define SMD_STAGE_COUNT {rooms}',f'#define SMD_SPRITE_RESOURCE_COUNT {sprite_resource_count()}',
             '#define SMD_ACTOR_FIRST 0',f'#define SMD_SPRITE_RAW_RESOURCES {ACTOR_RESOURCES}','#define SMD_SPRITE_QUADS 1','#define SMD_SPRITE_OPAQUE_MASK 1',f'#define SMD_FONT_TILES {font_tiles}',
-            '#define SMD_FONT_ROWS 2','#define SMD_FONT_SOURCE_TOP 3','#define SMD_ROM_BLOB_RLE 1',
+            '#define SMD_FONT_ROWS 2','#define SMD_FONT_SOURCE_TOP 3','#define SMD_ROM_BLOB_RLE 1',f'#define SMD_TILE_ROW_CODES {TILE_ROW_CODES}',
             'typedef struct SmdRomBlob { const DeceptusU8 *data; const DeceptusU32 *bases; const DeceptusU16 *offsets; DeceptusU16 block_bytes,blocks; DeceptusU8 unit_bytes,group_shift; } SmdRomBlob;',
             'typedef struct SmdBackgroundAnimation { DeceptusU16 left,top,columns,rows,frames,frame_ticks,required_flags,forbidden_flags; const DeceptusU16 *durations; SmdRomBlob cells; DeceptusU8 plane; const DeceptusU16 *tiles; const DeceptusU32 *raw; const DeceptusU16 *changes,*change_offsets; } SmdBackgroundAnimation;',
             'typedef struct SmdStage { SmdRomBlob patterns,background,foreground; const DeceptusU16 *palette; DeceptusU16 columns,rows,pattern_count; const SmdBackgroundAnimation *animations; DeceptusU8 animation_count; const char *title; const DeceptusU8 *storm_entries; DeceptusU8 storm_count; } SmdStage;',

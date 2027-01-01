@@ -649,6 +649,35 @@ Main Hall and the Sewers change a fifth of their cells per step, and lists for t
 measurable for another 14 KB. Pictures unchanged (0 differences over 18,241 pictures). The Altar went
 from 79.6% to 82.3%, the route from 90.1% to 90.2%.
 
+### Room tiles packed by rows
+
+The slow pictures are the ones where a scroll brings in a burst of new background tiles: a late
+picture in the Altar unpacks about 40. Each tile took about 5 scan lines to unpack from its byte
+runs, one step per byte. The converter now packs room tiles by rows instead (`Writer.tile_rows` in
+`tools/smd_opening_assets.py`): a 16-bit word tells, for each of the tile's 8 rows, whether it
+repeats the row above, is empty, or follows as 4 new bytes. Unpacking is one test and one long
+move per row (`unpackTileRowsToPort` in `video/graphics_io.c`). The packing is also smaller: the
+room tiles take about 89 KB less ROM, so about 124 KB of the 4 MB cartridge are now free. Sprite
+pieces keep their byte runs, which suit their long transparent stretches. Pictures unchanged (0
+differences over 18,241 pictures). Every room got faster; the slow ones (`python
+tools/speed_report.py --system smd`):
+
+| Room | Before | After |
+| --- | ---: | ---: |
+| 6 Main Hall | 86.5% | 89.8% |
+| 7 Altar | 82.3% | 84.3% |
+| 8 Clockwork Antechamber | 86.2% | 89.5% |
+| 9 Loop | 86.7% | 90.5% |
+| 10 Sewers | 77.4% | 80.0% |
+| 20 Cannon Fodder | 88.2% | 90.1% |
+| 22 Mausoleum | 81.9% | 83.5% |
+| 25 Crypt | 87.5% | 88.6% |
+| Whole route | 90.2% | 92.1% |
+
+Loading the tiles of the next column or row ahead of the camera while a picture waits for the blank
+was tried first and dropped: that waiting time already runs the next picture's first ticks, so the
+prefetch only took over about a tenth of the misses and the route got slower (89.7%).
+
 ## Retained small prototype
 
 ```powershell
