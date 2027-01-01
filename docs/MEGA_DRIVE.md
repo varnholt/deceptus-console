@@ -637,6 +637,18 @@ world pixels, so they no longer need the camera they were found for. Pictures un
 differences over 18,241 pictures), the Amiga still completes the route. The Mausoleum went from
 81.0% to 82.0%, the route from 90.0% to 90.1%.
 
+### Changed clip cells listed by the converter
+
+When an animated clip steps to its next frame, the Mega Drive compared both frames row by row,
+reading every cell of both, about 3,500 cycles per row. The Altar pays this every picture: its
+3x12 clip changes about 18 of its 36 cells per step, its 9x9 clip about 4 of 81. The converter now
+lists, for every frame, the cells that differ from the frame before (`clip_changes` in
+`tools/smd_opening_assets.py`), and `refreshChangedCells` in `video/background.c` visits only those.
+The lists cost about 6 KB of ROM (34 KB left). Only small lists are kept: the wide water clips of the
+Main Hall and the Sewers change a fifth of their cells per step, and lists for them gained nothing
+measurable for another 14 KB. Pictures unchanged (0 differences over 18,241 pictures). The Altar went
+from 79.6% to 82.3%, the route from 90.1% to 90.2%.
+
 ## Retained small prototype
 
 ```powershell
