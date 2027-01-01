@@ -1006,28 +1006,26 @@ static void stageReleasedEdges(void)
 }
 
 /* puts the released edges' commands in front of those already staged, for a commit spread over
- * several vblanks: staged after them and rotated, which leaves the same list as staging the edges
- * first, without staging the uploads and maps again. */
-#define SNES_BG_RELEASED_COMMANDS (2 * SNES_BG_SCROLL_CELLS * 3)
+ * several vblanks: the staged commands wait in a copy while the edges are staged first, which
+ * leaves the same list as staging the edges first, without staging the uploads and maps again.
+ * two block copies: moving the commands one by one cost the SA-1 most of a display frame on fast
+ * camera moves. */
+static SnesVramDmaCommand staged_copy[SNES_BG_DMA_COMMANDS];
 static void moveReleasedEdgesFirst(void)
 {
-   static SnesVramDmaCommand released[SNES_BG_RELEASED_COMMANDS];
-   DeceptusU16 staged, count, index;
+   DeceptusU16 staged, count;
    staged = work->dma_count;
+   memcpy(staged_copy, work->dma, staged * sizeof(SnesVramDmaCommand));
+   work->dma_count = 0;
    stageReleasedEdges();
-   if (work->dma_count == SNES_BG_EMPTY)
+   count = work->dma_count;
+   if ((count == SNES_BG_EMPTY) || (count + staged > SNES_BG_DMA_COMMANDS))
    {
+      work->dma_count = SNES_BG_EMPTY;
       return;
    }
-   count = work->dma_count - staged;
-   memcpy(released, &work->dma[staged], count * sizeof(SnesVramDmaCommand));
-   /* backwards, since the ranges overlap. the sdk's memmove left a corrupted list here on the SA-1
-    * cartridge: columns stayed black while the camera scrolled. */
-   for (index = staged; index > 0; --index)
-   {
-      work->dma[index - 1 + count] = work->dma[index - 1];
-   }
-   memcpy(work->dma, released, count * sizeof(SnesVramDmaCommand));
+   memcpy(&work->dma[count], staged_copy, staged * sizeof(SnesVramDmaCommand));
+   work->dma_count = count + staged;
 }
 
 #ifndef SNES_BACKGROUND_ASM
