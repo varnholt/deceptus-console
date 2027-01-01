@@ -438,6 +438,7 @@ static void gameRequestStart(DeceptusU16 command)
    volatile SnesSa1Mailbox* mailbox;
    mailbox = SNES_SA1_MAILBOX;
    mailbox->command = command;
+   mailbox->sprites_staged = 0;
    ++mailbox->request;
 }
 
@@ -480,12 +481,21 @@ static void gamePresentStart(DeceptusU16 buttons, DeceptusU8 ticks, DeceptusU8 b
 }
 
 /* waits for the started presentation; nonzero when a tick entered another room, which ends the
- * ticks early and leaves the frame unprepared. */
+ * ticks early and leaves the frame unprepared. the sprite tiles that need vblanks of their own go up
+ * as soon as the SA-1 has staged them, while it prepares the background: the previous picture is
+ * committed by now, and the new tiles go into slots it does not show. */
 static DeceptusU8 gamePresentFinish(void)
 {
    volatile SnesSa1Mailbox* mailbox;
    mailbox = SNES_SA1_MAILBOX;
-   gameRequestWait();
+   while (mailbox->done != mailbox->request)
+   {
+      if (mailbox->sprites_staged)
+      {
+         mailbox->sprites_staged = 0;
+         snesSpritesUploadTilesEarly((DeceptusU8)mailbox->buffer);
+      }
+   }
    snes_sa1_stack_low_water = mailbox->stack_low_water;
    return (DeceptusU8)mailbox->room_changed;
 }

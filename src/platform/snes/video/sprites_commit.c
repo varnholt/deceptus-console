@@ -53,6 +53,16 @@ void snesSpritesUploadTiles(DeceptusU8 index)
    staging->tile_lines = 0;
 }
 
+/* the tiles of a staging that needs no forced blank, as soon as it is staged: a forced blank would
+ * turn off the picture still showing. */
+void snesSpritesUploadTilesEarly(DeceptusU8 index)
+{
+   if (!stagingAt(index)->forced_blank)
+   {
+      snesSpritesUploadTiles(index);
+   }
+}
+
 DeceptusU16 snesSpritesCommitLines(DeceptusU8 index)
 {
    const SnesSpriteStaging* staging;
