@@ -34,12 +34,14 @@ static void advance(volatile SnesSa1Mailbox* mailbox)
 
 static void prepare(DeceptusU8 buffer)
 {
-   snesBackgroundSetFlags(deceptusAdventurePresentationFlags(&snes_sa1_adventure));
-   snesBackgroundPrepare(snes_sa1_frame.camera_x, snes_sa1_frame.camera_y);
-   snesBackgroundStage(buffer);
+   /* the sprites first: the background's last vblank leaves room for their commit. */
    snesSpritesPrepare(&snes_sa1_adventure, &snes_sa1_frame);
    snesSpritesStage(buffer);
    snesStormStage(&snes_sa1_adventure, buffer);
+   snesBackgroundReserve(snesSpritesStagedLines(buffer) + snesStormStagedLines(buffer));
+   snesBackgroundSetFlags(deceptusAdventurePresentationFlags(&snes_sa1_adventure));
+   snesBackgroundPrepare(snes_sa1_frame.camera_x, snes_sa1_frame.camera_y);
+   snesBackgroundStage(buffer);
 }
 
 /* the deepest overwritten stack byte found so far; zero until the first request. */

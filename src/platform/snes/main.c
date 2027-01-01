@@ -520,12 +520,14 @@ static void gameLoadRoom(void)
 
 static void gamePrepare(DeceptusU8 buffer)
 {
-   snesBackgroundSetFlags(deceptusAdventurePresentationFlags(&adventure));
-   snesBackgroundPrepare(frame.camera_x, frame.camera_y);
-   snesBackgroundStage(buffer);
+   /* the sprites first: the background's last vblank leaves room for their commit. */
    snesSpritesPrepare(&adventure, &frame);
    snesSpritesStage(buffer);
    snesStormStage(&adventure, buffer);
+   snesBackgroundReserve(snesSpritesStagedLines(buffer) + snesStormStagedLines(buffer));
+   snesBackgroundSetFlags(deceptusAdventurePresentationFlags(&adventure));
+   snesBackgroundPrepare(frame.camera_x, frame.camera_y);
+   snesBackgroundStage(buffer);
 }
 
 /* without a second cpu the presentation waits for gamePresentFinish, after the transfers of the

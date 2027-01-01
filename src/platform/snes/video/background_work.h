@@ -32,6 +32,10 @@
  * the sdk nmi and the oam transfer in the ntsc vblank. */
 #define SNES_BG_DMA_BUDGET 36000U
 #define SNES_BG_DMA_COMMAND_COST 768U
+/* vblank lines of the commit's last batch, the scroll and whatever commits after it in the same
+ * vblank (snesBackgroundReserve). */
+#define SNES_BG_LAST_VBLANK_LINES 28U
+#define SNES_BG_LINE_CYCLES 1364U
 #define SNES_BG_NONE 255
 /* rows and columns the window may scroll in one presentation before it reloads in forced blank: a
  * presentation that catches up with three ticks moves the camera up to three cells. */
@@ -86,6 +90,8 @@ typedef struct SnesBackgroundWork
    /* a commit too long for one vblank runs its commands up to each end in a vblank of its own. */
    DeceptusU8 dma_batch_count;
    DeceptusU16 dma_batch_ends[SNES_BG_DMA_BATCHES];
+   /* what the last batch may cost, so that the sprites still fit in its vblank after it. */
+   DeceptusU16 dma_last_budget;
 } SnesBackgroundWork;
 
 typedef char SnesBackgroundStorageFits[(sizeof(SnesBackgroundWork) <= 32768) ? 1 : -1];

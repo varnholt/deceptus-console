@@ -88,7 +88,7 @@ typedef char SnesBackgroundDmaListOffset
        : -1];
 typedef char SnesBackgroundBatchOffset
    [(DECEPTUS_BG_OFFSET(dma_batch_count) == 32536 && DECEPTUS_BG_OFFSET(dma_batch_ends) == 32538 && SNES_BG_DMA_BATCHES == 4 &&
-     SNES_BG_DMA_BUDGET == 36000U && SNES_BG_DMA_COMMAND_COST == 768U)
+     DECEPTUS_BG_OFFSET(dma_last_budget) == 32546 && SNES_BG_DMA_BUDGET == 36000U && SNES_BG_DMA_COMMAND_COST == 768U)
        ? 1
        : -1];
 /* the room's pattern chunks, for the upload staging in background_cell.asm. */
@@ -1029,22 +1029,26 @@ static void moveReleasedEdgesFirst(void)
 }
 
 #ifndef SNES_BACKGROUND_ASM
-/* ends the staged commands' vblank batches where a batch would exceed the budget; zero when the
- * commit would need more vblanks than SNES_BG_DMA_BATCHES. */
-static DeceptusU8 batchDma(void)
+/* the vblank cost of a staged command. */
+static DeceptusU16 commandCost(const SnesVramDmaCommand* command)
+{
+   return SNES_BG_DMA_COMMAND_COST + command->bytes * 8;
+}
+
+/* ends batches of the commands up to end where a batch would exceed the budget; zero when that
+ * takes a batch beyond limit ends. */
+static DeceptusU8 batchGreedy(DeceptusU16 end, DeceptusU8 limit)
 {
    /* 16 bits hold a batch: the budget plus one command stays below 65536. */
    DeceptusU16 cost, command, index;
-   const SnesVramDmaCommand* staged;
    work->dma_batch_count = 0;
    cost = 0;
-   staged = work->dma;
-   for (index = 0; index < work->dma_count; ++index)
+   for (index = 0; index < end; ++index)
    {
-      command = SNES_BG_DMA_COMMAND_COST + (staged++)->bytes * 8;
+      command = commandCost(&work->dma[index]);
       if ((cost + command > SNES_BG_DMA_BUDGET) && (cost != 0))
       {
-         if (work->dma_batch_count == SNES_BG_DMA_BATCHES - 1)
+         if (work->dma_batch_count == limit)
          {
             return 0;
          }
@@ -1052,6 +1056,41 @@ static DeceptusU8 batchDma(void)
          cost = 0;
       }
       cost += command;
+   }
+   return 1;
+}
+
+/* ends the staged commands' vblank batches: the last one within dma_last_budget, so the sprites
+ * commit in its vblank too, the ones before it where a batch would exceed the budget. a list that
+ * takes more than SNES_BG_DMA_BATCHES that way is batched by the budget alone; zero when even
+ * that needs more. */
+static DeceptusU8 batchDma(void)
+{
+   DeceptusU16 start, cost, command;
+   start = work->dma_count;
+   cost = 0;
+   while (start > 0)
+   {
+      command = commandCost(&work->dma[start - 1]);
+      if ((start != work->dma_count) && (cost + command > work->dma_last_budget))
+      {
+         break;
+      }
+      cost += command;
+      --start;
+   }
+   if (batchGreedy(start, SNES_BG_DMA_BATCHES - 2))
+   {
+      if (start != 0)
+      {
+         work->dma_batch_ends[work->dma_batch_count++] = start;
+      }
+      work->dma_batch_ends[work->dma_batch_count++] = work->dma_count;
+      return 1;
+   }
+   if (!batchGreedy(work->dma_count, SNES_BG_DMA_BATCHES - 1))
+   {
+      return 0;
    }
    work->dma_batch_ends[work->dma_batch_count++] = work->dma_count;
    return 1;
@@ -1179,6 +1218,15 @@ static void scrollStep(DeceptusI16 left, DeceptusI16 top)
    }
    work->left = left;
    work->top = top;
+}
+
+void snesBackgroundReserve(DeceptusU16 lines)
+{
+   work->dma_last_budget = SNES_BG_LINE_CYCLES;
+   if (lines < SNES_BG_LAST_VBLANK_LINES - 1)
+   {
+      work->dma_last_budget = (SNES_BG_LAST_VBLANK_LINES - lines) * SNES_BG_LINE_CYCLES;
+   }
 }
 
 void snesBackgroundPrepare(DeceptusI16 camera_x, DeceptusI16 camera_y)
