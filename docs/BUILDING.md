@@ -314,7 +314,7 @@ whole route, the pictures per second and the worst room. Each system's numbers a
   limit is the same in real time, but the game does more ticks per second than the shipping build. The
   A500 gets 1 MiB of slow RAM for the larger content.
 - `--locked` builds one tick per picture: every room must then show 100%. `--skip-build` measures
-  the previous builds again.
+  the previous builds again; `--reuse-assets` keeps the converted assets of the previous build.
 - Without `SPEED_REPORT` none of this is compiled in; normal builds are unchanged.
 
 ## Packaging
