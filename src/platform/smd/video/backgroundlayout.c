@@ -1,6 +1,7 @@
-/* the tile cache as the assembler in scroll_cells.S addresses it. tools/build_smd.py compiles this file
- * to assembler text and keeps its "#define" lines as backgroundlayout.h, so the offsets always come
- * from background_work.h as the compiler lays it out. */
+/* the tile cache as the assembler in scroll_cells.S and tile_upload.S addresses it. tools/build_smd.py
+ * compiles this file
+ * and tile_upload.S to assembler text and keeps its "#define" lines as backgroundlayout.h, so the
+ * offsets always come from background_work.h and smd_assets.h as the compiler lays them out. */
 #include <stddef.h>
 #include "background_work.h"
 
@@ -23,4 +24,8 @@ void backgroundLayout(void)
    LAYOUT(CACHE_UPLOAD_COUNT, offsetof(SmdBackgroundWork, upload_count));
    LAYOUT(CACHE_PENDING, offsetof(SmdBackgroundWork, pending));
    LAYOUT(CACHE_RELOAD, offsetof(SmdBackgroundWork, reload));
+   LAYOUT(BLOB_DATA, offsetof(SmdRomBlob, data));
+   LAYOUT(BLOB_BASES, offsetof(SmdRomBlob, bases));
+   LAYOUT(BLOB_OFFSETS, offsetof(SmdRomBlob, offsets));
+   LAYOUT(BLOB_GROUP_SHIFT, offsetof(SmdRomBlob, group_shift));
 }

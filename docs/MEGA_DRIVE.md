@@ -717,6 +717,28 @@ unchanged (0 differences over 18,241 pictures).
 | 20 Cannon Fodder | 89.9% | 91.1% |
 | Whole route | 92.5% | 93.5% |
 
+### Room tiles sent in assembler
+
+Even packed by rows, a room tile still cost about 1,000 cycles to send: the call, its checks, the
+video address worked out with long shifts, and two lookups of where the tile's data starts. Skipping
+the sending altogether (a test only, with wrong pictures) would have made the route 2.7 points
+faster, so it was still one of the largest costs of the slow pictures. The commit now sends all room
+tiles of the upload list in one assembler loop (`smdUploadRoomTiles` in `video/tile_upload.S`),
+with its values in registers and the 8 rows unrolled, about 450 cycles a tile. The clips' tiles,
+which come from elsewhere, are left at the front of the list for the C loop in `video/background.c`;
+a full reload still goes through that loop too. Pictures unchanged (0 differences over 18,241
+pictures).
+
+| Room | Before | After |
+| --- | ---: | ---: |
+| 6 Main Hall | 91.5% | 95.2% |
+| 7 Altar | 87.6% | 90.4% |
+| 9 Loop | 91.8% | 94.9% |
+| 10 Sewers | 86.1% | 89.0% |
+| 20 Cannon Fodder | 91.1% | 92.8% |
+| 22 Mausoleum | 84.4% | 85.9% |
+| Whole route | 93.5% | 95.2% |
+
 ## Retained small prototype
 
 ```powershell

@@ -39,6 +39,7 @@ DeceptusU8 smdScrollRow(
 );
 DeceptusU16 smdTileAcquire(DeceptusU16 pattern);
 DeceptusU16 smdTileAcquireMissing(DeceptusU16 pattern, SmdBackgroundWork* cache);
+DeceptusU16 smdUploadRoomTiles(SmdBackgroundWork* cache, const SmdRomBlob* patterns, DeceptusU16 pattern_count);
 const DeceptusU8* smdTileCursorCell(void* cursor, const SmdRomBlob* blob, DeceptusU16 row, DeceptusU16 column);
 static const SmdStage* stage;
 static DeceptusU16 source_flags;
@@ -1204,12 +1205,27 @@ static const DeceptusU32* clipTile(DeceptusU16 pattern)
 void smdBackgroundCommit(void)
 {
    const DeceptusU32* tile;
-   DeceptusU16 index, slot, plane, row, base, half, rows;
+   DeceptusU16 index, count, slot, plane, row, base, half, rows;
    if (smd_background_error)
    {
       return;
    }
-   for (index = 0; index < (work.reload ? SMD_WORLD_SLOTS : work.upload_count); ++index)
+   /* the room's tiles go up in smdUploadRoomTiles (tile_upload.S), which leaves the clips' tiles at
+      the front of the list for this loop. a reload sends every slot from here. */
+   if (work.reload)
+   {
+      count = SMD_WORLD_SLOTS;
+   }
+   else if (stage->patterns.unit_bytes == SMD_TILE_ROW_CODES)
+   {
+      VDP_setAutoInc(2);
+      count = smdUploadRoomTiles(&work, &stage->patterns, stage->pattern_count);
+   }
+   else
+   {
+      count = work.upload_count;
+   }
+   for (index = 0; index < count; ++index)
    {
       slot = work.reload ? index : work.uploads[index];
       if ((work.pending[slot] & SLOT_PENDING) && work.resident[slot] != EMPTY)
