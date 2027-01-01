@@ -25,5 +25,8 @@ void spikeBallDrawArea(const DeceptusMechanismSet* set, DeceptusU16 index, Decep
 /* the image and room position of one piece of the spike ball at mechanism index:
  * part 0 is the ball, the others the chain links, part < SPIKE_BALL_PART_COUNT. */
 void spikeBallPart(const DeceptusMechanismSet* set, DeceptusU16 index, DeceptusU8 part, DeceptusU8* image, DeceptusI16* x, DeceptusI16* y);
+/* every piece of the spike ball at mechanism index at once, as spikeBallPart gives them one by one:
+ * each array holds SPIKE_BALL_PART_COUNT entries. */
+void spikeBallParts(const DeceptusMechanismSet* set, DeceptusU16 index, DeceptusU8* images, DeceptusI16* xs, DeceptusI16* ys);
 
 #endif

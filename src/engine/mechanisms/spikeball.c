@@ -324,3 +324,79 @@ void spikeBallPart(const DeceptusMechanismSet* set, DeceptusU16 index, DeceptusU
    *x = (DeceptusI16)(anchorX(set, index) + linkOffset(ball->x, part) - SPIKE_BALL_LINK_SIZE / 2);
    *y = (DeceptusI16)(anchorY(set, index) + linkOffset(ball->y, part) - SPIKE_BALL_LINK_SIZE / 2);
 }
+
+/* a chain along one axis, link by link from the anchor: linkOffset's quotient for the next part,
+ * kept in 16 bits as whole eighths of the magnitude plus the remainder's share. */
+typedef struct
+{
+   DeceptusI32 position;
+   DeceptusU16 eighths, sum;
+   DeceptusU8 remainder, negative, wide;
+} LinkAxis;
+
+static void linkAxisStart(LinkAxis* axis, DeceptusI32 position)
+{
+   DeceptusU16 magnitude;
+   axis->position = position;
+   axis->sum = 0;
+   axis->wide = (position > (DeceptusI32)LARGEST_16_BIT_FACTOR) || (position < -(DeceptusI32)LARGEST_16_BIT_FACTOR);
+   axis->negative = position < 0;
+   magnitude = (DeceptusU16)(axis->negative ? -position : position);
+   axis->eighths = (DeceptusU16)(magnitude >> LINK_STEPS_SHIFT);
+   axis->remainder = (DeceptusU8)(magnitude & (LINK_STEPS - 1));
+}
+
+static DeceptusI16 linkAxisOffset(LinkAxis* axis, DeceptusU8 part)
+{
+   DeceptusU16 quotient;
+   if (axis->wide)
+   {
+      return linkOffset(axis->position, part);
+   }
+   axis->sum = (DeceptusU16)(axis->sum + axis->eighths);
+   quotient = (DeceptusU16)(axis->sum + (((DeceptusU16)axis->remainder * part) >> LINK_STEPS_SHIFT));
+   /* the truncated quotient is shifted as a signed value: a negative one rounds away from zero. */
+   if (axis->negative)
+   {
+      return (DeceptusI16) - (DeceptusI16)((quotient + ((1U << POSITION_SHIFT) - 1)) >> POSITION_SHIFT);
+   }
+   return (DeceptusI16)(quotient >> POSITION_SHIFT);
+}
+
+void spikeBallParts(const DeceptusMechanismSet* set, DeceptusU16 index, DeceptusU8* images, DeceptusI16* xs, DeceptusI16* ys)
+{
+   const SpikeBall* ball;
+   LinkAxis across, down;
+   DeceptusI16 anchor_x, anchor_y;
+   DeceptusU8 part;
+   ball = findBall(set, index);
+   if (ball == 0)
+   {
+      for (part = 0; part < SPIKE_BALL_PART_COUNT; ++part)
+      {
+         spikeBallPart(set, index, part, &images[part], &xs[part], &ys[part]);
+      }
+      return;
+   }
+   anchor_x = anchorX(set, index);
+   anchor_y = anchorY(set, index);
+   images[0] = ballImage(ball);
+   xs[0] = (DeceptusI16)(anchor_x + (ball->x >> POSITION_SHIFT) - SPIKE_BALL_FRAME_SIZE / 2);
+   ys[0] = (DeceptusI16)(anchor_y + (ball->y >> POSITION_SHIFT) - SPIKE_BALL_FRAME_SIZE / 2);
+   linkAxisStart(&across, ball->x);
+   linkAxisStart(&down, ball->y);
+   for (part = 1; part < SPIKE_BALL_PART_COUNT; ++part)
+   {
+      /* the source alternates its two link sprites along the chain, starting with the first. */
+      if (part & 1)
+      {
+         images[part] = SPIKE_BALL_IMAGE_LINK_A;
+      }
+      else
+      {
+         images[part] = SPIKE_BALL_IMAGE_LINK_B;
+      }
+      xs[part] = (DeceptusI16)(anchor_x + linkAxisOffset(&across, part) - SPIKE_BALL_LINK_SIZE / 2);
+      ys[part] = (DeceptusI16)(anchor_y + linkAxisOffset(&down, part) - SPIKE_BALL_LINK_SIZE / 2);
+   }
+}
