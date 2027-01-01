@@ -809,6 +809,23 @@ write; the one column per plane keeps its DMA. Pictures unchanged (0 differences
 pictures). A small gain: the Altar went from 91.1% to 91.9%, the Main Hall from 95.8% to 95.6%
 within noise, and the route from 96.1% to 96.2%.
 
+### Rope pieces found in assembler
+
+Finding where the Mausoleum rope's pieces go cost about 3.7 points in that room whenever the rope
+moved (measured by running the search with its result thrown away). Taking the two divisions per
+point out in a test gained only 0.8 of that: on the 68000 one 16-bit divide is about as cheap as a
+reciprocal multiply with its correction, so replacing it does not pay. The rest was the compiled
+C's 32-bit index and sign work and a call per piece to find its image. The search now runs in 68000
+assembler (`src/platform/m68k/ropepieces_find.S`), with the point, the node walk and the piece in
+registers, and reads each piece's image from a table of the short directions, filled once from
+`ropeLinkAngle` (`ropePiecesInit` in `ropepieces.c`). A point whose numbers leave the 16-bit divide
+hands the rope to the C, which stays as the reference. The Amiga keeps the C.
+
+The pieces are the same: on the route, all 100 searches gave the C's pieces, and 3,000 random ropes
+(long and zero links, steep and reversed links, short last pieces, the C fallback) matched piece for
+piece. Pictures unchanged (0 differences over 18,241 pictures). The Mausoleum went from 87.1% to
+89.0%, the route from 96.2% to 96.4%.
+
 ## Retained small prototype
 
 ```powershell

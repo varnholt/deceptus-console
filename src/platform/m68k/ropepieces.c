@@ -5,6 +5,38 @@
 #include "deceptus/engine.h"
 #include "deceptus/ropelink.h"
 
+#ifdef PLATFORM_ROPE_PIECES_FIND
+#include <stddef.h>
+/* the offsets and constants ropepieces_find.S uses. */
+typedef char RopeLayout
+   [((offsetof(DeceptusGrabRope, y) == 48) && (offsetof(DeceptusGrabRope, cumulative_length) == 192) &&
+     (offsetof(DeceptusGrabRope, total_length) == 240) && (offsetof(DeceptusGrabRope, node_count) == 243))
+       ? 1
+       : -1];
+typedef char PieceLayout[((offsetof(RopePiece, y) == 2) && (offsetof(RopePiece, frame) == 4) && (sizeof(RopePiece) == 6)) ? 1 : -1];
+typedef char LinkConstants[((ROPE_LINK_LENGTH == 8) && (ROPE_LINK_CELL == 24) && (ROPE_LINK_IMAGE_KNOT == 17)) ? 1 : -1];
+#define ropePiecesFind ropePiecesFindReference
+
+/* ropeLinkAngle for every direction within ROPE_ANGLE_REACH, with dy made non-negative as it makes
+   it: rows of dy 0 .. reach, each dx -reach .. reach. ropeLinkAngle keeps the same answers, but a
+   call per piece cost the assembler most of its remaining time. */
+#define ROPE_ANGLE_REACH 10
+#define ROPE_ANGLE_ROW (2 * ROPE_ANGLE_REACH + 1)
+DeceptusU8 rope_piece_angles[(ROPE_ANGLE_REACH + 1) * ROPE_ANGLE_ROW];
+
+void ropePiecesInit(void)
+{
+   DeceptusI16 dx, dy;
+   for (dy = 0; dy <= ROPE_ANGLE_REACH; ++dy)
+   {
+      for (dx = -ROPE_ANGLE_REACH; dx <= ROPE_ANGLE_REACH; ++dx)
+      {
+         rope_piece_angles[dy * ROPE_ANGLE_ROW + dx + ROPE_ANGLE_REACH] = ropeLinkAngle(dx, dy);
+      }
+   }
+}
+#endif
+
 /* delta * remaining / link truncated toward zero, as grabRopeProduct and grabRopeQuotient work it out. */
 static __inline__ DeceptusI32 linkShare(DeceptusI32 delta, DeceptusU16 remaining, DeceptusU16 link)
 {

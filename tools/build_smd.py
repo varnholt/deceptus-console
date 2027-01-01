@@ -106,7 +106,9 @@ def build(sdk, data, output, scene="tutorial", assets_dir=None, reuse_assets=Fal
              # 32-bit library routines even for 16x16 products and divisions the cpu does in one instruction.
              '-DPLATFORM_ARITH', '-I' + str(ROOT / 'src/platform/m68k'),
              # the grab rope's solve in 68000 assembler (src/platform/m68k/grabrope_solve.S).
-             '-DPLATFORM_GRAB_ROPE_SOLVE']
+             '-DPLATFORM_GRAB_ROPE_SOLVE',
+             # the rope sprites' pieces in 68000 assembler (src/platform/m68k/ropepieces_find.S).
+             '-DPLATFORM_ROPE_PIECES_FIND']
     if os.environ.get('DECEPTUS_PACING_LOCKED') == '1':
         # one tick per presentation, for the tick-exact route verifiers (include/deceptus/pacing.h).
         flags.append('-DDECEPTUS_PACING_LOCKED')
@@ -128,7 +130,7 @@ def build(sdk, data, output, scene="tutorial", assets_dir=None, reuse_assets=Fal
         sources = [source for source in sources if source != ROOT / 'src/platform/smd/main.c']
         sources += [ROOT / name for name in ('src/game/adventure.c', 'src/game/thunderstorm.c', 'src/game/soundcue.c', 'src/game/music.c', 'src/game/mechanismparts.c', 'src/game/campaign.c',
                     'src/game/weapons/playersword.c', 'src/game/player/playeranimation.c', 'src/game/items/itemheadtorch.c', 'src/game/appearance.c', 'src/game/ropelink.c', 'src/platform/smd/opening.c',
-                    'src/platform/smd/video/background.c', 'src/platform/smd/video/scroll_cells.S', 'src/platform/smd/video/tile_upload.S', 'src/platform/smd/video/graphics_io.c', 'src/platform/m68k/ropepieces.c')]
+                    'src/platform/smd/video/background.c', 'src/platform/smd/video/scroll_cells.S', 'src/platform/smd/video/tile_upload.S', 'src/platform/smd/video/graphics_io.c', 'src/platform/m68k/ropepieces.c', 'src/platform/m68k/ropepieces_find.S')]
         sources += [generated / name for name in metadata['c_sources']]
         sources += compile_audio(sdk, data, generated, folder, clang)
         write_layout(sdk, generated, 'src/platform/smd/video/backgroundlayout.c', 'backgroundlayout.h')

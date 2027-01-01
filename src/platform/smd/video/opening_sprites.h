@@ -599,6 +599,7 @@ static void smdSpritesInit(void)
    if (!smd_sprite_initialized)
    {
       smdObjResetCache();
+      ropePiecesInit();
       smd_sprite_initialized = 1;
    }
    for (index = 0; index < SMD_OBJ_PIECES; ++index)

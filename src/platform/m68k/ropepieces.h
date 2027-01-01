@@ -13,4 +13,11 @@ typedef struct RopePiece
    the same points, angles and cells, in one pass along the rope instead of a walk with three calls
    per point. returns the number of pieces, or capacity + 1 when the rope has more than capacity. */
 DeceptusU8 ropePiecesFind(const DeceptusGrabRope* rope, RopePiece* pieces, DeceptusU8 capacity);
+#ifdef PLATFORM_ROPE_PIECES_FIND
+/* the C, which ropePiecesFind in ropepieces_find.S follows and hands the ropes it cannot take. */
+DeceptusU8 ropePiecesFindReference(const DeceptusGrabRope* rope, RopePiece* pieces, DeceptusU8 capacity);
+/* fills the table of piece images the assembler reads for short directions, from ropeLinkAngle;
+   before the first ropePiecesFind. */
+void ropePiecesInit(void);
+#endif
 #endif
