@@ -1,6 +1,7 @@
 /* original counterparts: mechanisms/rope.cpp and mechanisms/grabrope.cpp. the per-tick motion of the
-   grab ropes: the hot part, which a platform may replace as a whole (src/platform/amiga/mechanisms).
-   as in the original, the chain touches nothing: the player holds on through his hand alone. */
+   grab ropes: the hot part, which a platform may replace as a whole (src/platform/amiga/mechanisms),
+   or only its solve and measure (PLATFORM_GRAB_ROPE_SOLVE, grabropemotion.h). as in the original, the chain
+   touches nothing: the player holds on through his hand alone. */
 #include "grabropemotion.h"
 #include "arith.h"
 #include "deceptus/physics.h"
