@@ -46,6 +46,9 @@
 .define SNES_BG_DIRTY_ROWS 30440
 .define SNES_BG_DMA_BYTES 30448
 .define SNES_BG_FREE_COUNT 30450
+.define SNES_BG_COOLING_COUNT 32548
+; released slots are kept at the top end of free_slots downward (cooling_count in background_work.h).
+.define SNES_BG_SLOTS 1144
 .define SNES_BG_UPLOAD_COUNT 30452
 .define SNES_BG_ROOM_CELLS 30456
 .define SNES_BG_HASH_TOMBSTONES 30458
@@ -711,14 +714,18 @@ release_free:
     tax
     lda #$ffff
     sta.l snes_background_storage+SNES_BG_RESIDENT,x
-    lda.l snes_background_storage+SNES_BG_FREE_COUNT
+    ; free_slots[SNES_BG_SLOTS - 1 - cooling_count++] = slot.
+    lda.l snes_background_storage+SNES_BG_COOLING_COUNT
+    inc a
+    sta.l snes_background_storage+SNES_BG_COOLING_COUNT
+    dec a
     asl a
+    eor #$ffff
+    sec
+    adc #(SNES_BG_SLOTS-1)*2
     tax
     lda.b tcc__r5
     sta.l snes_background_storage+SNES_BG_FREE_SLOTS,x
-    lda.l snes_background_storage+SNES_BG_FREE_COUNT
-    inc a
-    sta.l snes_background_storage+SNES_BG_FREE_COUNT
 release_clear:
     ldx.b tcc__r2
     lda 11,s

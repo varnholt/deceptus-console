@@ -34,7 +34,7 @@
 #define SNES_BG_DMA_COMMAND_COST 768U
 /* vblank lines of the commit's last batch, the scroll and whatever commits after it in the same
  * vblank (snesBackgroundReserve). */
-#define SNES_BG_LAST_VBLANK_LINES 28U
+#define SNES_BG_LAST_VBLANK_LINES 26U
 #define SNES_BG_LINE_CYCLES 1364U
 #define SNES_BG_NONE 255
 /* rows and columns the window may scroll in one presentation before it reloads in forced blank: a
@@ -92,6 +92,11 @@ typedef struct SnesBackgroundWork
    DeceptusU16 dma_batch_ends[SNES_BG_DMA_BATCHES];
    /* what the last batch may cost, so that the sprites still fit in its vblank after it. */
    DeceptusU16 dma_last_budget;
+   /* slots whose last cell left during this preparation, at the top end of free_slots downward.
+    * they join the free ones at the next preparation: the map still showing until this commit
+    * completes may name them, so no pattern is uploaded into them before it. cooling_taken: the
+    * free slots ran out and one of them was taken, so this commit writes the released edges first. */
+   DeceptusU16 cooling_count, cooling_taken;
 } SnesBackgroundWork;
 
 typedef char SnesBackgroundStorageFits[(sizeof(SnesBackgroundWork) <= 32768) ? 1 : -1];
