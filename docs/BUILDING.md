@@ -303,9 +303,10 @@ whole route, the pictures per second and the worst room. Each system's numbers a
   feed input from outside, once per display frame, and need pacing-locked builds.
 - The route's 56 checkpoints are compared in the game. A run that misses one is reported as
   route lost, not measured.
-- The first picture after a room load is left out, as the game does not make up for the load.
+- The first two pictures after a room load are left out: the load and its full redraw, which the
+  game does not make up for either (the SNES commits the redraw with its second picture).
 - The libretro cores (mGBA, Snes9x, Genesis Plus GX) run as fast as they can; the whole route takes
-  seconds. WinUAE runs cycle-exact at warp speed on a hidden desktop (10 to 15 minutes), with the
+  seconds. WinUAE runs cycle-exact at warp speed on a hidden desktop (2 to 4 minutes), with the
   Kickstart ROMs from `D:/games/emulation/amiga`. DOSBox-X runs a 486DX 33 MHz in real time
   (about 6 minutes).
 - The Amiga builds run 60 game ticks a second here instead of 25 (A500) or 50 (A1200): the route
