@@ -51,6 +51,11 @@ static DeceptusU8 slotAddressable(DeceptusU8 plane, DeceptusU16 slot)
    return slot >= 1024;
 }
 
+/* the home entry of a key. patterns are numbered in scan order, so a column or row brings in runs
+ * of neighbouring keys: the shifts spread them over the table, which keeps the probe runs short
+ * (background_hash.asm and background_cell.asm compute the same). */
+#define hashHome(key) ((DeceptusU16)(((key) ^ ((key) << 5) ^ ((key) >> 3)) & (SNES_BG_HASH - 1)))
+
 #ifdef SNES_BACKGROUND_ASM
 /* background_hash.asm addresses the hash arrays by these fixed offsets. */
 typedef char SnesBackgroundHashKeysOffset[(DECEPTUS_BG_OFFSET(hash_keys) == 6864) ? 1 : -1];
@@ -68,12 +73,12 @@ typedef char SnesBackgroundDirtyColumnsOffset[(DECEPTUS_BG_OFFSET(dirty_columns)
 typedef char SnesBackgroundScrollCells[(SNES_BG_SCROLL_CELLS == 3) ? 1 : -1];
 typedef char SnesBackgroundRefreshChangedOffset[(DECEPTUS_BG_OFFSET(scratch.refresh_changed) == 29482) ? 1 : -1];
 typedef char SnesBackgroundSlotListsOffset
-   [(DECEPTUS_BG_OFFSET(resident) == 0 && DECEPTUS_BG_OFFSET(free_slots) == 4576 && DECEPTUS_BG_OFFSET(uploads) == 23248 &&
+   [(DECEPTUS_BG_OFFSET(resident) == 0 && DECEPTUS_BG_OFFSET(unused_slots) == 4576 && DECEPTUS_BG_OFFSET(uploads) == 23248 &&
      DECEPTUS_BG_OFFSET(pending) == 27186 && DECEPTUS_BG_OFFSET(domains) == 28330)
        ? 1
        : -1];
 typedef char SnesBackgroundCountsOffset
-   [(DECEPTUS_BG_OFFSET(free_count) == 30450 && DECEPTUS_BG_OFFSET(upload_count) == 30452 && DECEPTUS_BG_OFFSET(hash_tombstones) == 30458)
+   [(DECEPTUS_BG_OFFSET(unused_count) == 30450 && DECEPTUS_BG_OFFSET(upload_count) == 30452 && DECEPTUS_BG_OFFSET(hash_tombstones) == 30458)
        ? 1
        : -1];
 typedef char SnesBackgroundDirtyRowsOffset[(DECEPTUS_BG_OFFSET(dirty_rows) == 30440) ? 1 : -1];
@@ -88,10 +93,13 @@ typedef char SnesBackgroundDmaListOffset
        : -1];
 typedef char SnesBackgroundBatchOffset
    [(DECEPTUS_BG_OFFSET(dma_batch_count) == 32536 && DECEPTUS_BG_OFFSET(dma_batch_ends) == 32538 && SNES_BG_DMA_BATCHES == 4 &&
-     DECEPTUS_BG_OFFSET(dma_last_budget) == 32546 && DECEPTUS_BG_OFFSET(cooling_count) == 32548 && SNES_BG_SLOTS == 1144 &&
+     DECEPTUS_BG_OFFSET(dma_last_budget) == 32546 && DECEPTUS_BG_OFFSET(cooling_taken) == 32548 && SNES_BG_SLOTS == 1144 &&
      SNES_BG_DMA_BUDGET == 36000U && SNES_BG_DMA_COMMAND_COST == 768U)
        ? 1
        : -1];
+/* background_cell.asm and background_ram.asm size and address the slot lists by these values. */
+typedef char SnesBackgroundSlotLinks
+   [(SNES_BG_SLOT_LINKS == 1150 && SNES_BG_FREE_LIST == SNES_BG_SLOTS && SNES_BG_COOLING_LIST == SNES_BG_SLOTS + 3) ? 1 : -1];
 /* the room's pattern chunks, for the upload staging in background_cell.asm. */
 const DeceptusU8* const* snes_background_pattern_chunks;
 void snesBackgroundStageUploads(void);
@@ -113,7 +121,8 @@ typedef struct SnesBackgroundCellView
 #define DECEPTUS_VIEW_OFFSET(member) ((unsigned long)&((SnesBackgroundCellView*)0)->member)
 typedef char SnesBackgroundCellViewSize[(sizeof(SnesBackgroundCellView) == 40) ? 1 : -1];
 typedef char SnesBackgroundCellViewPool
-   [(DECEPTUS_VIEW_OFFSET(pool_first) == 32 && DECEPTUS_VIEW_OFFSET(pool_end) == 34 && DECEPTUS_VIEW_OFFSET(shared_patterns) == 36) ? 1 : -1];
+   [(DECEPTUS_VIEW_OFFSET(pool_first) == 32 && DECEPTUS_VIEW_OFFSET(pool_end) == 34 && DECEPTUS_VIEW_OFFSET(shared_patterns) == 36) ? 1
+                                                                                                                                    : -1];
 typedef char SnesBackgroundOverflowTile[(SNES_BG_OVERFLOW_TILE == 136) ? 1 : -1];
 typedef char SnesBackgroundCellViewChunks[(DECEPTUS_VIEW_OFFSET(chunks) == 8) ? 1 : -1];
 typedef char SnesBackgroundCellViewClips
@@ -146,7 +155,7 @@ void snesBackgroundReleaseCellsFast(DeceptusU16 plane, DeceptusI16 x, DeceptusI1
 static DeceptusU16 hashFind(DeceptusU16 pattern, DeceptusU8 insert)
 {
    DeceptusU16 key, count, deleted;
-   key = (pattern ^ (pattern >> 5)) & (SNES_BG_HASH - 1);
+   key = hashHome(pattern);
    deleted = SNES_BG_EMPTY;
    for (count = 0; count < SNES_BG_HASH; ++count)
    {
@@ -201,7 +210,7 @@ static void hashRemove(DeceptusU16 hole)
       {
          continue;
       }
-      home = (moved ^ (moved >> 5)) & (SNES_BG_HASH - 1);
+      home = hashHome(moved);
       /* an entry may fill the hole when the hole lies on its probe path. */
       if (((next - home) & (SNES_BG_HASH - 1)) >= ((next - hole) & (SNES_BG_HASH - 1)))
       {
@@ -211,6 +220,86 @@ static void hashRemove(DeceptusU16 hole)
       }
    }
    work->hash_keys[hole] = SNES_BG_EMPTY;
+}
+
+/* which planes can address a pool slot (slotAddressable): both, plane 0 only, plane 1 only. */
+static DeceptusU16 slotKind(DeceptusU16 slot)
+{
+   if (slot < 768)
+   {
+      return 0;
+   }
+   if (slot < 1024)
+   {
+      return 1;
+   }
+   return 2;
+}
+
+static void unlinkSlot(DeceptusU16 slot)
+{
+   DeceptusU16 next, previous;
+   next = snes_background_slot_next[slot];
+   previous = snes_background_slot_prev[slot];
+   snes_background_slot_next[previous] = next;
+   snes_background_slot_prev[next] = previous;
+}
+
+static void appendSlot(DeceptusU16 list, DeceptusU16 slot)
+{
+   DeceptusU16 last;
+   last = snes_background_slot_prev[list];
+   snes_background_slot_next[last] = slot;
+   snes_background_slot_prev[slot] = last;
+   snes_background_slot_next[slot] = list;
+   snes_background_slot_prev[list] = slot;
+}
+
+/* moves every slot of list from to the end of list to. */
+static void spliceList(DeceptusU16 to, DeceptusU16 from)
+{
+   DeceptusU16 first, last, tail;
+   first = snes_background_slot_next[from];
+   if (first == from)
+   {
+      return;
+   }
+   last = snes_background_slot_prev[from];
+   tail = snes_background_slot_prev[to];
+   snes_background_slot_next[tail] = first;
+   snes_background_slot_prev[first] = tail;
+   snes_background_slot_next[last] = to;
+   snes_background_slot_prev[to] = last;
+   snes_background_slot_next[from] = from;
+   snes_background_slot_prev[from] = from;
+}
+
+/* an unreferenced slot found by its pattern leaves its list. */
+static void reviveSlot(DeceptusU16 slot)
+{
+   if (work->references[slot] == 0)
+   {
+      unlinkSlot(slot);
+   }
+}
+
+/* drops the hash entries of the pattern a slot still holds. */
+static void forgetPattern(DeceptusU16 slot)
+{
+   DeceptusU16 domain, key;
+   for (domain = 0; domain < 2; ++domain)
+   {
+      if (work->domains[slot] & (1U << domain))
+      {
+         key = hashFind(work->resident[slot] | (domain << 14), 0);
+         if (key != SNES_BG_EMPTY)
+         {
+            hashRemove(key);
+         }
+      }
+   }
+   work->domains[slot] = 0;
+   work->resident[slot] = SNES_BG_EMPTY;
 }
 
 static void rebuildHash(void)
@@ -223,7 +312,7 @@ static void rebuildHash(void)
    work->hash_tombstones = 0;
    for (index = 1; index < SNES_BG_SLOTS; ++index)
    {
-      if (work->references[index] == 0)
+      if (work->domains[index] == 0)
       {
          continue;
       }
@@ -262,12 +351,15 @@ static void resetCache(void)
    }
    /* the cache allocates from the room's pool only; every other slot is fixed to the patterns
     * the converter placed there. */
-   work->free_count = 0;
-   work->cooling_count = 0;
    work->cooling_taken = 0;
+   for (index = SNES_BG_SLOTS; index < SNES_BG_SLOT_LINKS; ++index)
+   {
+      snes_background_slot_next[index] = index;
+      snes_background_slot_prev[index] = index;
+   }
    for (slot = stage->pool_first; slot < stage->pool_end; ++slot)
    {
-      work->free_slots[work->free_count++] = slot;
+      appendSlot(SNES_BG_FREE_LIST + slotKind(slot), slot);
    }
    for (plane = 0; plane < 2; ++plane)
    {
@@ -290,7 +382,7 @@ static void resetCache(void)
 
 void snesBackgroundReleaseCell(DeceptusU16 plane_index, DeceptusI16 x, DeceptusI16 y)
 {
-   DeceptusU16 address, slot, key, domain;
+   DeceptusU16 address, slot;
    DeceptusU8 plane;
    plane = (DeceptusU8)plane_index;
    address = mapAddress(x, y);
@@ -306,20 +398,7 @@ void snesBackgroundReleaseCell(DeceptusU16 plane_index, DeceptusI16 x, DeceptusI
    }
    if (!--work->references[slot])
    {
-      for (domain = 0; domain < 2; ++domain)
-      {
-         if (work->domains[slot] & (1U << domain))
-         {
-            key = hashFind(work->resident[slot] | (domain << 14), 0);
-            if (key != SNES_BG_EMPTY)
-            {
-               hashRemove(key);
-            }
-         }
-      }
-      work->domains[slot] = 0;
-      work->resident[slot] = SNES_BG_EMPTY;
-      work->free_slots[SNES_BG_SLOTS - 1 - work->cooling_count++] = slot;
+      appendSlot(SNES_BG_COOLING_LIST + slotKind(slot), slot);
    }
 }
 
@@ -353,36 +432,36 @@ static DeceptusU16 placeStaticPattern(DeceptusU8 plane, DeceptusU16 pattern, Dec
    return slot;
 }
 
-/* a slot released during this preparation, for when no free one is left: the commit then writes
- * the released edges before any upload. */
-static DeceptusU16 takeCoolingSlot(DeceptusU8 plane)
+/* the oldest slot of the lists at first (free or cooling) that the plane can address, taken out of
+ * its list with its old pattern forgotten; SNES_BG_EMPTY when there is none. slots only this plane
+ * addresses go first, so the shared ones stay for the other plane. */
+static DeceptusU16 takeSlot(DeceptusU8 plane, DeceptusU16 first)
 {
-   DeceptusU16 index, slot, last;
-   for (index = 0; index < work->cooling_count; ++index)
+   DeceptusU16 list, slot;
+   list = first + 1 + plane;
+   if (snes_background_slot_next[list] == list)
    {
-      slot = work->free_slots[SNES_BG_SLOTS - 1 - index];
-      if (slotAddressable(plane, slot))
+      list = first;
+      if (snes_background_slot_next[list] == list)
       {
-         last = SNES_BG_SLOTS - work->cooling_count;
-         work->free_slots[SNES_BG_SLOTS - 1 - index] = work->free_slots[last];
-         --work->cooling_count;
-         work->cooling_taken = 1;
-         return slot;
+         return SNES_BG_EMPTY;
       }
    }
-   return SNES_BG_EMPTY;
+   slot = snes_background_slot_next[list];
+   unlinkSlot(slot);
+   forgetPattern(slot);
+   return slot;
 }
 
-/* the slots released by the previous preparation join the free ones: its commit is done before
- * this preparation's commit uploads anything. */
+/* the slots released by the previous preparation join the free ones, after them: its commit is
+ * done before this preparation's commit uploads anything. */
 static void releaseCooling(void)
 {
-   DeceptusU16 index;
-   for (index = 0; index < work->cooling_count; ++index)
+   DeceptusU16 kind;
+   for (kind = 0; kind < 3; ++kind)
    {
-      work->free_slots[work->free_count++] = work->free_slots[SNES_BG_SLOTS - 1 - index];
+      spliceList(SNES_BG_FREE_LIST + kind, SNES_BG_COOLING_LIST + kind);
    }
-   work->cooling_count = 0;
    work->cooling_taken = 0;
 }
 
@@ -408,6 +487,7 @@ static DeceptusU16 acquirePattern(DeceptusU8 plane, DeceptusU16 pattern)
    if (work->hash_keys[key] == domain_key)
    {
       slot = work->hash_slots[key];
+      reviveSlot(slot);
    }
    else
    {
@@ -419,24 +499,21 @@ static DeceptusU16 acquirePattern(DeceptusU8 plane, DeceptusU16 pattern)
          if (slotAddressable(plane, index))
          {
             slot = index;
+            reviveSlot(slot);
          }
       }
       if (slot == SNES_BG_EMPTY)
       {
-         index = work->free_count;
-         while (index)
-         {
-            --index;
-            if (slotAddressable(plane, work->free_slots[index]))
-            {
-               slot = work->free_slots[index];
-               work->free_slots[index] = work->free_slots[--work->free_count];
-               break;
-            }
-         }
+         slot = takeSlot(plane, SNES_BG_FREE_LIST);
          if (slot == SNES_BG_EMPTY)
          {
-            slot = takeCoolingSlot(plane);
+            /* a slot released during this preparation: the commit then writes the released
+             * edges before any upload. */
+            slot = takeSlot(plane, SNES_BG_COOLING_LIST);
+            if (slot != SNES_BG_EMPTY)
+            {
+               work->cooling_taken = 1;
+            }
          }
          if (slot == SNES_BG_EMPTY)
          {
@@ -445,6 +522,13 @@ static DeceptusU16 acquirePattern(DeceptusU8 plane, DeceptusU16 pattern)
          }
          work->resident[slot] = pattern;
          queueUpload(slot);
+         /* forgetting the slot's old pattern may have moved hash entries. */
+         key = hashFind(domain_key, 1);
+         if (key == SNES_BG_EMPTY)
+         {
+            work->status.error = 2;
+            return 0;
+         }
       }
       if (work->hash_keys[key] == SNES_BG_DELETED)
       {

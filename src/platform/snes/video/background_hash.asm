@@ -23,13 +23,20 @@ snesBackgroundHashFind:
     lda #0
     tcd
     ; return address 3 bytes, saved state 7 bytes: pattern 11,s, insert 13,s.
+    ; home entry: (pattern ^ pattern << 5 ^ pattern >> 3) & 2047, as hashHome.
+    lda 11,s
+    asl a
+    asl a
+    asl a
+    asl a
+    asl a
+    eor 11,s
+    sta.b tcc__r1
     lda 11,s
     lsr a
     lsr a
     lsr a
-    lsr a
-    lsr a
-    eor 11,s
+    eor.b tcc__r1
     and #2047
     asl a
     tax
