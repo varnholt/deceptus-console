@@ -1167,10 +1167,10 @@ static void smdSpritesPreload(void)
       {
          continue;
       }
-      if (slot->resource < SMD_SPRITE_RAW_RESOURCES)
+      if (smd_sprite_raw_pieces[slot->resource] != SMD_SPRITE_PACKED_ONLY)
       {
          /* a piece is four tiles of eight long words. */
-         smdWriteTiles(smd_sprite_raw + (smd_sprite_raw_pieces[slot->resource] + slot->piece) * 32, smdObjTile(index), 4);
+         smdWriteTiles(smd_sprite_raw + smd_sprite_raw_map[smd_sprite_raw_pieces[slot->resource] + slot->piece] * 32, smdObjTile(index), 4);
       }
       else
       {

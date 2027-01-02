@@ -517,6 +517,7 @@ picture went from 1.87 to 1.81 with the same pictures.
 The other sprites cannot all be kept unpacked: they would need about 1.4 MB more ROM. The Crypt's
 nine collapsing platforms alone have about 640 different pieces (82 KB), more than the ROM has
 left (about 42 KB after the player frames).
+Part of them is kept unpacked since; see "Crumbling platform frames from ROM" below.
 
 ### Where the game tick goes
 
@@ -865,6 +866,33 @@ Pictures unchanged (0 differences over 18,241 pictures).
 | 22 Mausoleum | 89.0% | 90.0% |
 | 25 Crypt | 91.4% | 92.4% |
 | Whole route | 96.4% | 96.9% |
+
+### Crumbling platform frames from ROM
+
+In the Crypt, about two thirds of the sprite pieces sent to video memory belong to the crumbling
+platforms. Their 152 frames share almost no pieces, so nearly every piece they show is sent anew
+and had to be unpacked first. Switching these uploads off made the Crypt 3.6 points faster, and
+sending them with a plain copy instead of unpacking 2.4 points.
+
+The converter (`compile_sprites` in `tools/smd_opening_assets.py`) now keeps the platform's first
+frames unpacked, up to 40 KB of pieces (`UNPACKED_COLLAPSE_BYTES`, 69 of the 152 frames). Each
+piece is stored once: `smd_sprite_raw_map` gives the place of each of a frame's pieces in
+`smd_sprite_raw`, which also removes repeated pieces from the player's frames. Frames kept
+unpacked no longer carry a packed copy, so the ROM grows by only about 7 KB (about 62 KB left).
+The other frames are unpacked as before. A frame is sent by copy when `smd_sprite_raw_pieces` has
+a place for it (`smdSpritesPreload` in `video/opening_sprites.h`).
+
+These 69 frames already give the whole gain measured with every platform piece sent by copy.
+Pictures unchanged (0 differences over 18,241 pictures), no extra RAM.
+
+| Room | Before | After |
+| --- | ---: | ---: |
+| 25 Crypt | 92.5% | 94.9% |
+| Whole route | 96.8% | 96.9% |
+
+A larger background tile cache was measured again per room, with the sprite slots the Altar and the
+Sewers never use at once (at most 31 of 80 in a picture): 64 or 128 more tiles changed these rooms by
+less than half a point (Altar 92.1 to 91.8, Sewers 92.6 to 93.0), so the split stays as it is.
 
 ## Retained small prototype
 
