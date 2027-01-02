@@ -712,6 +712,12 @@ int main(void)
          snesScreenOn();
          screen_blanked = 0;
       }
+      /* a fresh room's first commit uploads the whole window with the screen off: it belongs to the
+       * room load, which is not made up for, so the next ticks count from its end. */
+      if (room_loaded)
+      {
+         previous_vblank = snes_vblank_count;
+      }
       if (started == 0)
       {
          presentStart(ticks, buffer);
