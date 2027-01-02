@@ -135,6 +135,10 @@ void snesBackgroundLoadCellFast(DeceptusU16 plane, DeceptusI16 x, DeceptusI16 y,
 void snesBackgroundReleaseCellFast(DeceptusU16 plane, DeceptusI16 x, DeceptusI16 y);
 #define loadCell(plane, x, y, dirty) snesBackgroundLoadCellFast((plane), (x), (y), (dirty))
 #define releaseCell(plane, x, y) snesBackgroundReleaseCellFast((plane), (x), (y))
+void snesBackgroundLoadCellsFast(DeceptusU16 plane, DeceptusI16 x, DeceptusI16 y, DeceptusU16 count, DeceptusU16 down);
+void snesBackgroundReleaseCellsFast(DeceptusU16 plane, DeceptusI16 x, DeceptusI16 y, DeceptusU16 count, DeceptusU16 down);
+#define loadCells(plane, x, y, count, down) snesBackgroundLoadCellsFast((plane), (x), (y), (count), (down))
+#define releaseCells(plane, x, y, count, down) snesBackgroundReleaseCellsFast((plane), (x), (y), (count), (down))
 #else
 static DeceptusU16 hashFind(DeceptusU16 pattern, DeceptusU8 insert)
 {
@@ -1203,6 +1207,57 @@ static DeceptusI16 stepToward(DeceptusI16 from, DeceptusI16 to)
 
 /* moves the window by at most one cell on each axis: releases the column and row that leave it,
  * loads those that enter, and notes the released ones for a commit spread over several vblanks. */
+#ifndef SNES_BACKGROUND_ASM
+/* count cells from (x, y), down a column when down is nonzero, otherwise along a row; none is
+ * marked dirty. */
+static void loadCells(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y, DeceptusU16 count, DeceptusU8 down)
+{
+   for (; count; --count)
+   {
+      loadCell(plane, x, y, 0);
+      if (down)
+      {
+         ++y;
+      }
+      else
+      {
+         ++x;
+      }
+   }
+}
+
+static void releaseCells(DeceptusU8 plane, DeceptusI16 x, DeceptusI16 y, DeceptusU16 count, DeceptusU8 down)
+{
+   for (; count; --count)
+   {
+      releaseCell(plane, x, y);
+      if (down)
+      {
+         ++y;
+      }
+      else
+      {
+         ++x;
+      }
+   }
+}
+#endif
+
+/* adds a map row to the plane's changed rows. */
+static void markRowDirty(DeceptusU8 plane, DeceptusI16 y)
+{
+   DeceptusU16 row, bit;
+   row = (y & 31) >> 4;
+   bit = 1U << (y & 15);
+   if (!(work->dirty_rows[plane][row] & bit))
+   {
+      work->dirty_rows[plane][row] |= bit;
+      work->dma_bytes += 128;
+   }
+}
+
+/* the column and the row the camera step leaves are released, the ones it enters loaded, each in
+ * one call per plane; the entered edges are marked dirty once. */
 static void scrollStep(DeceptusI16 left, DeceptusI16 top)
 {
    DeceptusI16 x, y, added_column;
@@ -1222,37 +1277,36 @@ static void scrollStep(DeceptusI16 left, DeceptusI16 top)
       if ((left != work->left) && (stage->pool_first != stage->pool_end))
       {
          x = (left > work->left) ? work->left : work->left + SNES_BG_WIDTH - 1;
-         for (y = work->top; y < work->top + SNES_BG_HEIGHT; ++y)
-         {
-            releaseCell((DeceptusU8)plane, x, y);
-         }
+         releaseCells((DeceptusU8)plane, x, work->top, SNES_BG_HEIGHT, 1);
       }
       if ((top != work->top) && (stage->pool_first != stage->pool_end))
       {
          y = (top > work->top) ? work->top : work->top + SNES_BG_HEIGHT - 1;
-         for (x = work->left; x < work->left + SNES_BG_WIDTH; ++x)
-         {
-            releaseCell((DeceptusU8)plane, x, y);
-         }
+         releaseCells((DeceptusU8)plane, work->left, y, SNES_BG_WIDTH, 0);
       }
       added_column = -1;
       if (left != work->left)
       {
          added_column = (left > work->left) ? left + SNES_BG_WIDTH - 1 : left;
-         for (y = top; y < top + SNES_BG_HEIGHT; ++y)
-         {
-            loadCell((DeceptusU8)plane, added_column, y, 1);
-         }
+         markColumnDirty((DeceptusU8)plane, (DeceptusU8)(added_column & 63));
+         loadCells((DeceptusU8)plane, added_column, top, SNES_BG_HEIGHT, 1);
       }
       if (top != work->top)
       {
          y = (top > work->top) ? top + SNES_BG_HEIGHT - 1 : top;
-         for (x = left; x < left + SNES_BG_WIDTH; ++x)
+         markRowDirty((DeceptusU8)plane, y);
+         /* the entered column, at either end of the row, is loaded already. */
+         if (added_column == left)
          {
-            if (x != added_column)
-            {
-               loadCell((DeceptusU8)plane, x, y, 2);
-            }
+            loadCells((DeceptusU8)plane, left + 1, y, SNES_BG_WIDTH - 1, 0);
+         }
+         else if (added_column == left + SNES_BG_WIDTH - 1)
+         {
+            loadCells((DeceptusU8)plane, left, y, SNES_BG_WIDTH - 1, 0);
+         }
+         else
+         {
+            loadCells((DeceptusU8)plane, left, y, SNES_BG_WIDTH, 0);
          }
       }
    }
