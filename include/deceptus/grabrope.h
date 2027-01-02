@@ -13,6 +13,9 @@ typedef struct DeceptusGrabRope
    DeceptusU8 mechanism_index, node_count;
    /* the last tick left every node where it was: a rope at rest is a fixed point of the tick. */
    DeceptusU8 settled;
+   /* with PLATFORM_GRAB_ROPE_SOLVE: the nodes moved since cumulative_length and total_length were
+      measured (grabRopesMeasureOwed). */
+   DeceptusU8 lengths_owed;
 } DeceptusGrabRope;
 
 typedef struct DeceptusGrabRopeSet
@@ -26,6 +29,12 @@ DeceptusU8 deceptusGrabRopesInit(struct DeceptusEngine* engine);
 void deceptusGrabRopesTick(struct DeceptusEngine* engine);
 void deceptusGrabRopePin(struct DeceptusEngine* engine, DeceptusU8 rope, DeceptusU8 node, DeceptusFixed x, DeceptusFixed y);
 DeceptusU16 deceptusGrabRopeDistance(DeceptusI32 x, DeceptusI32 y);
+#ifdef PLATFORM_GRAB_ROPE_SOLVE
+/* only drawing reads a rope's lengths, so with PLATFORM_GRAB_ROPE_SOLVE they are measured when owed,
+   once before a picture's rope is drawn instead of after every tick; the platform calls this after
+   the last tick of a picture and before it draws the ropes. */
+void grabRopesMeasureOwed(struct DeceptusEngine* engine);
+#endif
 DeceptusU16 deceptusGrabRopeLength(const struct DeceptusEngine* engine, DeceptusU8 rope);
 DeceptusU8 deceptusGrabRopePointAt(
    const struct DeceptusEngine* engine,

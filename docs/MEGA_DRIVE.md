@@ -894,6 +894,30 @@ A larger background tile cache was measured again per room, with the sprite slot
 Sewers never use at once (at most 31 of 80 in a picture): 64 or 128 more tiles changed these rooms by
 less than half a point (Altar 92.1 to 91.8, Sewers 92.6 to 93.0), so the split stays as it is.
 
+### Rope lengths measured once per picture
+
+In the Mausoleum's slow pictures (over 3 frames), the swinging ropes' game ticks took about 250
+scan lines: the solve 176, moving the nodes 32 and measuring the rope 33. The measure works out each
+node's distance along the rope, one square root per link, after every tick. Only drawing the rope
+reads those distances, and a picture runs two to four ticks.
+
+With the 68000 solve (`PLATFORM_GRAB_ROPE_SOLVE`), a tick now only marks a moved rope's lengths as
+owed (`lengths_owed` in include/deceptus/grabrope.h). `grabRopesMeasureOwed`
+(src/engine/mechanisms/grabropemotion.c) measures them once before the picture is drawn
+(src/platform/smd/opening.c). The positions, and so the game, do not depend on the lengths. The
+other ports are unchanged.
+
+Pictures unchanged (0 differences over 18,241 pictures), no extra RAM.
+
+| Room | Before | After |
+| --- | ---: | ---: |
+| 22 Mausoleum | 90.2% | 91.2% |
+| Whole route | 96.9% | 97.1% |
+
+The rope's sprites already go straight to the sprite list as one request (see "Rope links as one
+sprite request" above), the idea the SNES took over in its #212. In slow pictures the rope has
+moved, so its pieces must be found again each time; keeping pieces for more ropes would not help.
+
 ## Retained small prototype
 
 ```powershell
