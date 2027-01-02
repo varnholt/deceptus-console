@@ -6,10 +6,10 @@ Updated 1 January 2027.
 
 | Target | Opening | Speed | Audio |
 | --- | --- | --- | --- |
-| GBA | All 26 rooms, route passes | 59.2 pictures per second; 99.9% game speed over the route, every room at 99.9% or more except Cannon Fodder (99.2%) | Music and sound effects |
+| GBA | All 26 rooms, route passes | 59.6 pictures per second; 100.0% game speed over the route, every room at 100.0% except Cannon Fodder (99.9%) | Music and sound effects |
 | Amiga 500 | All 26 rooms | about 24.8 of 25 pictures per second over the route | Music and sound effects |
 | Amiga 1200 | All 26 rooms | about 49.7 of 50 over the route | Music and sound effects |
-| SNES (SA-1 cartridge) | All 26 rooms, route passes | 27.8 pictures per second; 98.6% game speed over the route; slowest rooms Sewers 93.5%, Altar 95.4%, Guards' Office 95.4%, Mausoleum 96.8%, Crypt 97.4% | Music and sound effects |
+| SNES (SA-1 cartridge) | All 26 rooms, route passes | 27.9 pictures per second; 98.9% game speed over the route; slowest rooms Altar 95.3%, Guards' Office 96.5%, Sewers 96.7%, Mausoleum 96.8%, Crypt 97.3% | Music and sound effects |
 | Mega Drive | All 26 rooms, route passes | about 43 pictures and 60 ticks per second in the first room (full game speed); 97.1% game speed over the whole route | Music and sound effects |
 | MS-DOS (486DX/33, VGA) | All 26 rooms, route passes | 35 of 35 pictures per second in every room on the route, no late picture (DOSBox-X as a 486DX/33) | Sound Blaster music and sound cues; silent without a card |
 | Native host | Shared simulation, small preview, engine and converter tests | | |
@@ -17,7 +17,7 @@ Updated 1 January 2027.
 "Route passes" means the 56-checkpoint normal-input route from New Game to the sword
 attack replays tick for tick against the native C simulation (`python deceptus.py verify
 gba`, `snes`, `smd`, `dos`; the DOS check runs in DOSBox-X on Windows only). The Amiga route is replayed with local WinUAE harnesses only; there
-is no Amiga verifier in the repository yet. The GBA speed figures come from `python tools/speed_report.py` (1 January 2027), the SNES figures from the same tool (2 January 2027). The
+is no Amiga verifier in the repository yet. The GBA and SNES speed figures come from `python tools/speed_report.py` (2 January 2027). The
 Mega Drive figures are measured in the README clips
 (`tools/capture_showcase.py`, December 26; the Mega Drive clip December 30). The Mega Drive's whole-route
 figure is the real game speed that `python tools/speed_report.py --system smd` measures over the route
@@ -43,12 +43,12 @@ or better, measured as the share of late pictures per room; the worst room decid
   the rope room (22), room 19 and scroll paint
   ([details](AMIGA.md#where-the-a500-is-still-late)).
 - Amiga 1200: done.
-- SNES: 98.6% game speed over the route on the SA-1 cartridge; the busiest rooms still drop ticks (#13).
-  In Sewers, the one room whose background slots are all handed out while the game runs, releasing
-  and looking up cells on fast camera moves still costs too much; in Mausoleum the rope pieces
-  (working them out and drawing them) cost about 3 points; in Altar and Crypt the busy pictures
-  are sprite-heavy, and faster pictures there shift which pictures drop ticks. The sprite update never runs past the end of vblank, and background and sprites
-  change in the same picture (one exception over the route). In about 600 pictures a cell at the
+- SNES: 98.9% game speed over the route on the SA-1 cartridge; the busiest rooms still drop ticks (#13).
+  In Altar, refreshing the animated background areas costs about 4.5 points: a step of the largest
+  one brings about 75 new patterns, each uploaded as a transfer of its own. In Mausoleum the rope
+  pieces (working them out and drawing them) cost about 3 points. Sewers streams its background
+  with freed slots that keep their pattern until they are reused. The sprite update never runs
+  past the end of vblank, and background and sprites change in the same picture. In about 600 pictures a cell at the
   screen edge shows a wrong pattern, 1 to 3 pixels wide, for one picture: an accepted trade for
   keeping sprites and background together. The route check needs a cartridge built with `DECEPTUS_PACING_LOCKED=1`.
 - Mega Drive: below target; busy rooms still take more than three display frames per picture (#12).
