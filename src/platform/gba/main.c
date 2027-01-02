@@ -292,8 +292,14 @@ static DeceptusU8 __attribute__((section(".romtext"), noinline)) objectPaletteFi
  * outside the resource's palette, first to first + count - 1. it runs in IWRAM on every rebased
  * upload, so aligned runs take four pixels per word: byte lanes added without carries between them,
  * and the range checked per lane with the same bounds. */
-static DeceptusU8 __attribute__((noinline))
-rebasePixels(DeceptusU8* destination, const DeceptusU8* source, DeceptusU16 bytes, DeceptusU16 first, DeceptusU16 count, DeceptusI16 delta)
+static DeceptusU8 __attribute__((noinline)) rebasePixels(
+   DeceptusU8* destination,
+   const DeceptusU8* source,
+   DeceptusU16 bytes,
+   DeceptusU16 first,
+   DeceptusU16 count,
+   DeceptusI16 delta
+)
 {
    const DeceptusU32 high = 0x80808080UL, low = 0x7f7f7f7fUL, lanes = 0x01010101UL;
    DeceptusU32 word, nonzero, lower, upper, shift, above_first, above_last, bad;
