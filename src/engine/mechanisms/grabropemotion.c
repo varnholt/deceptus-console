@@ -13,7 +13,22 @@
 #ifdef PLATFORM_GRAB_ROPE_SOLVE
 void grabRopeMeasure(DeceptusGrabRope* rope)
 {
-   rope->total_length = platformGrabRopeMeasure(rope->x, rope->y, rope->cumulative_length, rope->node_count);
+   rope->lengths_owed = 1;
+}
+
+void grabRopesMeasureOwed(DeceptusEngine* engine)
+{
+   DeceptusGrabRope* rope;
+   DeceptusU8 index;
+   for (index = 0; index < engine->grab_ropes.count; ++index)
+   {
+      rope = &engine->grab_ropes.ropes[index];
+      if (rope->lengths_owed)
+      {
+         rope->total_length = platformGrabRopeMeasure(rope->x, rope->y, rope->cumulative_length, rope->node_count);
+         rope->lengths_owed = 0;
+      }
+   }
 }
 
 static void ropeSolve(const DeceptusEngine* engine, DeceptusGrabRope* rope, DeceptusU8 pinned, DeceptusFixed pin_x, DeceptusFixed pin_y)

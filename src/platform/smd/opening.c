@@ -311,6 +311,7 @@ int main(bool hard_reset)
       }
       audioPlayCues(&adventure.sounds);
       followMusic(&adventure.music);
+      grabRopesMeasureOwed(&adventure.campaign.engine);
       deceptusRender(&adventure.campaign.engine, &frame);
       flags = deceptusAdventurePresentationFlags(&adventure);
       smdBackgroundSetFlags(flags);
