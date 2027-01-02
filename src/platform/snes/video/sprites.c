@@ -391,6 +391,15 @@ static void snesObjDrawResourceReference(const SnesObjRequest* request, Deceptus
 }
 #endif
 
+static DeceptusU8 snesObjPriority(DeceptusU8 family)
+{
+   if ((family == SPRITE_ROPE_LINK) || (family == SPRITE_ITEM_ICON))
+   {
+      return 3;
+   }
+   return 2;
+}
+
 /* one coordinate of the points along a rope link: start + delta * remaining / length, truncated
  * toward zero as the shared deceptusGrabRopePointFrom computes it, kept as the quotient and
  * remainder of |delta| * remaining so that each further piece only adds its step. */
@@ -464,13 +473,13 @@ static DeceptusU8 snesRopeSteppable(const DeceptusGrabRope* chain)
 static DeceptusU8 snesRopeSprites(const DeceptusEngine* engine, DeceptusSpriteEmitter emit, void* context)
 {
    const DeceptusGrabRope* chain;
-   DeceptusSpriteAppearance sprite;
    SnesRopeAxis axis_x, axis_y;
    DeceptusU16 distance, previous_distance, length, height, total, previous_total, remaining, link, step;
    DeceptusU8 rope, node, started, steppable;
    DeceptusI16 x, y, previous_x, previous_y, cell_x, cell_y;
-   sprite.family = SPRITE_ROPE_LINK;
-   sprite.flip_x = 0;
+   DeceptusU16 frame;
+   (void)emit;
+   (void)context;
    remaining = 0;
    for (rope = 0; rope < engine->grab_ropes.count; ++rope)
    {
@@ -544,21 +553,28 @@ static DeceptusU8 snesRopeSprites(const DeceptusEngine* engine, DeceptusSpriteEm
          }
          if (distance == 0)
          {
-            sprite.frame = ROPE_LINK_IMAGE_KNOT;
+            frame = ROPE_LINK_IMAGE_KNOT;
             cell_x = (DeceptusI16)(x - ROPE_LINK_CELL / 2);
             cell_y = (DeceptusI16)(y - ROPE_LINK_CELL / 2);
          }
          else
          {
-            sprite.frame = ropeLinkAngle((DeceptusI16)(x - previous_x), (DeceptusI16)(y - previous_y));
-            ropeLinkCell(previous_x, previous_y, x, y, (DeceptusU16)(distance - previous_distance), ROPE_LINK_LENGTH, &cell_x, &cell_y);
+            frame = ropeLinkAngle((DeceptusI16)(x - previous_x), (DeceptusI16)(y - previous_y));
+            if (distance - previous_distance == ROPE_LINK_LENGTH)
+            {
+               /* ropeLinkCell for a full piece: the middle of its points. */
+               cell_x = (DeceptusI16)(x - (DeceptusI16)(x - previous_x) / 2 - ROPE_LINK_CELL / 2);
+               cell_y = (DeceptusI16)(y - (DeceptusI16)(y - previous_y) / 2 - ROPE_LINK_CELL / 2);
+            }
+            else
+            {
+               ropeLinkCell(previous_x, previous_y, x, y, (DeceptusU16)(distance - previous_distance), ROPE_LINK_LENGTH, &cell_x, &cell_y);
+            }
          }
-         sprite.x = cell_x - engine->camera_x;
-         sprite.y = cell_y - engine->camera_y;
-         if (!emit(context, &sprite))
-         {
-            return 0;
-         }
+         /* what snesObjAppearance does for a rope piece, without the emitter call. */
+         snesObjAdd(
+            SNES_ROPE_LINK_FIRST + frame, cell_x - engine->camera_x, cell_y - engine->camera_y, 0, snesObjPriority(SPRITE_ROPE_LINK)
+         );
          if (distance >= length)
          {
             break;
@@ -578,15 +594,6 @@ static DeceptusU8 snesRopeSprites(const DeceptusEngine* engine, DeceptusSpriteEm
 
 /* the rope and the inventory's item picture sit above every background; the item picture shows
  * through a gap in the menu layer (ui.h). */
-static DeceptusU8 snesObjPriority(DeceptusU8 family)
-{
-   if ((family == SPRITE_ROPE_LINK) || (family == SPRITE_ITEM_ICON))
-   {
-      return 3;
-   }
-   return 2;
-}
-
 static DeceptusU8 snesObjAppearance(void* context, const DeceptusSpriteAppearance* sprite)
 {
    static const DeceptusU16 first[DECEPTUS_SPRITE_FAMILY_COUNT] = {
