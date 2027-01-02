@@ -381,6 +381,21 @@ def compile_sprites(data,output,writer):
                       limitation='unused prototype portal actor frame18 is transparent; original opening does not use it')
 
 
+def shared_pattern_bits(fixed,clips,pattern_count):
+    """One bit per pattern, set when cells of both planes show it: only those can share a slot
+    between the planes, so the cache looks for the other plane's copy of no other pattern."""
+    planes=[set(),set()]
+    for plane,cells in ((0,fixed['background']),(1,fixed['foreground'])):
+        planes[plane].update(int(word)&0x3FFF for word in np.frombuffer(cells,dtype='<u2')[0::2])
+    for clip,cells in zip(clips,fixed['clips']):
+        planes[clip.get('plane',0)].update(int(word)&0x3FFF for word in np.frombuffer(cells,dtype='<u2')[0::2])
+    bits=bytearray((pattern_count+7)//8 or 1)
+    for pattern in planes[0]&planes[1]:
+        if pattern<pattern_count:
+            bits[pattern>>3]|=1<<(pattern&7)
+    return bits
+
+
 def compile_tutorial(data,output,rooms=26,sprites=True):
     data,output=Path(data).resolve(),Path(output).resolve();output.mkdir(parents=True,exist_ok=True)
     recipes,identity=ensure_original_imports(data)
@@ -428,7 +443,9 @@ def compile_tutorial(data,output,rooms=26,sprites=True):
         if converted['storm_entries']:
             storm_pointer=prefix+'_storm_entries'
             animation_lines.append('static const DeceptusU8 '+storm_pointer+'[] = {'+','.join(map(str,converted['storm_entries']))+'};')
-        stage_lines.append('    {'+','.join([patterns,background,front,palette,str(image.width//8),str(image.height//8),str(converted['pattern_count']),pointer,str(len(animations)),json.dumps(recipe['title']),str(fixed['pool_first']),str(fixed['pool_end']),storm_pointer,str(len(converted['storm_entries']))])+'},')
+        shared_pointer=prefix+'_shared_patterns'
+        animation_lines.append('static const DeceptusU8 '+shared_pointer+'[] = {'+','.join(map(str,shared_pattern_bits(fixed,clips,converted['pattern_count'])))+'};')
+        stage_lines.append('    {'+','.join([patterns,background,front,palette,str(image.width//8),str(image.height//8),str(converted['pattern_count']),pointer,str(len(animations)),json.dumps(recipe['title']),str(fixed['pool_first']),str(fixed['pool_end']),storm_pointer,str(len(converted['storm_entries'])),shared_pointer])+'},')
         reports.append(dict(room=index,patterns=converted['pattern_count'],animations=len(clips),world_palette_banks=7,color_fidelity=converted['metrics'],
                             cache_pool=[fixed['pool_first'],fixed['pool_end']]))
         print(f'converted SNES room{index}: {converted["pattern_count"]}patterns, cache pool {fixed["pool_first"]}-{fixed["pool_end"]-1}',flush=True)
@@ -448,7 +465,7 @@ def compile_tutorial(data,output,rooms=26,sprites=True):
             '#define SNES_SPRITE_QUADS 1',
             'typedef struct SnesRomBlob { const DeceptusU8 *const *chunks; DeceptusU32 bytes; } SnesRomBlob;',
             'typedef struct SnesBackgroundAnimation { DeceptusU16 left,top,columns,rows,frames,frame_ticks,required_flags,forbidden_flags; const DeceptusU16 *durations; SnesRomBlob cells; DeceptusU8 plane; } SnesBackgroundAnimation;',
-            'typedef struct SnesStage { SnesRomBlob patterns,background,foreground; const DeceptusU8 *palette; DeceptusU16 columns,rows,pattern_count; const SnesBackgroundAnimation *animations; DeceptusU8 animation_count; const char *title; DeceptusU16 pool_first,pool_end; const DeceptusU8 *storm_entries; DeceptusU8 storm_count; } SnesStage;',
+            'typedef struct SnesStage { SnesRomBlob patterns,background,foreground; const DeceptusU8 *palette; DeceptusU16 columns,rows,pattern_count; const SnesBackgroundAnimation *animations; DeceptusU8 animation_count; const char *title; DeceptusU16 pool_first,pool_end; const DeceptusU8 *storm_entries; DeceptusU8 storm_count; const DeceptusU8 *shared_patterns; } SnesStage;',
             'typedef struct SnesSpriteResource { const DeceptusU8 *graphics; const DeceptusU16 *palette; DeceptusU16 bytes; DeceptusU8 columns,rows,trim_x,trim_y; } SnesSpriteResource;',
             'typedef struct SnesFontGlyph { DeceptusU16 layout; DeceptusU8 columns; } SnesFontGlyph;',
             'extern const SnesStage snes_stages[SNES_STAGE_COUNT];','extern const SnesSpriteResource snes_sprite_resources[SNES_SPRITE_RESOURCE_COUNT];',

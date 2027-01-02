@@ -64,6 +64,7 @@
 .define VIEW_CLIP_BOTTOM 28
 .define VIEW_POOL_FIRST 32
 .define VIEW_POOL_END 34
+.define VIEW_SHARED_PATTERNS 36
 .define OVERFLOW_TILE 136
 .define OVERFLOW_ADDRESS $1880
 .define REFRESH_CHUNKS 0
@@ -386,8 +387,30 @@ load_slow:
 
 load_miss:
     ; x = key * 2 of the insert position, tcc__r2 = domain key. the other
-    ; plane's entry for the pattern may share its slot.
+    ; plane's entry for the pattern may share its slot, when cells of both
+    ; planes show the pattern.
     stx.b tcc__r4
+    lda.b tcc__r2
+    and #7
+    asl a
+    tax
+    lda.l cell_bits,x
+    sta.b tcc__r0
+    lda.l snes_background_cell_view+VIEW_SHARED_PATTERNS
+    sta.b tcc__r1
+    lda.l snes_background_cell_view+VIEW_SHARED_PATTERNS+2
+    sta.b tcc__r1h
+    lda.b tcc__r2
+    and #$3fff
+    lsr a
+    lsr a
+    lsr a
+    tay
+    lda [tcc__r1],y
+    and.b tcc__r0
+    bne load_miss_other
+    jmp load_free
+load_miss_other:
     pea 0
     lda.b tcc__r2
     eor #$4000

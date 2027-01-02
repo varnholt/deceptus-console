@@ -107,10 +107,13 @@ typedef struct SnesBackgroundCellView
    DeceptusU16 clip_left[2], clip_top[2], clip_right[2], clip_bottom[2];
    /* the room's cache pool, which static cells never name. */
    DeceptusU16 pool_first, pool_end;
+   /* one bit per pattern that cells of both planes show (SnesStage.shared_patterns). */
+   const DeceptusU8* shared_patterns;
 } SnesBackgroundCellView;
 #define DECEPTUS_VIEW_OFFSET(member) ((unsigned long)&((SnesBackgroundCellView*)0)->member)
-typedef char SnesBackgroundCellViewSize[(sizeof(SnesBackgroundCellView) == 36) ? 1 : -1];
-typedef char SnesBackgroundCellViewPool[(DECEPTUS_VIEW_OFFSET(pool_first) == 32 && DECEPTUS_VIEW_OFFSET(pool_end) == 34) ? 1 : -1];
+typedef char SnesBackgroundCellViewSize[(sizeof(SnesBackgroundCellView) == 40) ? 1 : -1];
+typedef char SnesBackgroundCellViewPool
+   [(DECEPTUS_VIEW_OFFSET(pool_first) == 32 && DECEPTUS_VIEW_OFFSET(pool_end) == 34 && DECEPTUS_VIEW_OFFSET(shared_patterns) == 36) ? 1 : -1];
 typedef char SnesBackgroundOverflowTile[(SNES_BG_OVERFLOW_TILE == 136) ? 1 : -1];
 typedef char SnesBackgroundCellViewChunks[(DECEPTUS_VIEW_OFFSET(chunks) == 8) ? 1 : -1];
 typedef char SnesBackgroundCellViewClips
@@ -488,6 +491,7 @@ static void updateClipPlanes(void)
    view->pattern_count = stage->pattern_count;
    view->pool_first = stage->pool_first;
    view->pool_end = stage->pool_end;
+   view->shared_patterns = stage->shared_patterns;
    snes_background_pattern_chunks = stage->patterns.chunks;
    view->chunks[0] = stage->background.chunks;
    view->chunks[1] = stage->foreground.chunks;
