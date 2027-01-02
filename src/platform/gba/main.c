@@ -288,10 +288,65 @@ static DeceptusU8 __attribute__((section(".romtext"), noinline)) objectPaletteFi
    return 1;
 }
 
+/* each nonzero pixel moved by delta palette entries into destination; 0 when a nonzero pixel lies
+ * outside the resource's palette, first to first + count - 1. it runs in IWRAM on every rebased
+ * upload, so aligned runs take four pixels per word: byte lanes added without carries between them,
+ * and the range checked per lane with the same bounds. */
+static DeceptusU8 __attribute__((noinline))
+rebasePixels(DeceptusU8* destination, const DeceptusU8* source, DeceptusU16 bytes, DeceptusU16 first, DeceptusU16 count, DeceptusI16 delta)
+{
+   const DeceptusU32 high = 0x80808080UL, low = 0x7f7f7f7fUL, lanes = 0x01010101UL;
+   DeceptusU32 word, nonzero, lower, upper, shift, above_first, above_last, bad;
+   const DeceptusU32* source_words;
+   DeceptusU32* destination_words;
+   DeceptusU16 pixel, words, end;
+   DeceptusU8 value;
+   end = first + count;
+   pixel = 0;
+   if ((((DeceptusU32)destination | (DeceptusU32)source | bytes) & 3) == 0)
+   {
+      source_words = (const DeceptusU32*)source;
+      destination_words = (DeceptusU32*)destination;
+      lower = (DeceptusU32)first * lanes;
+      upper = (DeceptusU32)(end & 255) * lanes;
+      shift = (DeceptusU32)(DeceptusU8)delta * lanes;
+      for (words = bytes / 4; words; --words)
+      {
+         word = *source_words++;
+         /* per lane, the high bit: the pixel is nonzero, at least first, at least end. */
+         nonzero = (((word & low) + low) | word) & high;
+         above_first = (word & ~lower) | (~(word ^ lower) & ((word | high) - (lower & low)));
+         above_last = (word & ~upper) | (~(word ^ upper) & ((word | high) - (upper & low)));
+         if (end > 255)
+         {
+            above_last = 0;
+         }
+         bad = nonzero & ~(above_first & ~above_last) & high;
+         if (bad)
+         {
+            return 0;
+         }
+         nonzero = (nonzero >> 7) * 255;
+         *destination_words++ = ((word & low) + (shift & nonzero & low)) ^ ((word ^ (shift & nonzero)) & high);
+      }
+      pixel = bytes;
+   }
+   for (; pixel < bytes; ++pixel)
+   {
+      value = source[pixel];
+      if (value && (value < first || value >= end))
+      {
+         return 0;
+      }
+      destination[pixel] = value ? (DeceptusU8)(value + delta) : 0;
+   }
+   return 1;
+}
+
 static void __attribute__((section(".romtext"), noinline)) objectPalettesPrepare(void)
 {
-   DeceptusU8 order[32], temporary, value;
-   DeceptusU16 index, other, first, colour, pixel, selected, previous_count, cache_slot;
+   DeceptusU8 order[32], temporary;
+   DeceptusU16 index, other, first, colour, selected, previous_count, cache_slot;
    const GbaMechanismResource *table, *entry;
    const DeceptusU16* palette;
    const DeceptusU8* source;
@@ -403,15 +458,10 @@ static void __attribute__((section(".romtext"), noinline)) objectPalettesPrepare
                }
             }
          }
-         for (pixel = 0; !reusable && pixel < entry->bytes; ++pixel)
+         if (!reusable && !rebasePixels(destination, source, entry->bytes, entry->palette_first, entry->palette_count, delta))
          {
-            value = source[pixel];
-            if (value && (value < entry->palette_first || value >= entry->palette_first + entry->palette_count))
-            {
-               engine.content_error = 1;
-               return;
-            }
-            destination[pixel] = value ? (DeceptusU8)(value + delta) : 0;
+            engine.content_error = 1;
+            return;
          }
          if (!reusable && entry->bytes >= 1024 && entry->bytes <= 2048)
          {
