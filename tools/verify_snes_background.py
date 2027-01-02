@@ -17,7 +17,7 @@ def audit(assets, output):
         raise SystemExit('native clang is required for the background audit')
     header = (assets / 'snes_assets.h').read_text()
     (output / 'snes_assets.h').write_text(header)
-    registers = 'VMAIN VMADDLH DMAP0 BBAD0 A1T0LH A1B0 DAS0LH MDMAEN'.split()
+    registers = 'VMAIN VMADDLH DMAP0 BBAD0 A1T0LH A1B0 DAS0LH MDMAEN BG1HOFS BG1VOFS BG2HOFS BG2VOFS'.split()
     sdk = ['typedef unsigned char u8;',
            'typedef struct {union {void*p;struct {unsigned short addr;unsigned char bank;} c;} mem;} dmaMemory;',
            'static unsigned short reg;', '#define SC_64x32 1',
@@ -36,7 +36,7 @@ def audit(assets, output):
     resources = (assets / 'opening_resources.c').read_text()
     # columns, rows, pattern count, then the cache pool after the title.
     stages = {int(room): tuple(map(int, values)) for room, *values in re.findall(
-        r'snes_area(\d+)_palette,(\d+),(\d+),(\d+),[^\n]*,(\d+),(\d+)\},\n', resources)}
+        r'snes_area(\d+)_palette,(\d+),(\d+),(\d+),[^\n]*?"[^"\n]*",(\d+),(\d+),', resources)}
     reports = []
     for room, body in re.findall(r'static const SnesBackgroundAnimation snes_area(\d+)_animations\[\] = \{(.*?)\n\};', resources, re.S):
         room = int(room)
@@ -59,6 +59,7 @@ def audit(assets, output):
 void snesVramRunDma(const SnesVramDmaCommand *commands,DeceptusU16 count) {(void)commands;(void)count;}
 DeceptusU8 snes_background_storage[32768];
 SnesBackgroundPacket snes_background_packets[SNES_BG_PACKETS];
+DeceptusU16 snes_background_slot_next[SNES_BG_SLOT_LINKS],snes_background_slot_prev[SNES_BG_SLOT_LINKS];
 static DeceptusU8 bg[131072],fg[131072],cells[131072],dummy[32768],palette[256];
 static const DeceptusU8 *const bc[]={bg,bg+32768,bg+65536,bg+98304};
 static const DeceptusU8 *const fc[]={fg,fg+32768,fg+65536,fg+98304};

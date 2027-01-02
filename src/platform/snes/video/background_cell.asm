@@ -13,7 +13,8 @@
 ;   clip rectangles, row in the row table, pattern zero, resident, or placed in
 ;   a free slot the plane can address (acquirePattern); a static cell whose
 ;   fixed slot is valid (placeStaticPattern).
-; - release: every case (releaseCell), with the backward-shift hash deletion.
+; - release: every case (releaseCell); the slot keeps its pattern until it is
+;   taken for another one.
 ; - place: a load whose pattern and attributes the caller already read.
 ; - direct clip refresh: both passes of the animated refresh in
 ;   snesBackgroundPrepare for a clip that is the topmost source of its cells.
@@ -24,7 +25,6 @@
 ; background.c fails to compile if the layouts move them.
 .define SNES_BG_RESIDENT 0
 .define SNES_BG_REFERENCES 2288
-.define SNES_BG_FREE_SLOTS 4576
 .define SNES_BG_HASH_KEYS 6864
 .define SNES_BG_HASH_SLOTS 10960
 .define SNES_BG_MAPS 15056
@@ -45,10 +45,10 @@
 .define SNES_BG_REFRESH_CHANGED 29482
 .define SNES_BG_DIRTY_ROWS 30440
 .define SNES_BG_DMA_BYTES 30448
-.define SNES_BG_FREE_COUNT 30450
-.define SNES_BG_COOLING_COUNT 32548
-; released slots are kept at the top end of free_slots downward (cooling_count in background_work.h).
 .define SNES_BG_SLOTS 1144
+; the heads of the slot lists in snes_background_slot_next and _prev (background_work.h).
+.define SNES_BG_FREE_LIST SNES_BG_SLOTS
+.define SNES_BG_COOLING_LIST SNES_BG_SLOTS+3
 .define SNES_BG_UPLOAD_COUNT 30452
 .define SNES_BG_ROOM_CELLS 30456
 .define SNES_BG_HASH_TOMBSTONES 30458
@@ -158,12 +158,19 @@ release_shift_next:
     cmp #$fffe
     beq release_shift_next
     sta.b tcc__r1
-    lsr a
-    lsr a
-    lsr a
-    lsr a
-    lsr a
+    ; its home entry, as hashHome.
+    asl a
+    asl a
+    asl a
+    asl a
+    asl a
     eor.b tcc__r1
+    sta.b tcc__r3
+    lda.b tcc__r1
+    lsr a
+    lsr a
+    lsr a
+    eor.b tcc__r3
     and #2047
     asl a
     sta.b tcc__r3
@@ -196,6 +203,49 @@ release_shift_end:
     lda #$ffff
     sta.l snes_background_storage+SNES_BG_HASH_KEYS,x
 release_domain_done:
+    rts
+
+; x = slot * 2, kept. takes the slot out of its list: unlinkSlot in
+; background.c. a and y are not kept.
+unlink_slot:
+    lda.l snes_background_slot_prev,x
+    asl a
+    tay
+    lda.l snes_background_slot_next,x
+    phx
+    tyx
+    sta.l snes_background_slot_next,x
+    asl a
+    tax
+    tya
+    lsr a
+    sta.l snes_background_slot_prev,x
+    plx
+    rts
+
+; a = list head, tcc__r5 = slot. appends the slot to the list: appendSlot in
+; background.c. a, x and y are not kept.
+append_slot:
+    asl a
+    tax
+    lda.l snes_background_slot_prev,x
+    tay
+    lda.b tcc__r5
+    sta.l snes_background_slot_prev,x
+    txa
+    lsr a
+    pha
+    lda.b tcc__r5
+    asl a
+    tax
+    pla
+    sta.l snes_background_slot_next,x
+    tya
+    sta.l snes_background_slot_prev,x
+    asl a
+    tax
+    lda.b tcc__r5
+    sta.l snes_background_slot_next,x
     rts
 
 ; queues the upload of slot tcc__r5 unless it is pending: queueUpload in
@@ -362,6 +412,11 @@ load_domain:
     asl a
     tax
     lda.l snes_background_storage+SNES_BG_REFERENCES,x
+    bne load_hit_counted
+    ; an unreferenced slot that kept the pattern leaves its list.
+    jsr unlink_slot
+    lda #0
+load_hit_counted:
     inc a
     sta.l snes_background_storage+SNES_BG_REFERENCES,x
     txa
@@ -429,33 +484,83 @@ load_miss_other:
     bne load_free
     lda.l snes_background_storage+SNES_BG_HASH_SLOTS,x
     jsr slot_addressable
-    bcc load_insert
-load_free:
-    ; the last free slot this plane can address, searched from the top.
-    lda.l snes_background_storage+SNES_BG_FREE_COUNT
-    asl a
-    tax
-load_free_next:
-    cpx #0
-    bne load_free_test
-    ; no slot: the c path reports the full cache.
-    jmp load_slow
-load_free_test:
-    dex
-    dex
-    lda.l snes_background_storage+SNES_BG_FREE_SLOTS,x
-    jsr slot_addressable
-    bcs load_free_next
+    bcs load_free
     sta.b tcc__r5
-    lda.l snes_background_storage+SNES_BG_FREE_COUNT
-    dec a
-    sta.l snes_background_storage+SNES_BG_FREE_COUNT
-    phx
     asl a
     tax
-    lda.l snes_background_storage+SNES_BG_FREE_SLOTS,x
-    plx
-    sta.l snes_background_storage+SNES_BG_FREE_SLOTS,x
+    lda.l snes_background_storage+SNES_BG_REFERENCES,x
+    bne load_other_counted
+    jsr unlink_slot
+load_other_counted:
+    lda.b tcc__r5
+    jmp load_insert
+load_free:
+    ; the oldest free slot only this plane addresses, else the oldest one both
+    ; planes address: takeSlot in background.c.
+    lda 11,s
+    clc
+    adc #SNES_BG_FREE_LIST+1
+    sta.b tcc__r0
+    asl a
+    tax
+    lda.l snes_background_slot_next,x
+    cmp.b tcc__r0
+    bne load_free_take
+    ldx #SNES_BG_FREE_LIST*2
+    lda.l snes_background_slot_next,x
+    cmp #SNES_BG_FREE_LIST
+    bne load_free_take
+    ; no free slot: the c path takes a cooling one or reports the full cache.
+    jmp load_slow
+load_free_take:
+    sta.b tcc__r5
+    asl a
+    tax
+    jsr unlink_slot
+    ; forget the pattern the slot kept: drop its hash entries (forgetPattern).
+    ; tcc__r4 holds the slot's planes from here on, so the insert position is
+    ; found again below. the hash deletion uses tcc__r3, the cell's attributes.
+    lda.b tcc__r3
+    pha
+    ldx.b tcc__r5
+    sep #$20
+    lda.l snes_background_storage+SNES_BG_DOMAINS,x
+    sta.b tcc__r4
+    lda #0
+    sta.l snes_background_storage+SNES_BG_DOMAINS,x
+    rep #$20
+    lda.b tcc__r4
+    and #1
+    beq load_free_domain_one
+    lda.b tcc__r5
+    asl a
+    tax
+    lda.l snes_background_storage+SNES_BG_RESIDENT,x
+    jsr release_domain
+load_free_domain_one:
+    lda.b tcc__r4
+    and #2
+    beq load_free_rehash
+    lda.b tcc__r5
+    asl a
+    tax
+    lda.l snes_background_storage+SNES_BG_RESIDENT,x
+    ora #$4000
+    jsr release_domain
+load_free_rehash:
+    ; dropping entries may have moved others: find the insert position again. the
+    ; table holds at most one entry per pool slot and shared pattern, so it has room.
+    pea 1
+    lda.b tcc__r2
+    pha
+    jsl snesBackgroundHashFind
+    pla
+    pla
+    lda.b tcc__r0
+    asl a
+    sta.b tcc__r4
+    pla
+    sta.b tcc__r3
     lda.b tcc__r5
     asl a
     tax
@@ -702,53 +807,24 @@ release_slot:
     dec a
     sta.l snes_background_storage+SNES_BG_REFERENCES,x
     bne release_clear
-    ; last reference: drop the slot's hash entries and free it.
+    ; last reference: the slot joins the cooling list of its kind and keeps its
+    ; pattern (releaseCell).
     txa
     lsr a
     sta.b tcc__r5
-    tax
-    sep #$20
-    lda.l snes_background_storage+SNES_BG_DOMAINS,x
-    sta.b tcc__r4
-    lda #0
-    sta.l snes_background_storage+SNES_BG_DOMAINS,x
-    rep #$20
-    lda.b tcc__r4
-    and #1
-    beq release_domain_one
-    lda.b tcc__r5
-    asl a
-    tax
-    lda.l snes_background_storage+SNES_BG_RESIDENT,x
-    jsr release_domain
-release_domain_one:
-    lda.b tcc__r4
-    and #2
-    beq release_free
-    lda.b tcc__r5
-    asl a
-    tax
-    lda.l snes_background_storage+SNES_BG_RESIDENT,x
-    ora #$4000
-    jsr release_domain
-release_free:
-    lda.b tcc__r5
-    asl a
-    tax
-    lda #$ffff
-    sta.l snes_background_storage+SNES_BG_RESIDENT,x
-    ; free_slots[SNES_BG_SLOTS - 1 - cooling_count++] = slot.
-    lda.l snes_background_storage+SNES_BG_COOLING_COUNT
-    inc a
-    sta.l snes_background_storage+SNES_BG_COOLING_COUNT
-    dec a
-    asl a
-    eor #$ffff
-    sec
-    adc #(SNES_BG_SLOTS-1)*2
-    tax
-    lda.b tcc__r5
-    sta.l snes_background_storage+SNES_BG_FREE_SLOTS,x
+    cmp #768
+    bcc release_kind_both
+    cmp #1024
+    bcc release_kind_low
+    lda #SNES_BG_COOLING_LIST+2
+    bra release_append
+release_kind_low:
+    lda #SNES_BG_COOLING_LIST+1
+    bra release_append
+release_kind_both:
+    lda #SNES_BG_COOLING_LIST
+release_append:
+    jsr append_slot
 release_clear:
     ldx.b tcc__r2
     lda 11,s

@@ -55,7 +55,8 @@ typedef struct SnesBackgroundStatus
 
 typedef struct SnesBackgroundWork
 {
-   DeceptusU16 resident[SNES_BG_SLOTS], references[SNES_BG_SLOTS], free_slots[SNES_BG_SLOTS];
+   /* unused_slots and unused_count keep the fixed offsets of the fields after them. */
+   DeceptusU16 resident[SNES_BG_SLOTS], references[SNES_BG_SLOTS], unused_slots[SNES_BG_SLOTS];
    DeceptusU16 hash_keys[SNES_BG_HASH], hash_slots[SNES_BG_HASH];
    DeceptusU16 maps[2][2048], uploads[SNES_BG_SLOTS], column[32];
    DeceptusU16 dma_count;
@@ -74,7 +75,7 @@ typedef struct SnesBackgroundWork
          DeceptusU16 changed[2][SNES_BG_SCROLL_CELLS][32], released[2][SNES_BG_SCROLL_CELLS][32];
       } columns;
    } scratch;
-   DeceptusU16 dirty_rows[2][2], dma_bytes, free_count, upload_count, flags, room_cells, hash_tombstones;
+   DeceptusU16 dirty_rows[2][2], dma_bytes, unused_count, upload_count, flags, room_cells, hash_tombstones;
    DeceptusI16 left, top;
    DeceptusU8 loaded;
    /* first source cell of each room row. the compiler multiplies through a
@@ -92,12 +93,21 @@ typedef struct SnesBackgroundWork
    DeceptusU16 dma_batch_ends[SNES_BG_DMA_BATCHES];
    /* what the last batch may cost, so that the sprites still fit in its vblank after it. */
    DeceptusU16 dma_last_budget;
-   /* slots whose last cell left during this preparation, at the top end of free_slots downward.
-    * they join the free ones at the next preparation: the map still showing until this commit
-    * completes may name them, so no pattern is uploaded into them before it. cooling_taken: the
-    * free slots ran out and one of them was taken, so this commit writes the released edges first. */
-   DeceptusU16 cooling_count, cooling_taken;
+   /* the free slots ran out and a cooling one was taken (SNES_BG_COOLING_LIST), so this commit
+    * writes the released edges first. */
+   DeceptusU16 cooling_taken;
 } SnesBackgroundWork;
+
+/* the pool's unreferenced slots, oldest first, in doubly linked lists by the planes that can address
+ * them (slotKind in background.c): the free ones, and the cooling ones whose last cell left during
+ * this preparation. cooling slots join the free ones at the next preparation: the map still showing
+ * until this commit completes may name them, so no other pattern is uploaded into them before it. an
+ * unreferenced slot keeps its pattern and hash entries until it is taken for another pattern, so a
+ * cell that scrolls back in finds its pattern still there. each list's head is a node after the slots. */
+#define SNES_BG_FREE_LIST SNES_BG_SLOTS
+#define SNES_BG_COOLING_LIST (SNES_BG_SLOTS + 3)
+#define SNES_BG_SLOT_LINKS (SNES_BG_SLOTS + 6)
+extern DeceptusU16 snes_background_slot_next[SNES_BG_SLOT_LINKS], snes_background_slot_prev[SNES_BG_SLOT_LINKS];
 
 typedef char SnesBackgroundStorageFits[(sizeof(SnesBackgroundWork) <= 32768) ? 1 : -1];
 extern DeceptusU8 snes_background_storage[];
