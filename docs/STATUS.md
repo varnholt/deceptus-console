@@ -9,7 +9,7 @@ Updated 1 January 2027.
 | GBA | All 26 rooms, route passes | 59.6 pictures per second; 100.0% game speed over the route, every room at 100.0% except Cannon Fodder (99.9%) | Music and sound effects |
 | Amiga 500 | All 26 rooms | about 24.8 of 25 pictures per second over the route | Music and sound effects |
 | Amiga 1200 | All 26 rooms | about 49.7 of 50 over the route | Music and sound effects |
-| SNES (SA-1 cartridge) | All 26 rooms, route passes | 27.9 pictures per second; 98.9% game speed over the route; slowest rooms Altar 95.3%, Guards' Office 96.5%, Sewers 96.7%, Mausoleum 96.8%, Crypt 97.3% | Music and sound effects |
+| SNES (SA-1 cartridge) | All 26 rooms, route passes | 28.0 pictures per second; 98.9% game speed over the route; slowest rooms Altar 96.5%, Guards' Office 96.5%, Sewers 96.6%, Mausoleum 96.8%, Crypt 97.3% | Music and sound effects |
 | Mega Drive | All 26 rooms, route passes | about 43 pictures and 60 ticks per second in the first room (full game speed); 97.1% game speed over the whole route | Music and sound effects |
 | MS-DOS (486DX/33, VGA) | All 26 rooms, route passes | 35 of 35 pictures per second in every room on the route, no late picture (DOSBox-X as a 486DX/33) | Sound Blaster music and sound cues; silent without a card |
 | Native host | Shared simulation, small preview, engine and converter tests | | |
@@ -44,8 +44,9 @@ or better, measured as the share of late pictures per room; the worst room decid
   ([details](AMIGA.md#where-the-a500-is-still-late)).
 - Amiga 1200: done.
 - SNES: 98.9% game speed over the route on the SA-1 cartridge; the busiest rooms still drop ticks (#13).
-  In Altar, refreshing the animated background areas costs about 4.5 points: a step of the largest
-  one brings about 75 new patterns, each uploaded as a transfer of its own. In Mausoleum the rope
+  In Altar, refreshing the animated background areas costs about 3.4 points: a step of the largest
+  one brings about 75 new patterns. Consecutive patterns take consecutive slots where they can and go
+  up in one transfer per run; the rest of the cost is releasing and loading the changed cells. In Mausoleum the rope
   pieces (working them out and drawing them) cost about 3 points. Sewers streams its background
   with freed slots that keep their pattern until they are reused. The sprite update never runs
   past the end of vblank, and background and sprites change in the same picture. In about 600 pictures a cell at the

@@ -108,6 +108,12 @@ typedef struct SnesBackgroundWork
 #define SNES_BG_COOLING_LIST (SNES_BG_SLOTS + 3)
 #define SNES_BG_SLOT_LINKS (SNES_BG_SLOTS + 6)
 extern DeceptusU16 snes_background_slot_next[SNES_BG_SLOT_LINKS], snes_background_slot_prev[SNES_BG_SLOT_LINKS];
+/* runs of consecutive slots for consecutive patterns, which the upload staging sends in one transfer
+ * each: a new pattern that follows the last claimed one takes the slot after the last claimed slot
+ * when that is free. slot_freed: the preparation that freed each slot, which is still cooling while
+ * that preparation runs. */
+extern DeceptusU16 snes_background_slot_freed[SNES_BG_SLOTS], snes_background_preparation;
+extern DeceptusU16 snes_background_last_claim_key, snes_background_last_claim_slot;
 
 typedef char SnesBackgroundStorageFits[(sizeof(SnesBackgroundWork) <= 32768) ? 1 : -1];
 extern DeceptusU8 snes_background_storage[];
