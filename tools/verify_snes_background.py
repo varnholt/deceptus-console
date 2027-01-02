@@ -60,6 +60,7 @@ void snesVramRunDma(const SnesVramDmaCommand *commands,DeceptusU16 count) {(void
 DeceptusU8 snes_background_storage[32768];
 SnesBackgroundPacket snes_background_packets[SNES_BG_PACKETS];
 DeceptusU16 snes_background_slot_next[SNES_BG_SLOT_LINKS],snes_background_slot_prev[SNES_BG_SLOT_LINKS];
+DeceptusU16 snes_background_slot_freed[SNES_BG_SLOTS],snes_background_preparation,snes_background_last_claim_key,snes_background_last_claim_slot;
 static DeceptusU8 bg[131072],fg[131072],cells[131072],dummy[32768],palette[256];
 static const DeceptusU8 *const bc[]={bg,bg+32768,bg+65536,bg+98304};
 static const DeceptusU8 *const fc[]={fg,fg+32768,fg+65536,fg+98304};

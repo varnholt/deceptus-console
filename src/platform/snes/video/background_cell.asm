@@ -495,6 +495,29 @@ load_other_counted:
     lda.b tcc__r5
     jmp load_insert
 load_free:
+    ; a pattern that follows the last claimed one takes the slot after the last
+    ; claimed slot when that is free and the plane can address it (takeNextSlot).
+    lda.b tcc__r2
+    dec a
+    cmp.l snes_background_last_claim_key
+    bne load_free_oldest
+    lda.l snes_background_last_claim_slot
+    inc a
+    cmp.l snes_background_cell_view+VIEW_POOL_END
+    bcs load_free_oldest
+    sta.b tcc__r5
+    asl a
+    tax
+    lda.l snes_background_storage+SNES_BG_REFERENCES,x
+    bne load_free_oldest
+    lda.l snes_background_slot_freed,x
+    cmp.l snes_background_preparation
+    beq load_free_oldest
+    lda.b tcc__r5
+    jsr slot_addressable
+    bcs load_free_oldest
+    jmp load_free_take
+load_free_oldest:
     ; the oldest free slot only this plane addresses, else the oldest one both
     ; planes address: takeSlot in background.c.
     lda 11,s
@@ -567,6 +590,10 @@ load_free_rehash:
     lda.b tcc__r2
     and #$3fff
     sta.l snes_background_storage+SNES_BG_RESIDENT,x
+    lda.b tcc__r2
+    sta.l snes_background_last_claim_key
+    lda.b tcc__r5
+    sta.l snes_background_last_claim_slot
     jsr queue_upload
     lda.b tcc__r5
 load_insert:
@@ -825,6 +852,11 @@ release_kind_both:
     lda #SNES_BG_COOLING_LIST
 release_append:
     jsr append_slot
+    lda.b tcc__r5
+    asl a
+    tax
+    lda.l snes_background_preparation
+    sta.l snes_background_slot_freed,x
 release_clear:
     ldx.b tcc__r2
     lda 11,s
@@ -1119,6 +1151,10 @@ snesBackgroundStageUploads:
     lda.l snes_background_pattern_chunks+2
     sta.b tcc__r0h
     stz.b tcc__r3
+    ; the previous upload's slot and pattern, for runs that extend its transfer.
+    lda #$ffff
+    sta.b tcc__r9
+    sta.b tcc__r10
 stage_uploads_next:
     ; tcc__r3 = index * 2 into the upload list.
     lda.b tcc__r3
@@ -1141,6 +1177,33 @@ stage_uploads_slot:
     cmp #$ffff
     beq stage_uploads_next
     sta.b tcc__r5
+    ; slot and pattern both one past the previous upload's, in the same pattern
+    ; chunk and address range: the previous transfer takes 32 more bytes.
+    dec a
+    cmp.b tcc__r10
+    bne stage_uploads_command
+    lda.b tcc__r4
+    dec a
+    cmp.b tcc__r9
+    bne stage_uploads_command
+    lda.b tcc__r5
+    and #$03ff
+    beq stage_uploads_command
+    lda.b tcc__r4
+    cmp #1024
+    beq stage_uploads_command
+    lda.l snes_background_storage+SNES_BG_DMA_COUNT
+    dec a
+    asl a
+    asl a
+    asl a
+    tax
+    lda.l snes_background_storage+SNES_BG_DMA+6,x
+    clc
+    adc #32
+    sta.l snes_background_storage+SNES_BG_DMA+6,x
+    bra stage_uploads_remember
+stage_uploads_command:
     lda.l snes_background_storage+SNES_BG_DMA_COUNT
     cmp #SNES_BG_DMA_COMMANDS
     bcc stage_uploads_room
@@ -1207,6 +1270,11 @@ stage_uploads_target:
     sta.l snes_background_storage+SNES_BG_DMA+4,x
     lda #32
     sta.l snes_background_storage+SNES_BG_DMA+6,x
+stage_uploads_remember:
+    lda.b tcc__r4
+    sta.b tcc__r9
+    lda.b tcc__r5
+    sta.b tcc__r10
     jmp stage_uploads_next
 stage_uploads_done:
     ply

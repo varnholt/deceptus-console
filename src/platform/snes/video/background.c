@@ -352,6 +352,7 @@ static void resetCache(void)
    /* the cache allocates from the room's pool only; every other slot is fixed to the patterns
     * the converter placed there. */
    work->cooling_taken = 0;
+   snes_background_last_claim_key = SNES_BG_EMPTY;
    for (index = SNES_BG_SLOTS; index < SNES_BG_SLOT_LINKS; ++index)
    {
       snes_background_slot_next[index] = index;
@@ -399,6 +400,7 @@ void snesBackgroundReleaseCell(DeceptusU16 plane_index, DeceptusI16 x, DeceptusI
    if (!--work->references[slot])
    {
       appendSlot(SNES_BG_COOLING_LIST + slotKind(slot), slot);
+      snes_background_slot_freed[slot] = snes_background_preparation;
    }
 }
 
@@ -435,6 +437,25 @@ static DeceptusU16 placeStaticPattern(DeceptusU8 plane, DeceptusU16 pattern, Dec
 /* the oldest slot of the lists at first (free or cooling) that the plane can address, taken out of
  * its list with its old pattern forgotten; SNES_BG_EMPTY when there is none. slots only this plane
  * addresses go first, so the shared ones stay for the other plane. */
+static DeceptusU16 takeSlot(DeceptusU8 plane, DeceptusU16 first);
+
+/* the slot after the last claimed one, when the pattern follows the last claimed pattern and that
+ * slot is free (unreferenced, not cooling) and addressable, taken with its old pattern forgotten;
+ * else SNES_BG_EMPTY. */
+static DeceptusU16 takeNextSlot(DeceptusU8 plane, DeceptusU16 domain_key)
+{
+   DeceptusU16 slot;
+   slot = snes_background_last_claim_slot + 1;
+   if ((domain_key - 1 != snes_background_last_claim_key) || (slot >= stage->pool_end) || (work->references[slot] != 0) ||
+       (snes_background_slot_freed[slot] == snes_background_preparation) || (slotAddressable(plane, slot) == 0))
+   {
+      return SNES_BG_EMPTY;
+   }
+   unlinkSlot(slot);
+   forgetPattern(slot);
+   return slot;
+}
+
 static DeceptusU16 takeSlot(DeceptusU8 plane, DeceptusU16 first)
 {
    DeceptusU16 list, slot;
@@ -463,6 +484,7 @@ static void releaseCooling(void)
       spliceList(SNES_BG_FREE_LIST + kind, SNES_BG_COOLING_LIST + kind);
    }
    work->cooling_taken = 0;
+   ++snes_background_preparation;
 }
 
 static DeceptusU16 acquirePattern(DeceptusU8 plane, DeceptusU16 pattern)
@@ -504,7 +526,11 @@ static DeceptusU16 acquirePattern(DeceptusU8 plane, DeceptusU16 pattern)
       }
       if (slot == SNES_BG_EMPTY)
       {
-         slot = takeSlot(plane, SNES_BG_FREE_LIST);
+         slot = takeNextSlot(plane, domain_key);
+         if (slot == SNES_BG_EMPTY)
+         {
+            slot = takeSlot(plane, SNES_BG_FREE_LIST);
+         }
          if (slot == SNES_BG_EMPTY)
          {
             /* a slot released during this preparation: the commit then writes the released
@@ -522,6 +548,8 @@ static DeceptusU16 acquirePattern(DeceptusU8 plane, DeceptusU16 pattern)
          }
          work->resident[slot] = pattern;
          queueUpload(slot);
+         snes_background_last_claim_key = domain_key;
+         snes_background_last_claim_slot = slot;
          /* forgetting the slot's old pattern may have moved hash entries. */
          key = hashFind(domain_key, 1);
          if (key == SNES_BG_EMPTY)
@@ -1024,18 +1052,32 @@ static void stageDma(const void* source, DeceptusU16 target, DeceptusU16 bytes, 
 }
 
 #ifndef SNES_BACKGROUND_ASM
+/* one transfer per upload, except that an upload whose slot and pattern both follow the previous
+ * upload's, in the same pattern chunk and address range, extends the previous transfer. */
 static void stageUploads(void)
 {
-   DeceptusU16 index, slot, pattern;
+   DeceptusU16 index, slot, pattern, previous_slot, previous_pattern;
    const DeceptusU8* bytes;
+   previous_slot = SNES_BG_EMPTY;
+   previous_pattern = SNES_BG_EMPTY;
    for (index = 0; index < work->upload_count; ++index)
    {
       slot = work->uploads[index];
       pattern = work->resident[slot];
       if (pattern != SNES_BG_EMPTY)
       {
-         bytes = stage->patterns.chunks[pattern >> 10] + (pattern & 1023) * 32;
-         stageDma(bytes, SNES_BG_SLOT_ADDRESS(slot), 32, 0x80);
+         if ((slot - 1 == previous_slot) && (pattern - 1 == previous_pattern) && ((pattern & 1023) != 0) && (slot != 1024) &&
+             (work->dma_count != SNES_BG_EMPTY))
+         {
+            work->dma[work->dma_count - 1].bytes += 32;
+         }
+         else
+         {
+            bytes = stage->patterns.chunks[pattern >> 10] + (pattern & 1023) * 32;
+            stageDma(bytes, SNES_BG_SLOT_ADDRESS(slot), 32, 0x80);
+         }
+         previous_slot = slot;
+         previous_pattern = pattern;
       }
    }
 }

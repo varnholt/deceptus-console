@@ -32,4 +32,8 @@ snes_background_packets dsb 8192
 .endif
 snes_background_slot_next dsb 2300
 snes_background_slot_prev dsb 2300
+snes_background_slot_freed dsb 2288
+snes_background_preparation dsb 2
+snes_background_last_claim_key dsb 2
+snes_background_last_claim_slot dsb 2
 .ends
