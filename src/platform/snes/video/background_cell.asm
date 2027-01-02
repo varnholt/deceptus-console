@@ -1301,4 +1301,87 @@ clear_uploads_done:
     plx
     plp
     rtl
+; void snesBackgroundLoadCellsFast(DeceptusU16 plane, DeceptusI16 x, DeceptusI16 y, DeceptusU16 count,
+;                                 DeceptusU16 down)
+; loads count cells from (x, y), down a column when down is nonzero, otherwise
+; along a row, marking none of them dirty: the cell routine's arguments are
+; pushed once and stepped in place.
+snesBackgroundLoadCellsFast:
+    php
+    rep #$30
+    ; return address 3 bytes, saved state 1 byte: plane 5,s, x 7,s, y 9,s,
+    ; count 11,s, down 13,s.
+    lda 11,s
+    beq load_cells_done
+    pea 0
+    lda 11,s
+    pha
+    lda 11,s
+    pha
+    lda 11,s
+    pha
+    ; plane 1,s, x 3,s, y 5,s, dirty 7,s; count 19,s, down 21,s.
+load_cells_next:
+    jsl snesBackgroundLoadCellFast
+    lda 21,s
+    bne load_cells_down
+    lda 3,s
+    inc a
+    sta 3,s
+    bra load_cells_count
+load_cells_down:
+    lda 5,s
+    inc a
+    sta 5,s
+load_cells_count:
+    lda 19,s
+    dec a
+    sta 19,s
+    bne load_cells_next
+    pla
+    pla
+    pla
+    pla
+load_cells_done:
+    plp
+    rtl
+
+; void snesBackgroundReleaseCellsFast(DeceptusU16 plane, DeceptusI16 x, DeceptusI16 y, DeceptusU16 count,
+;                                    DeceptusU16 down)
+; releases count cells from (x, y) as snesBackgroundLoadCellsFast loads them.
+snesBackgroundReleaseCellsFast:
+    php
+    rep #$30
+    lda 11,s
+    beq release_cells_done
+    lda 9,s
+    pha
+    lda 9,s
+    pha
+    lda 9,s
+    pha
+    ; plane 1,s, x 3,s, y 5,s; count 17,s, down 19,s.
+release_cells_next:
+    jsl snesBackgroundReleaseCellFast
+    lda 19,s
+    bne release_cells_down
+    lda 3,s
+    inc a
+    sta 3,s
+    bra release_cells_count
+release_cells_down:
+    lda 5,s
+    inc a
+    sta 5,s
+release_cells_count:
+    lda 17,s
+    dec a
+    sta 17,s
+    bne release_cells_next
+    pla
+    pla
+    pla
+release_cells_done:
+    plp
+    rtl
 .ends
