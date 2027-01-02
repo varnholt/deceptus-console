@@ -223,12 +223,24 @@ def portable_metadata(source,output):
 # palette is fitted to player.png's frames only; the climb uses the same colours and keeps it unchanged.
 PLAYER_SOURCES=('player.png',rope_assets.PLAYER_SHEET)
 # the player's basic frames come first and make up most of the sprite pieces sent on the way through the
-# rooms: they are kept unpacked in ROM as well, so sending one is a copy instead of an unpack.
+# rooms: they are kept unpacked in ROM instead, so sending one is a copy instead of an unpack.
 ACTOR_RESOURCES=26
+# smd_sprite_raw_pieces of a frame kept only packed.
+SPRITE_PACKED_ONLY=65535
+# ROM for the crumbling platform's unpacked pieces (compile_sprites).
+UNPACKED_COLLAPSE_BYTES=40*1024
 
+
+def gba_sprite_first(name):
+    # a sprite family's first resource on the Mega Drive: the GBA's index behind the 26 player frames.
+    return int(re.search(r'#define GBA_'+name+r'_FIRST (\d+)',(ROOT/'assets/generated/gba/gba_assets.h').read_text()).group(1))+ACTOR_RESOURCES
 
 def compile_sprites(data,output,writer):
     images,records=source_sprites(data,output)
+    # frames kept unpacked in ROM instead of packed: all of the player's, and the crumbling platform's
+    # while UNPACKED_COLLAPSE_BYTES last. its 152 frames share few pieces, so nearly every piece the
+    # crypt shows is sent anew; a copy is quicker than an unpack.
+    unpacked=set(range(ACTOR_RESOURCES));collapse=range(gba_sprite_first('COLLAPSE'),gba_sprite_first('RAT'))
     actor_images=[]
     for image,record in zip(images,records):
         if record['source']=='player.png':
@@ -242,19 +254,34 @@ def compile_sprites(data,output,writer):
         if bank==2:
             colors.append(0x0eee)
         lines.append(array('smd_sprite_palette'+str(bank),colors,'u16',16))
-    descriptors=[];quads=bytearray();offsets=[];masks=[];dedup={};raw=bytearray();raw_offsets=[];raw_dedup={}
+    descriptors=[];quads=bytearray();offsets=[];masks=[];dedup={};raw=bytearray();raw_offsets=[];raw_map=[];raw_dedup={}
+    chunks=[sprite_chunks(image,palettes[2 if record['source'] in PLAYER_SOURCES else 3]) for image,record in zip(images,records)]
+    seen=set();collapse_bytes=0
+    for index in collapse:
+        packed=chunks[index][0];fresh={packed[start:start+128] for start in range(0,len(packed),128)}-seen
+        if collapse_bytes+128*len(fresh)>UNPACKED_COLLAPSE_BYTES:
+            break
+        seen|=fresh;collapse_bytes+=128*len(fresh);unpacked.add(index)
     for index,(image,record) in enumerate(zip(images,records)):
         bank=2 if record['source'] in PLAYER_SOURCES else 3
-        packed,columns,rows,occupied=sprite_chunks(image,palettes[bank]);digest=hashlib.sha256(packed).hexdigest()
-        if digest not in dedup:
-            dedup[digest]=writer.tile_rows('smd_sprite_gfx'+str(len(dedup)),packed,128)
-        if index<ACTOR_RESOURCES:
-            if record['source']!='player.png':
-                raise ValueError('the unpacked actor frames must be the player\'s')
-            if digest not in raw_dedup:
-                raw_dedup[digest]=len(raw)//128;raw.extend(packed)
-            raw_offsets.append(raw_dedup[digest])
-        trim=record.get('trim_offset',[0,0]);name=dedup[digest]
+        packed,columns,rows,occupied=chunks[index];digest=hashlib.sha256(packed).hexdigest()
+        if index<ACTOR_RESOURCES and record['source']!='player.png':
+            raise ValueError('the unpacked actor frames must be the player\'s')
+        if index in unpacked:
+            # each piece once: smd_sprite_raw_map holds a frame's pieces' places in smd_sprite_raw.
+            raw_offsets.append(len(raw_map))
+            for start in range(0,len(packed),128):
+                piece=packed[start:start+128]
+                if piece not in raw_dedup:
+                    raw_dedup[piece]=len(raw)//128;raw.extend(piece)
+                raw_map.append(raw_dedup[piece])
+            # sent from the unpacked copy alone: no packed data (no blocks, so a read of it fails cleanly).
+            name='{0,0,0,128,0,1,0}'
+        else:
+            if digest not in dedup:
+                dedup[digest]=writer.tile_rows('smd_sprite_gfx'+str(len(dedup)),packed,128)
+            raw_offsets.append(SPRITE_PACKED_ONLY);name=dedup[digest]
+        trim=record.get('trim_offset',[0,0])
         descriptors.append('{'+name+','+','.join(map(str,[len(packed),columns,rows,*trim,bank]))+'}')
         offsets.append(len(quads));quads.extend(occupied);mask=bytearray(8)
         for index,value in enumerate(occupied):
@@ -264,7 +291,7 @@ def compile_sprites(data,output,writer):
     lines+=[f'const SmdSpriteResource smd_sprite_resources[{len(descriptors)}] = {{',*['    '+value+',' for value in descriptors],'};',
             f'const DeceptusU8 smd_sprite_opaque[{len(masks)}][8] = {{',*['{'+','.join(map(str,mask))+'},' for mask in masks],'};',
             array('smd_sprite_quad_offsets',offsets,'u16',16),array('smd_sprite_quads',quads,'u8',32),
-            array('smd_sprite_raw_pieces',raw_offsets,'u16',16)]
+            array('smd_sprite_raw_pieces',raw_offsets,'u16',16),array('smd_sprite_raw_map',raw_map,'u16',16)]
     writer.raw('smd_sprite_raw',bytes(raw))
     return lines,dict(raw_actor_bytes=len(raw),resources=len(images),unique_graphics=len(dedup),pieces=len(quads),actor_colors=13,actor_black_slot=33,common_colors=15,ui_white_slot=47)
 
@@ -337,7 +364,7 @@ def compile_opening(data,output,metadata_source,rooms=26):
     sprite_lines,sprite_report=compile_sprites(data,output,writer);font_lines,font_tiles=compile_font(data,writer)
     header=['#ifndef SMD_ASSETS_H','#define SMD_ASSETS_H','#include "deceptus/adventure.h"',
             '#define SMD_OPENING 1',f'#define SMD_STAGE_COUNT {rooms}',f'#define SMD_SPRITE_RESOURCE_COUNT {sprite_resource_count()}',
-            '#define SMD_ACTOR_FIRST 0',f'#define SMD_SPRITE_RAW_RESOURCES {ACTOR_RESOURCES}','#define SMD_SPRITE_QUADS 1','#define SMD_SPRITE_OPAQUE_MASK 1',f'#define SMD_FONT_TILES {font_tiles}',
+            '#define SMD_ACTOR_FIRST 0',f'#define SMD_SPRITE_PACKED_ONLY {SPRITE_PACKED_ONLY}','#define SMD_SPRITE_QUADS 1','#define SMD_SPRITE_OPAQUE_MASK 1',f'#define SMD_FONT_TILES {font_tiles}',
             '#define SMD_FONT_ROWS 2','#define SMD_FONT_SOURCE_TOP 3','#define SMD_ROM_BLOB_RLE 1',f'#define SMD_TILE_ROW_CODES {TILE_ROW_CODES}',
             'typedef struct SmdRomBlob { const DeceptusU8 *data; const DeceptusU32 *bases; const DeceptusU16 *offsets; DeceptusU16 block_bytes,blocks; DeceptusU8 unit_bytes,group_shift; } SmdRomBlob;',
             'typedef struct SmdBackgroundAnimation { DeceptusU16 left,top,columns,rows,frames,frame_ticks,required_flags,forbidden_flags; const DeceptusU16 *durations; SmdRomBlob cells; DeceptusU8 plane; const DeceptusU16 *tiles; const DeceptusU32 *raw; const DeceptusU16 *changes,*change_offsets; } SmdBackgroundAnimation;',
@@ -346,7 +373,7 @@ def compile_opening(data,output,metadata_source,rooms=26):
             'typedef struct SmdFontGlyph { DeceptusU16 tile; DeceptusU8 columns; } SmdFontGlyph;',
             'extern const SmdStage smd_stages[SMD_STAGE_COUNT];','extern const SmdSpriteResource smd_sprite_resources[SMD_SPRITE_RESOURCE_COUNT];',
             'extern const DeceptusU8 smd_sprite_opaque[SMD_SPRITE_RESOURCE_COUNT][8],smd_sprite_quads[];','extern const DeceptusU16 smd_sprite_quad_offsets[SMD_SPRITE_RESOURCE_COUNT],smd_sprite_palette2[16],smd_sprite_palette3[16];',
-            'extern const DeceptusU16 smd_sprite_raw_pieces[SMD_SPRITE_RAW_RESOURCES];','extern const DeceptusU32 smd_sprite_raw[];',
+            'extern const DeceptusU16 smd_sprite_raw_pieces[SMD_SPRITE_RESOURCE_COUNT],smd_sprite_raw_map[];','extern const DeceptusU32 smd_sprite_raw[];',
             'extern const SmdRomBlob smd_font;','extern const SmdFontGlyph smd_font_glyphs[95];',
             'extern const DeceptusCampaignDef smd_campaign_definition;','extern const DeceptusAdventureDef smd_tutorial_definition;']
     for name,value in re.findall(r'#define (GBA_\w+_FIRST) (\d+)',(ROOT/'assets/generated/gba/gba_assets.h').read_text()):
